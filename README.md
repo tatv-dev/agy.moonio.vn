@@ -8,7 +8,7 @@ Lightweight, flat dev-lite web console for browsing VPS projects, managing Git, 
 - **Password Hashing**: Node.js `crypto.scrypt` (`N=16384, r=8, p=1`) with per-user 16-byte random salt and `crypto.timingSafeEqual`.
 - **Session Storage**: `HttpOnly`, `SameSite=Lax`, `Secure` cookies; only SHA-256 hashes are persisted in SQLite.
 - **Account Lockout & Rate Limiting**: Progressive lockout after 5 failed login attempts (15 minutes) plus per-IP rate limiting.
-- **Directory Partitioning (Workspace Jail)**: All file, Git, ACP, and PTY operations are strictly confined to `ALLOWED_ROOTS` using `fs.realpathSync` checks.
+- **Project allowlist**: File and Git endpoints validate project paths against `ALLOWED_ROOTS`, including resolved symlink targets. AGY and PTY sessions check their project directory before launching. This is not OS-level isolation for commands they run, or per-user access control.
 
 ## Rocky Linux 9 Deployment
 
@@ -65,9 +65,20 @@ npm run create-user -- --username admin --password "YourStrongPassword123" --rol
 
 ### 5. Systemd Service (`systemctl`)
 
-Copy the unit file and start the service:
+Copy the unit file and create a drop-in for each project directory that `agyweb` should be able to write to:
 ```bash
 sudo cp /opt/agy-control/deploy/agy-web.service /etc/systemd/system/agy-web.service
+sudo systemctl edit agy-web
+```
+
+For the example above, add:
+```ini
+[Service]
+ReadWritePaths=/srv/projects
+```
+
+Then start the service:
+```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now agy-web
 ```
@@ -84,7 +95,7 @@ sudo systemctl restart agy-web
 sudo systemctl stop agy-web
 ```
 
-> Note: `deploy/agy-web.service` uses `ProtectSystem=strict`. If you add new project directories outside `/srv/projects` to `ALLOWED_ROOTS`, add those paths to `ReadWritePaths=` in `/etc/systemd/system/agy-web.service`, then run `sudo systemctl daemon-reload && sudo systemctl restart agy-web`.
+> The unit uses `ProtectSystem=strict`. `ALLOWED_ROOTS` controls the app, not OS permissions. Create the folders first, give `agyweb` the necessary filesystem permissions, and set `ReadWritePaths=` for any folders it should be able to modify.
 
 ### 6. Reverse Proxy & Firewall (`firewalld`)
 
@@ -109,30 +120,38 @@ sudo firewall-cmd --reload
 sudo firewall-cmd --list-all
 ```
 
-## Projects under `/home` and GitHub
+## Configure project folders
 
-In **Projects → Add Project Folder**, choose **Open existing** to register a folder without copying files, or **Clone from GitHub** to create a new folder named after the selected repository. The browser starts at `/home` but only shows paths leading to allowed partitions. `/home` itself is not selectable, and an existing clone destination is never overwritten.
+Set `ALLOWED_ROOTS` in the server `.env` to a comma-separated list of absolute, dedicated directories. Unset or empty means no project access. Use real paths, not symlink aliases, and avoid broad locations such as `/home`.
 
-On Rocky Linux, create or choose a dedicated directory below `/home`. For example, to create a new partition:
+```dotenv
+ALLOWED_ROOTS=/home/projects,/srv/projects
+```
+
+**Upgrading:** Before restarting, copy the roots you want to keep from **Security → Allowed Partitions** into `.env`. Legacy SQLite entries no longer grant access. Removing a root from `.env` hides its projects and prevents opening them; it does not delete their records or files.
+
+For a new writable folder on Rocky Linux:
 
 ```bash
 sudo install -d -m 0750 -o agyweb -g agyweb /home/projects
 sudo systemctl edit agy-web
 ```
 
-Add this drop-in so `ProtectSystem=strict` does not prevent writes to the new partition:
+Include the writable project directories in the drop-in:
 
 ```ini
 [Service]
-ReadWritePaths=/home/projects
+ReadWritePaths=/home/projects /srv/projects
 ```
 
-Then add `/home/projects` under **Security → Allowed Partitions**. `ALLOWED_ROOTS` can seed the database on first setup, but if the database already has partitions, add the new path in the web UI. Do not add `/home` as a partition. Existing folders need appropriate permissions for `agyweb` on the folder and its ancestors. Restart the service after editing the unit or environment:
+Restart after editing `.env` (also reload systemd if you changed its unit or drop-in):
 
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl restart agy-web
 ```
+
+**Security → Allowed Partitions** displays the configured folders read-only. **Projects → Add Project Folder** starts at the list of available roots; choose **Open existing** to register a folder or **Clone from GitHub** to create a new folder without overwriting an existing one. The allowlist is shared by all users of an instance; it does not isolate different users' projects.
 
 ### Enable GitHub repository listing and cloning
 
@@ -151,6 +170,8 @@ sudo systemctl restart agy-web
 GitHub authorization is kept in server memory for the current web session; reconnect after expiration, logout or a server restart. The clone stores a clean HTTPS remote without a token. For subsequent private-repo pull/push in the Git tab, configure separate Git credentials (for example a repo-specific SSH deploy key, then switch the remote to SSH) for `agyweb`. Push requires write permission. Local Git actions continue to work without GitHub sign-in.
 
 ## Development
+
+Copy `.env.example` to `.env` and set `ALLOWED_ROOTS` to your absolute development project directory before starting the app.
 
 ```bash
 npm install

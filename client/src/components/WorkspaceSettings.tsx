@@ -1,9 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
-  X,
-  Plus,
-  Trash2,
-  Shield,
   KeyRound,
   ScrollText,
   FolderLock,
@@ -18,7 +14,7 @@ import {
 import { api, ApiError } from '../lib/api';
 import type { AllowedRoot, AuditLog, AuthUser } from '../lib/types';
 
-export type SecurityModalTab = 'partitions' | 'agy-auth' | 'password' | 'audit';
+export type SettingsTab = 'partitions' | 'agy-auth' | 'password' | 'audit';
 
 interface AgyAuthStatus {
   state: 'idle' | 'awaiting_auth' | 'completed' | 'failed';
@@ -29,24 +25,18 @@ interface AgyAuthStatus {
   error: string | null;
 }
 
-interface PartitionsModalProps {
+interface WorkspaceSettingsProps {
   user: AuthUser;
   roots: AllowedRoot[];
-  initialTab?: SecurityModalTab;
-  onRootsUpdated: (roots: AllowedRoot[]) => void;
-  onClose: () => void;
+  initialTab?: SettingsTab;
 }
 
-export function PartitionsModal({
+export function WorkspaceSettings({
   user,
   roots,
   initialTab = 'partitions',
-  onRootsUpdated,
-  onClose,
-}: PartitionsModalProps) {
-  const [tab, setTab] = useState<SecurityModalTab>(initialTab);
-  const [label, setLabel] = useState('');
-  const [newPath, setNewPath] = useState('');
+}: WorkspaceSettingsProps) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -82,34 +72,6 @@ export function PartitionsModal({
     }, 1500);
     return () => clearInterval(timer);
   }, [tab, user.role, agyAuth?.state]);
-
-  async function handleAddRoot(e: FormEvent) {
-    e.preventDefault();
-    setErrorMsg('');
-    setStatusMsg('');
-    try {
-      const res = await api<{ roots: AllowedRoot[] }>('/api/roots', {
-        method: 'POST',
-        body: JSON.stringify({ label: label.trim() || undefined, path: newPath.trim() }),
-      });
-      onRootsUpdated(res.roots);
-      setLabel('');
-      setNewPath('');
-      setStatusMsg('Allowed partition added.');
-    } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : 'Failed to add partition');
-    }
-  }
-
-  async function handleDeleteRoot(id: string) {
-    setErrorMsg('');
-    try {
-      const res = await api<{ roots: AllowedRoot[] }>(`/api/roots/${id}`, { method: 'DELETE' });
-      onRootsUpdated(res.roots);
-    } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : 'Failed to remove partition');
-    }
-  }
 
   async function handleChangePassword(e: FormEvent) {
     e.preventDefault();
@@ -190,33 +152,8 @@ export function PartitionsModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(0,0,0,0.7)' }}
-    >
-      <div
-        className="w-full max-w-2xl border max-h-[85vh] flex flex-col"
-        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-      >
-        <div
-          className="px-4 py-3 border-b flex items-center justify-between"
-          style={{ borderColor: 'var(--border)' }}
-        >
-          <div className="flex items-center gap-2">
-            <Shield size={16} style={{ color: 'var(--accent)' }} />
-            <h2 className="text-sm font-semibold">Security & Directory Partitions</h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 cursor-pointer"
-            style={{ color: 'var(--muted)' }}
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="flex border-b px-4 gap-4 overflow-x-auto" style={{ borderColor: 'var(--border)' }}>
+    <div className="ide-settings">
+        <div className="ide-settings-nav" style={{ borderColor: 'var(--border)' }}>
           <button
             type="button"
             onClick={() => {
@@ -287,7 +224,7 @@ export function PartitionsModal({
           )}
         </div>
 
-        <div className="p-4 overflow-y-auto flex-1 space-y-4">
+        <div className="ide-settings-content space-y-4">
           {errorMsg && (
             <div className="p-2.5 border text-xs" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>
               {errorMsg}
@@ -302,7 +239,7 @@ export function PartitionsModal({
           {tab === 'partitions' && (
             <div className="space-y-4">
               <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                The web console, file editor, Git operations, and Antigravity sessions are jailed strictly inside these VPS directory partitions.
+                Project actions in the web console use these server-configured folders. {user.role === 'admin' && <>To change them, edit <code>ALLOWED_ROOTS</code> in the server <code>.env</code> and restart the service.</>}
               </p>
 
               <div className="border divide-y" style={{ borderColor: 'var(--border)' }}>
@@ -322,57 +259,18 @@ export function PartitionsModal({
                             color: r.exists ? 'var(--success)' : 'var(--danger)',
                           }}
                         >
-                          {r.exists ? 'active' : 'missing'}
+                          {r.exists ? 'active' : 'unavailable'}
                         </span>
                       </div>
                       <div className="font-mono truncate" style={{ color: 'var(--muted)' }}>
                         {r.path}
                       </div>
                     </div>
-                    {user.role === 'admin' && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteRoot(r.id)}
-                        className="p-1.5 border cursor-pointer shrink-0"
-                        style={{ borderColor: 'var(--border)', color: 'var(--danger)' }}
-                        title="Remove partition"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    )}
                   </div>
                 ))}
               </div>
 
-              {user.role === 'admin' && (
-                <form onSubmit={handleAddRoot} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input
-                    type="text"
-                    placeholder="Label (e.g. projects)"
-                    value={label}
-                    onChange={(e) => setLabel(e.target.value)}
-                    className="px-2.5 py-1.5 border text-xs outline-none"
-                    style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                  <input
-                    type="text"
-                    required
-                    placeholder="/srv/projects"
-                    value={newPath}
-                    onChange={(e) => setNewPath(e.target.value)}
-                    className="px-2.5 py-1.5 border text-xs font-mono outline-none"
-                    style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
-                  />
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-                    style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                  >
-                    <Plus size={14} />
-                    <span>Add Partition</span>
-                  </button>
-                </form>
-              )}
+              {roots.length === 0 && <p className="text-xs" style={{ color: 'var(--muted)' }}>No allowed project folders are configured.</p>}
             </div>
           )}
 
@@ -583,7 +481,6 @@ export function PartitionsModal({
             </div>
           )}
         </div>
-      </div>
     </div>
   );
 }

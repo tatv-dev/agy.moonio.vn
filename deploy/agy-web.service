@@ -16,7 +16,8 @@ RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ReadWritePaths=/opt/agy-control/data /opt/agy-control/.gemini /opt/agy-control/.config /srv/projects
+# Add writable project paths in a local systemd drop-in. See README.
+ReadWritePaths=/opt/agy-control/data /opt/agy-control/.gemini /opt/agy-control/.config
 
 [Install]
 WantedBy=multi-user.target

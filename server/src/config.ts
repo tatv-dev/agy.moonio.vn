@@ -64,15 +64,20 @@ function resolveHexKey(value: string, name: string): string {
   return fallback;
 }
 
-const defaultRoots =
-  process.platform === 'win32' ? [process.cwd()] : ['/srv/projects', '/home'];
-
-const parsedRoots = raw.ALLOWED_ROOTS
-  ? raw.ALLOWED_ROOTS.split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((p) => path.resolve(p))
-  : defaultRoots.map((p) => path.resolve(p));
+const allowedRoots = new Map<string, string>();
+for (const entry of raw.ALLOWED_ROOTS.split(',').map((value) => value.trim()).filter(Boolean)) {
+  if (!path.isAbsolute(entry) || entry.includes('\0') || (process.platform === 'win32' && path.parse(entry).root.length === 1)) {
+    console.error('FATAL: ALLOWED_ROOTS must contain fully qualified absolute directory paths.');
+    process.exit(1);
+  }
+  const resolved = path.resolve(entry);
+  if (resolved === path.parse(resolved).root) {
+    console.error('FATAL: ALLOWED_ROOTS must list dedicated directories, not a filesystem root.');
+    process.exit(1);
+  }
+  const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  if (!allowedRoots.has(key)) allowedRoots.set(key, resolved);
+}
 
 export const config = {
   nodeEnv: raw.NODE_ENV,
@@ -84,7 +89,7 @@ export const config = {
   dbPath: path.isAbsolute(raw.DB_PATH) ? raw.DB_PATH : path.resolve(WORKSPACE_ROOT, raw.DB_PATH),
   dbEncryptionKey: resolveHexKey(raw.DB_ENCRYPTION_KEY, 'DB_ENCRYPTION_KEY'),
   appMasterKey: resolveHexKey(raw.APP_MASTER_KEY, 'APP_MASTER_KEY'),
-  allowedRoots: parsedRoots,
+  allowedRoots: [...allowedRoots.values()],
   agyBin: raw.AGY_BIN,
   github: {
     clientId: raw.GITHUB_APP_CLIENT_ID,

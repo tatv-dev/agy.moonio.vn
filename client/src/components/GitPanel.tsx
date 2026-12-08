@@ -12,13 +12,15 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import type { GitCommit, GitStatusResult, Project } from '../lib/types';
+import type { RequestConfirm } from './WorkspaceConfirm';
 
 interface GitPanelProps {
   project: Project | null;
   onOpenDiff: (path: string, original: string, modified: string) => void;
+  requestConfirm: RequestConfirm;
 }
 
-export function GitPanel({ project, onOpenDiff }: GitPanelProps) {
+export function GitPanel({ project, onOpenDiff, requestConfirm }: GitPanelProps) {
   const [status, setStatus] = useState<GitStatusResult | null>(null);
   const [branches, setBranches] = useState<string[]>([]);
   const [commits, setCommits] = useState<GitCommit[]>([]);
@@ -361,16 +363,16 @@ export function GitPanel({ project, onOpenDiff }: GitPanelProps) {
                 {!f.untracked && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!window.confirm(`Discard changes in ${f.path}?`)) return;
-                      runAction(async () => {
+                    disabled={loading}
+                    onClick={() => requestConfirm({ message: `Discard changes in ${f.path}?`, label: 'Discard changes', run: () => {
+                      void runAction(async () => {
                         const s = await api<GitStatusResult>(
                           `/api/projects/${project.id}/git/discard`,
                           { method: 'POST', body: JSON.stringify({ paths: [f.path] }) },
                         );
                         setStatus(s);
                       });
-                    }}
+                    } })}
                     className="p-1 cursor-pointer"
                     style={{ color: 'var(--danger)' }}
                     title="Discard changes"

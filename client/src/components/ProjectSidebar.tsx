@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -10,51 +10,58 @@ import {
   Plus,
   RefreshCw,
   Trash2,
-  X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { ProjectImport } from './ProjectImport';
+import type { RequestConfirm } from './WorkspaceConfirm';
 import type { FileEntry, Project } from '../lib/types';
 
 interface ProjectSidebarProps {
-  open: boolean;
   projectsRequest: number;
   admin: boolean;
   githubReturn: string | null;
   onDismissGithubReturn: () => void;
-  onCloseMobile: () => void;
   projects: Project[];
   activeProject: Project | null;
   onSelectProject: (project: Project) => void;
   onProjectsChanged: () => void;
   onOpenFile: (filePath: string) => void;
   activeFilePath: string | null;
+  requestConfirm: RequestConfirm;
 }
 
 export function ProjectSidebar({
-  open,
   projectsRequest,
   admin,
   githubReturn,
   onDismissGithubReturn,
-  onCloseMobile,
   projects,
   activeProject,
   onSelectProject,
   onProjectsChanged,
   onOpenFile,
   activeFilePath,
+  requestConfirm,
 }: ProjectSidebarProps) {
   const [tab, setTab] = useState<'files' | 'projects'>(!githubReturn && activeProject ? 'files' : 'projects');
   const [treeCache, setTreeCache] = useState<Record<string, FileEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [treeError, setTreeError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [creation, setCreation] = useState<'file' | 'dir' | null>(null);
+  const [entryPath, setEntryPath] = useState('');
+  const [creating, setCreating] = useState(false);
+  const activeProjectId = useRef(activeProject?.id);
+  activeProjectId.current = activeProject?.id;
 
   const [showAddProject, setShowAddProject] = useState(Boolean(githubReturn));
 
   useEffect(() => { if (projectsRequest) setTab('projects'); }, [projectsRequest]);
 
   useEffect(() => {
+    setCreation(null);
+    setCreating(false);
+    setActionError('');
     if (activeProject) {
       if (!githubReturn || !showAddProject) setTab('files');
       setTreeCache({});
@@ -65,14 +72,15 @@ export function ProjectSidebar({
 
   async function loadDir(dirPath: string) {
     if (!activeProject) return;
+    const id = activeProject.id;
     setTreeError('');
     try {
       const res = await api<{ entries: FileEntry[] }>(
-        `/api/projects/${activeProject.id}/tree?path=${encodeURIComponent(dirPath)}`,
+        `/api/projects/${id}/tree?path=${encodeURIComponent(dirPath)}`,
       );
-      setTreeCache((prev) => ({ ...prev, [dirPath]: res.entries }));
+      if (activeProjectId.current === id) setTreeCache((prev) => ({ ...prev, [dirPath]: res.entries }));
     } catch (err) {
-      setTreeError(err instanceof ApiError ? err.message : 'Failed to load files');
+      if (activeProjectId.current === id) setTreeError(err instanceof ApiError ? err.message : 'Failed to load files');
     }
   }
 
@@ -84,51 +92,45 @@ export function ProjectSidebar({
     }
   }
 
-  async function handleCreateEntry(type: 'file' | 'dir') {
-    if (!activeProject) return;
-    const relPath = window.prompt(
-      type === 'file' ? 'New file path (relative to project root):' : 'New folder path (relative):',
-    );
-    if (!relPath?.trim()) return;
+  function showCreation(type: 'file' | 'dir') {
+    setActionError('');
+    setEntryPath('');
+    setCreation(type);
+  }
+
+  async function handleCreateEntry(event: FormEvent) {
+    event.preventDefault();
+    const relPath = entryPath.trim();
+    if (!activeProject || !creation || !relPath || creating) return;
+    const id = activeProject.id;
+    setActionError('');
+    setCreating(true);
     try {
-      await api(`/api/projects/${activeProject.id}/file`, {
-        method: 'POST',
-        body: JSON.stringify({ path: relPath.trim(), type }),
-      });
-      await loadDir('');
-      if (type === 'file') onOpenFile(relPath.trim());
+      await api(`/api/projects/${id}/file`, { method: 'POST', body: JSON.stringify({ path: relPath, type: creation }) });
+      if (activeProjectId.current !== id) return;
+      setCreation(null);
+      await loadDir(relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '');
+      if (activeProjectId.current === id && creation === 'file') onOpenFile(relPath);
     } catch (err) {
-      window.alert(err instanceof ApiError ? err.message : 'Failed to create');
-    }
+      if (activeProjectId.current === id) setActionError(err instanceof ApiError ? err.message : 'Failed to create');
+    } finally { if (activeProjectId.current === id) setCreating(false); }
   }
 
   async function handleDeleteEntry(entry: FileEntry) {
     if (!activeProject) return;
-    if (!window.confirm(`Delete "${entry.path}"?`)) return;
+    setActionError('');
     try {
-      await api(
-        `/api/projects/${activeProject.id}/file?path=${encodeURIComponent(entry.path)}`,
-        { method: 'DELETE' },
-      );
-      const parent = entry.path.includes('/')
-        ? entry.path.slice(0, entry.path.lastIndexOf('/'))
-        : '';
-      await loadDir(parent);
-    } catch (err) {
-      window.alert(err instanceof ApiError ? err.message : 'Failed to delete');
-    }
+      await api(`/api/projects/${activeProject.id}/file?path=${encodeURIComponent(entry.path)}`, { method: 'DELETE' });
+      await loadDir(entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : '');
+    } catch (err) { setActionError(err instanceof ApiError ? err.message : 'Failed to delete'); }
   }
 
   async function handleDeleteProject(proj: Project) {
-    if (!window.confirm(`Remove project "${proj.name}" from workspace list? (Files on disk are kept)`)) {
-      return;
-    }
+    setActionError('');
     try {
       await api(`/api/projects/${proj.id}`, { method: 'DELETE' });
       onProjectsChanged();
-    } catch (err) {
-      window.alert(err instanceof ApiError ? err.message : 'Failed to remove project');
-    }
+    } catch (err) { setActionError(err instanceof ApiError ? err.message : 'Failed to remove project'); }
   }
 
   function renderTree(dirPath: string, depth: number) {
@@ -145,16 +147,11 @@ export function ProjectSidebar({
               backgroundColor: isSelected ? 'var(--surface-2)' : 'transparent',
               color: isSelected ? 'var(--text)' : 'var(--muted)',
             }}
-            onClick={() => {
-              if (entry.isDir) {
-                toggleDir(entry.path);
-              } else {
-                onOpenFile(entry.path);
-                onCloseMobile();
-              }
-            }}
           >
-            <div className="flex items-center gap-1.5 min-w-0">
+            <button type="button" className="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer" aria-expanded={entry.isDir ? isExpanded : undefined} aria-current={isSelected || undefined} onClick={() => {
+              if (entry.isDir) void toggleDir(entry.path);
+              else onOpenFile(entry.path);
+            }}>
               {entry.isDir ? (
                 <>
                   {isExpanded ? <ChevronDown size={13} className="shrink-0" /> : <ChevronRight size={13} className="shrink-0" />}
@@ -173,14 +170,14 @@ export function ProjectSidebar({
               <span className="truncate font-mono text-[12px]" style={{ color: isSelected ? 'var(--text)' : undefined }}>
                 {entry.name}
               </span>
-            </div>
+            </button>
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                handleDeleteEntry(entry);
+                requestConfirm({ message: `Delete ${entry.path} from disk?`, label: 'Delete', run: () => void handleDeleteEntry(entry) });
               }}
-              className="opacity-0 group-hover:opacity-100 p-0.5 cursor-pointer"
+              className="file-delete-action p-0.5 cursor-pointer"
               style={{ color: 'var(--danger)' }}
               title="Delete"
             >
@@ -193,15 +190,16 @@ export function ProjectSidebar({
     });
   }
 
-  const sidebarContent = (
+  return (
     <aside
-      className="project-sidebar w-64 h-full border-r flex flex-col shrink-0"
+      className="project-sidebar h-full flex flex-col" aria-label="Files and projects"
       style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
     >
       <div className="flex items-center border-b" style={{ borderColor: 'var(--border)' }}>
         <button
           type="button"
           onClick={() => setTab('files')}
+          aria-pressed={tab === 'files'}
           className="flex-1 py-2 text-xs font-medium border-b-2 cursor-pointer"
           style={{
             borderColor: tab === 'files' ? 'var(--accent)' : 'transparent',
@@ -213,6 +211,7 @@ export function ProjectSidebar({
         <button
           type="button"
           onClick={() => setTab('projects')}
+          aria-pressed={tab === 'projects'}
           className="flex-1 py-2 text-xs font-medium border-b-2 cursor-pointer"
           style={{
             borderColor: tab === 'projects' ? 'var(--accent)' : 'transparent',
@@ -221,16 +220,9 @@ export function ProjectSidebar({
         >
           Projects ({projects.length})
         </button>
-        <button
-          type="button"
-          onClick={onCloseMobile}
-          className="p-2 lg:hidden cursor-pointer"
-          style={{ color: 'var(--muted)' }}
-          aria-label="Close sidebar"
-        >
-          <X size={15} />
-        </button>
       </div>
+
+      {actionError && <p className="ide-inline-error" role="alert">{actionError}</p>}
 
       {tab === 'files' && (
         <div className="flex-1 flex flex-col min-h-0">
@@ -245,7 +237,7 @@ export function ProjectSidebar({
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => handleCreateEntry('file')}
+                  onClick={() => showCreation('file')} disabled={creating}
                   className="p-1 cursor-pointer"
                   style={{ color: 'var(--muted)' }}
                   title="New file"
@@ -254,7 +246,7 @@ export function ProjectSidebar({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleCreateEntry('dir')}
+                  onClick={() => showCreation('dir')} disabled={creating}
                   className="p-1 cursor-pointer"
                   style={{ color: 'var(--muted)' }}
                   title="New folder"
@@ -273,6 +265,13 @@ export function ProjectSidebar({
               </div>
             )}
           </div>
+          {creation && <form className="ide-create-entry" onSubmit={handleCreateEntry} onKeyDown={event => {
+            if (event.key === 'Escape' && !creating) setCreation(null);
+          }}>
+            <label htmlFor="new-project-entry">New {creation === 'file' ? 'file' : 'folder'}</label>
+            <input id="new-project-entry" key={creation} autoFocus value={entryPath} onChange={e => setEntryPath(e.target.value)} placeholder="Path relative to project" required maxLength={1024} disabled={creating} />
+            <div><button className="ui-button" type="button" disabled={creating} onClick={() => setCreation(null)}>Cancel</button><button className="ui-button" type="submit" disabled={!entryPath.trim() || creating}>{creating ? 'Creating…' : 'Create'}</button></div>
+          </form>}
           <div className="flex-1 overflow-y-auto py-1">
             {treeError && (
               <div className="px-3 py-2 text-xs" style={{ color: 'var(--danger)' }}>
@@ -316,7 +315,6 @@ export function ProjectSidebar({
               setTab('files');
               onSelectProject(project);
               onProjectsChanged();
-              onCloseMobile();
             }} />
           )}
 
@@ -328,7 +326,6 @@ export function ProjectSidebar({
                   key={p.id}
                   onClick={() => {
                     onSelectProject(p);
-                    onCloseMobile();
                   }}
                   className="p-2 border cursor-pointer flex items-start justify-between gap-2"
                   style={{
@@ -346,7 +343,7 @@ export function ProjectSidebar({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleDeleteProject(p);
+                      requestConfirm({ message: `Remove ${p.name} from the workspace? Files on disk will be kept.`, label: 'Remove project', run: () => void handleDeleteProject(p) });
                     }}
                     className="p-1 cursor-pointer shrink-0"
                     style={{ color: 'var(--muted)' }}
@@ -361,12 +358,5 @@ export function ProjectSidebar({
         </div>
       )}
     </aside>
-  );
-
-  return (
-    <div className={`work-sidebar${open ? ' work-sidebar-open' : ''}`}>
-      {sidebarContent}
-      {open && <button type="button" className="work-sidebar-backdrop" aria-label="Close workspace sidebar" onClick={onCloseMobile} />}
-    </div>
   );
 }

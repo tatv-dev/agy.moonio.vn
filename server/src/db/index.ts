@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { config } from '../config.js';
 
@@ -27,7 +26,6 @@ export function getDb(): Database.Database {
   db.prepare('SELECT count(*) as cnt FROM sqlite_master').get();
 
   runMigrations(db);
-  seedAllowedRoots(db);
 
   dbInstance = db;
   return db;
@@ -60,13 +58,6 @@ function runMigrations(db: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
     CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
-
-    CREATE TABLE IF NOT EXISTS allowed_roots (
-      id TEXT PRIMARY KEY,
-      label TEXT NOT NULL,
-      path TEXT NOT NULL UNIQUE,
-      created_at INTEGER NOT NULL
-    );
 
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
@@ -123,20 +114,6 @@ function runMigrations(db: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
   `);
-}
-
-function seedAllowedRoots(db: Database.Database): void {
-  const countRow = db.prepare('SELECT count(*) as cnt FROM allowed_roots').get() as { cnt: number };
-  if (countRow.cnt > 0) return;
-
-  const insert = db.prepare(
-    'INSERT OR IGNORE INTO allowed_roots (id, label, path, created_at) VALUES (?, ?, ?, ?)',
-  );
-  const now = Date.now();
-  for (const rootPath of config.allowedRoots) {
-    const label = path.basename(rootPath) || rootPath;
-    insert.run(crypto.randomUUID(), label, path.resolve(rootPath), now);
-  }
 }
 
 export function closeDb(): void {

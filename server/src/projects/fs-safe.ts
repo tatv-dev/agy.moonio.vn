@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { getDb } from '../db/index.js';
+import { config } from '../config.js';
 
 export class PathAccessError extends Error {
   statusCode: number;
@@ -10,60 +10,59 @@ export class PathAccessError extends Error {
   }
 }
 
-function isWithinBase(target: string, base: string): boolean {
-  const normTarget = process.platform === 'win32' ? target.toLowerCase() : target;
-  const normBase = process.platform === 'win32' ? base.toLowerCase() : base;
-  if (normTarget === normBase) return true;
-  const prefix = normBase.endsWith(path.sep) ? normBase : normBase + path.sep;
-  return normTarget.startsWith(prefix);
+export function isWithinBase(target: string, base: string): boolean {
+  const relative = path.relative(base, target);
+  return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
 }
 
 export function getAllowedRoots(): Array<{ id: string; label: string; path: string; exists: boolean }> {
-  const db = getDb();
-  const rows = db.prepare('SELECT id, label, path FROM allowed_roots ORDER BY label ASC').all() as Array<{
-    id: string;
-    label: string;
-    path: string;
-  }>;
-
-  return rows.map((row) => {
-    let resolved = path.resolve(row.path);
-    let exists = false;
+  return config.allowedRoots.map((root) => {
+    let active = false;
     try {
-      if (fs.existsSync(resolved)) {
-        resolved = fs.realpathSync(resolved);
-        exists = fs.statSync(resolved).isDirectory();
-      }
-    } catch {
-      exists = false;
-    }
-    return { id: row.id, label: row.label, path: resolved, exists };
+      const real = fs.realpathSync(root);
+      // A configured directory that becomes a symlink must not grant access to its new target.
+      active = path.relative(root, real) === '' && fs.statSync(real).isDirectory();
+    } catch { /* Missing or not accessible to the service. */ }
+    return { id: root, label: path.basename(root), path: root, exists: active };
   });
 }
 
 function resolveRealOrParent(targetPath: string): string {
-  const abs = path.resolve(targetPath);
-  if (fs.existsSync(abs)) {
-    return fs.realpathSync(abs);
+  if (!path.isAbsolute(targetPath) || targetPath.includes('\0')) {
+    throw new PathAccessError('Invalid absolute path', 400);
   }
-  // Walk up to nearest existing ancestor so new file/dir creation still checks symlinks
   const missingSegments: string[] = [];
-  let current = abs;
-  while (!fs.existsSync(current)) {
-    const parent = path.dirname(current);
-    if (parent === current) {
-      throw new PathAccessError('Invalid path root', 400);
+  let current = path.resolve(targetPath);
+  for (;;) {
+    try {
+      // Unlike existsSync, lstat detects dangling links. Never treat one as a new path.
+      fs.lstatSync(current);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new PathAccessError('Path is inaccessible');
+      const parent = path.dirname(current);
+      if (parent === current) throw new PathAccessError('Invalid path root', 400);
+      missingSegments.unshift(path.basename(current));
+      current = parent;
+      continue;
     }
-    missingSegments.unshift(path.basename(current));
-    current = parent;
+    try {
+      return path.join(fs.realpathSync(current), ...missingSegments);
+    } catch {
+      throw new PathAccessError('Path is inaccessible');
+    }
   }
-  const realBase = fs.realpathSync(current);
-  return path.join(realBase, ...missingSegments);
 }
 
 export function assertPathInAllowedRoots(targetPath: string): string {
-  const resolved = resolveRealOrParent(targetPath);
+  if (!path.isAbsolute(targetPath) || targetPath.includes('\0')) {
+    throw new PathAccessError('Invalid absolute path', 400);
+  }
+  const candidate = path.resolve(targetPath);
   const roots = getAllowedRoots().filter((r) => r.exists);
+  if (!roots.some((r) => isWithinBase(candidate, r.path))) {
+    throw new PathAccessError('Access denied: path is outside allowed directory partitions');
+  }
+  const resolved = resolveRealOrParent(targetPath);
   const allowed = roots.some((r) => isWithinBase(resolved, r.path));
   if (!allowed) {
     throw new PathAccessError('Access denied: path is outside allowed directory partitions', 403);

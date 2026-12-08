@@ -88,7 +88,8 @@ export function TerminalDrawer({ project, theme }: TerminalDrawerProps) {
       }
     });
 
-    const obs = new ResizeObserver(() => {
+    const obs = new ResizeObserver(([entry]) => {
+      if (!entry?.contentRect.width || !entry.contentRect.height) return;
       try {
         fit.fit();
         if (ws.readyState === WebSocket.OPEN) {

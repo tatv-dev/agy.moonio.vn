@@ -3,7 +3,7 @@ import { ArrowUp, Folder, Github } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Project } from '../lib/types';
 
-type FolderView = { currentPath: string; parentPath: string | null; selectable: boolean; entries: { name: string; path: string }[] };
+type FolderView = { currentPath: string | null; parentPath: string | null; selectable: boolean; entries: { name: string; path: string }[] };
 type Connection = { configured: boolean; connected: boolean; login?: string; installUrl?: string };
 type Repo = { id: number; fullName: string; name: string; private: boolean };
 const panelStyle = { backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' };
@@ -29,7 +29,7 @@ export function ProjectImport({ admin, initialGithub, onAdded }: { admin: boolea
     try {
       const next = await api<FolderView>(`/api/projects/browse${target ? `?path=${encodeURIComponent(target)}` : ''}`);
       setFolder(next);
-      setName(next.selectable ? (next.currentPath.split(/[\\/]/).pop() ?? '') : '');
+      setName(next.selectable ? (next.currentPath?.split(/[\\/]/).pop() ?? '') : '');
     } catch (err) { showError(err); } finally { setFolderBusy(false); }
   }
 
@@ -48,7 +48,7 @@ export function ProjectImport({ admin, initialGithub, onAdded }: { admin: boolea
   useEffect(() => { if (mode === 'github') void loadGitHub(); }, [mode]);
 
   async function submit() {
-    if (!folder?.selectable) return;
+    if (!folder?.selectable || !folder.currentPath) return;
     setError('');
     setActionBusy(true);
     try {
@@ -87,16 +87,16 @@ export function ProjectImport({ admin, initialGithub, onAdded }: { admin: boolea
       </>}
     </div>}
     <div className="flex items-center gap-1 text-xs">
-      <span className="min-w-0 flex-1 break-all font-mono">{folder?.currentPath ?? '/home'}</span>
-      {folder?.parentPath && <button type="button" className={button} style={panelStyle} aria-label="Parent folder" disabled={folderBusy || actionBusy} onClick={() => void browse(folder.parentPath!)}><ArrowUp size={13} /></button>}
+      <span className="min-w-0 flex-1 break-all font-mono">{folder?.currentPath ?? 'Allowed folders'}</span>
+      {folder?.currentPath && <button type="button" className={button} style={panelStyle} aria-label={folder.parentPath ? 'Parent folder' : 'Back to allowed folders'} disabled={folderBusy || actionBusy} onClick={() => void browse(folder.parentPath ?? undefined)}><ArrowUp size={13} /></button>}
     </div>
     <div className="max-h-48 overflow-y-auto border" style={panelStyle}>
       {folder?.entries.map(entry => <button key={entry.path} type="button" className="flex min-h-9 w-full items-center gap-1.5 px-2 text-left text-xs cursor-pointer disabled:opacity-45" disabled={folderBusy || actionBusy} onClick={() => void browse(entry.path)}>
         <Folder size={13} className="shrink-0" /><span className="truncate">{entry.name}</span>
       </button>)}
-      {folderBusy ? <p className="p-2 text-xs">Loading folders...</p> : !folder?.entries.length && <p className="p-2 text-xs">No subfolders available.</p>}
+      {folderBusy ? <p className="p-2 text-xs">Loading folders...</p> : folder && !folder.entries.length && <p className="p-2 text-xs">{folder.currentPath ? 'No subfolders available.' : 'No allowed folders are available. Ask an administrator to check the server configuration.'}</p>}
     </div>
-    {folder && !folder.selectable && <p className="text-xs" style={{ color: 'var(--muted)' }}>Browse into an allowed folder under /home. If none appear, ask an admin to add a partition.</p>}
+    {folder && !folder.selectable && folder.entries.length > 0 && <p className="text-xs" style={{ color: 'var(--muted)' }}>Choose an allowed folder to open a project or clone a repository.</p>}
     {mode === 'local' && <input className="w-full border px-2 py-2 text-xs" style={panelStyle} aria-label="Project name" placeholder="Project name" value={name} onChange={e => setName(e.target.value)} />}
     {mode === 'github' && folder?.selectable && repoId && <p className="break-all text-xs">Clone into {folder.currentPath}/{repos.find(r => String(r.id) === repoId)?.name}</p>}
     {error && <p role="alert" className="break-words text-xs" style={{ color: 'var(--danger)' }}>{error}</p>}

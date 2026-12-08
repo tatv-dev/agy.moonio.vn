@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { AuthUser, Project, SystemStatus } from '../lib/types';
 
-import type { SecurityModalTab } from './PartitionsModal';
+import type { SettingsTab } from './WorkspaceSettings';
 
 interface TopbarProps {
   user: AuthUser;
@@ -21,7 +21,7 @@ interface TopbarProps {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onToggleSidebar: () => void;
-  onOpenSecurity: (tab?: SecurityModalTab) => void;
+  onOpenSecurity: (tab?: SettingsTab) => void;
   onLogout: () => void;
 }
 

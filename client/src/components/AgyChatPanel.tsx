@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowUp, Bot, ChevronDown, CircleHelp, Copy, Cpu, History, Plus, RefreshCw, ShieldAlert, Square, Trash2, Wrench } from 'lucide-react';
+import { ArrowUp, Bot, ChevronDown, CircleHelp, Copy, Cpu, Gauge, History, Plus, RefreshCw, ShieldAlert, Square, Trash2, Wrench } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { api, buildWsUrl } from '../lib/api';
-import { AgyQuota } from './AgyQuota';
+import type { RequestConfirm } from './WorkspaceConfirm';
 import type { AgentMessage, AgentSession, PermissionRequest, Project } from '../lib/types';
 
 type Models = { options: { id: string; name: string; description?: string }[]; currentId: string | null };
 type LinkState = 'connecting' | 'ready' | 'offline';
 const suggestions = ['Explain this codebase', 'Review the current changes', 'Help me plan a feature'];
 
-export function AgyChatPanel({ project, onOpenProjects, canViewQuota }: { project: Project; onOpenProjects: () => void; canViewQuota: boolean }) {
+export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, requestConfirm }: { project: Project; onOpenProjects: () => void; onOpenQuota?: () => void; requestConfirm: RequestConfirm }) {
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [session, setSession] = useState<AgentSession>();
   const [mode, setMode] = useState<AgentSession['mode']>('acp');
@@ -35,6 +35,8 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota }: { projec
   const scroll = useRef<HTMLDivElement>(null);
   const keepBottom = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
+  const pendingConversation = useRef({ id: session?.id, running });
+  pendingConversation.current = { id: session?.id, running };
 
   useEffect(() => {
     let active = true;
@@ -166,11 +168,11 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota }: { projec
   }
 
   async function remove() {
-    if (!session || running || !window.confirm('Delete this conversation and its history?')) return;
+    if (!session || pendingConversation.current.id !== session.id || pendingConversation.current.running) return;
     try {
       await api(`/api/sessions/${session.id}`, { method: 'DELETE' });
       setSessions(prev => prev.filter(item => item.id !== session.id));
-      setSession(undefined);
+      setSession(current => current?.id === session.id ? undefined : current);
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not delete conversation.'); }
   }
 
@@ -183,12 +185,12 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota }: { projec
         <button type="button" className="ui-button" aria-label="Conversation history" aria-expanded={historyOpen} onClick={() => setHistoryOpen(v => !v)}><History size={16} /><span className="chat-action-label">History</span></button>
         <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { queued.current = null; setSession(undefined); setPrompt(''); setError(''); setHistoryOpen(false); input.current?.focus(); }} disabled={busy}><Plus size={17} /><span className="chat-action-label">New</span></button>
       </div>
-      {historyOpen && <div className="chat-history">
-        <div className="chat-history-title"><strong>Conversations</strong>{session && <button type="button" className="ui-button" aria-label="Delete active conversation" disabled={running} onClick={() => void remove()}><Trash2 size={14} /></button>}</div>
+    </header>
+    {historyOpen && <section className="chat-history" aria-label="Conversation history">
+        <div className="chat-history-title"><strong>Conversations</strong>{session && <button type="button" className="ui-button" aria-label="Delete active conversation" disabled={running} onClick={() => requestConfirm({ message: 'Delete this conversation and its history?', label: 'Delete conversation', run: () => void remove() })}><Trash2 size={14} /></button>}</div>
         {!sessions.length && <p>No conversations for this project yet.</p>}
         {sessions.map(item => <button type="button" key={item.id} className="history-item" aria-current={item.id === session?.id} onClick={() => { setError(''); setSession(item); setHistoryOpen(false); }}><span>{item.title}</span><small>{new Date(item.updated_at).toLocaleDateString()}</small></button>)}
-      </div>}
-    </header>
+    </section>}
     <div className="chat-scroll" ref={scroll} onScroll={e => { const el = e.currentTarget; keepBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72; }}>
       <div className={`chat-canvas${isEmpty ? ' chat-canvas-empty' : ''}`}>
         {isEmpty && <div className="chat-welcome"><div className="chat-mark"><Bot size={26} /></div><h1>What are we building?</h1><p>Ask about your code, review changes, or plan your next step in <strong>{project.name}</strong>.</p><div className="chat-suggestions">{suggestions.map(text => <button type="button" key={text} onClick={() => { setPrompt(text); input.current?.focus(); }}>{text}</button>)}</div></div>}
@@ -227,7 +229,7 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota }: { projec
               <span className="composer-model-status" role="status"><Cpu size={15} />{link === 'offline' ? 'Models offline' : models ? 'CLI default' : 'Loading models…'}</span>
             ))}
             {isHeadless && <span className="composer-model-status">CLI default</span>}
-            {canViewQuota && <AgyQuota />}
+            {onOpenQuota && <button type="button" className="ui-button composer-quota" onClick={onOpenQuota}><Gauge size={15} /> Quota</button>}
           </div>
           {running ? <button type="button" className="chat-send" aria-label="Stop agent" onClick={() => send({ type: 'cancel' })}><Square size={16} /></button> : <button type="submit" className="chat-send" aria-label="Send message" disabled={!prompt.trim() || busy || changing || Boolean(session && link !== 'ready')}><ArrowUp size={19} /></button>}
         </div>

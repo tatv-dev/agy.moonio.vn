@@ -4,8 +4,8 @@ import path from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { browseProjectHome } from './home-browser.js';
-import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
+import { browseProjectFolders } from './project-browser.js';
+import { logAudit, requireAuth } from '../auth/session.js';
 import {
   assertPathInAllowedRoots,
   assertPathInProject,
@@ -26,11 +26,6 @@ import {
   stageFiles,
   unstageFiles,
 } from './git.js';
-
-const AddRootSchema = z.object({
-  label: z.string().trim().min(1).max(64).optional(),
-  path: z.string().trim().min(1).max(512),
-});
 
 const CreateProjectSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -64,58 +59,27 @@ function handlePathError(err: unknown, reply: FastifyReply) {
   return reply.code(400).send({ error: msg });
 }
 
+function isAllowedProject(rootPath: string): boolean {
+  try {
+    assertPathInAllowedRoots(rootPath);
+    return true;
+  } catch (err) {
+    if (err instanceof PathAccessError) return false;
+    throw err;
+  }
+}
+
 export function getProjectById(projectId: string): { id: string; name: string; root_path: string } | null {
   const db = getDb();
   const row = db
     .prepare('SELECT id, name, root_path FROM projects WHERE id = ?')
     .get(projectId) as { id: string; name: string; root_path: string } | undefined;
-  return row ?? null;
+  return row && isAllowedProject(row.root_path) ? row : null;
 }
 
 export async function registerProjectRoutes(app: FastifyInstance): Promise<void> {
   // --- Partition Roots (Workspace Jail) ---
   app.get('/api/roots', { preHandler: requireAuth }, async () => {
-    return { roots: getAllowedRoots() };
-  });
-
-  app.post('/api/roots', { preHandler: requireAdmin }, async (req, reply) => {
-    const parsed = AddRootSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: 'Invalid root path payload' });
-    }
-    const rawPath = path.resolve(parsed.data.path);
-    if (!fs.existsSync(rawPath) || !fs.statSync(rawPath).isDirectory()) {
-      return reply.code(400).send({ error: 'Directory does not exist on server' });
-    }
-    const realPath = fs.realpathSync(rawPath);
-    const label = parsed.data.label || path.basename(realPath) || realPath;
-    const db = getDb();
-    const id = crypto.randomUUID();
-    try {
-      db.prepare('INSERT INTO allowed_roots (id, label, path, created_at) VALUES (?, ?, ?, ?)').run(
-        id,
-        label,
-        realPath,
-        Date.now(),
-      );
-    } catch {
-      return reply.code(409).send({ error: 'Partition root already exists' });
-    }
-    logAudit(req.authUser!.id, 'roots.add', realPath, req.ip);
-    return { roots: getAllowedRoots() };
-  });
-
-  app.delete('/api/roots/:id', { preHandler: requireAdmin }, async (req, reply) => {
-    const { id } = req.params as { id: string };
-    const db = getDb();
-    const existing = db.prepare('SELECT path FROM allowed_roots WHERE id = ?').get(id) as
-      | { path: string }
-      | undefined;
-    if (!existing) {
-      return reply.code(404).send({ error: 'Partition root not found' });
-    }
-    db.prepare('DELETE FROM allowed_roots WHERE id = ?').run(id);
-    logAudit(req.authUser!.id, 'roots.remove', existing.path, req.ip);
     return { roots: getAllowedRoots() };
   });
 
@@ -155,7 +119,7 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const query = z.object({ path: z.string().min(1).max(1024).optional() }).safeParse(req.query);
     if (!query.success) return reply.code(400).send({ error: 'Invalid folder path' });
     try {
-      return browseProjectHome(query.data.path);
+      return browseProjectFolders(query.data.path);
     } catch (err) {
       return handlePathError(err, reply);
     }
@@ -166,8 +130,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
       .prepare(
         'SELECT id, name, root_path, description, default_model, last_opened_at, created_at FROM projects ORDER BY COALESCE(last_opened_at, created_at) DESC',
       )
-      .all();
-    return { projects };
+      .all() as Array<{ root_path: string }>;
+    return { projects: projects.filter(project => isAllowedProject(project.root_path)) };
   });
 
   app.post('/api/projects', { preHandler: requireAuth }, async (req, reply) => {

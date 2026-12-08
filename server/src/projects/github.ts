@@ -10,7 +10,7 @@ import { config } from '../config.js';
 import { requireAdmin, logAudit } from '../auth/session.js';
 import { getDb } from '../db/index.js';
 import { PathAccessError } from './fs-safe.js';
-import { requireProjectParent } from './home-browser.js';
+import { requireProjectParent } from './project-browser.js';
 
 const exec = promisify(execFile);
 const prefix = '/api/github';
