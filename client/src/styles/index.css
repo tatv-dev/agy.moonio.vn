@@ -188,3 +188,30 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
   .chat-send { width: 44px; height: 44px; }
   .composer-caption > span { display: none; }
 }
+
+/* Composer models and usage. Keep controls readable without shrinking Send. */
+:root { --model-control-border: #677084; }
+[data-theme="light"] { --model-control-border: #8a94a5; }
+.composer-controls { gap: 7px; }
+.composer-select, .composer-model-status { min-height: 38px; padding-inline: 10px; gap: 7px; }
+.composer-select select { min-height: 36px; }
+.model-select { position: relative; padding: 0; gap: 0; }
+.model-select > svg { position: absolute; pointer-events: none; }
+.model-select > svg:first-child { left: 10px; }
+.model-select > svg:last-child { right: 10px; }
+.model-select select { padding: 0 32px; min-width: min(145px, 40vw); max-width: min(100%, 280px); border-radius: 7px; }
+.model-trigger, .composer-quota { min-height: 38px; padding-inline: 10px; }
+.model-select, .model-trigger, .composer-quota { border-color: var(--model-control-border); }
+.quota-dialog { margin: auto; width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 0; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.quota-dialog::backdrop { background: rgb(0 0 0 / .6); }
+.quota-header, .quota-actions { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px; }
+.quota-header { border-bottom: 1px solid var(--border); }
+.quota-header h2 { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 15px; }
+.quota-body { display: grid; gap: 10px; padding: 12px 14px; color: var(--muted); }
+.quota-body pre { overflow: auto; max-height: 45dvh; background: var(--bg); color: var(--text); padding: 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
+.quota-actions { justify-content: flex-end; border-top: 1px solid var(--border); }
+@media (max-width: 540px) {
+  .composer-select, .composer-model-status, .model-trigger, .composer-quota, .quota-dialog .ui-button { min-height: 44px; }
+  .composer-select select { min-height: 42px; }
+  .model-select select { max-width: min(100%, 60vw); }
+}

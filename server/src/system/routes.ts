@@ -1,9 +1,10 @@
 import os from 'node:os';
+import { stripVTControlCharacters } from 'node:util';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
-import { requireAuth } from '../auth/session.js';
+import { requireAdmin, requireAuth } from '../auth/session.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -29,6 +30,26 @@ async function checkAgyVersion(): Promise<{ available: boolean; version: string 
 }
 
 export async function registerSystemRoutes(app: FastifyInstance): Promise<void> {
+  // Quota belongs to the Google account of the service profile, not the AGY Control user.
+  let quotaInFlight: Promise<{ text: string; checkedAt: string }> | undefined;
+  app.get('/api/system/agy-usage', { preHandler: requireAdmin, config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    quotaInFlight ??= execFileAsync(config.agyBin, ['usage', '--output-format', 'text'], {
+      timeout: 12_000,
+      maxBuffer: 32 * 1024,
+      windowsHide: true,
+    }).then(({ stdout }) => {
+      const text = stripVTControlCharacters(stdout).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+      if (!text) throw new Error('Empty quota response');
+      return { text, checkedAt: new Date().toISOString() };
+    }).finally(() => { quotaInFlight = undefined; });
+    try {
+      return await quotaInFlight;
+    } catch {
+      return reply.code(503).send({ error: 'Quota unavailable. Check that AGY CLI v1.5.22 or newer is installed and signed in to a supported Google account.' });
+    }
+  });
+
   app.get('/api/system/status', { preHandler: requireAuth }, async () => {
     const totalMem = os.totalmem();
     const freeMem = os.freemem();

@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowUp, Bot, ChevronDown, CircleHelp, Copy, Cpu, History, Plus, RefreshCw, ShieldAlert, Square, Trash2, Wrench } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { api, buildWsUrl } from '../lib/api';
+import { AgyQuota } from './AgyQuota';
 import type { AgentMessage, AgentSession, PermissionRequest, Project } from '../lib/types';
 
 type Models = { options: { id: string; name: string; description?: string }[]; currentId: string | null };
 type LinkState = 'connecting' | 'ready' | 'offline';
 const suggestions = ['Explain this codebase', 'Review the current changes', 'Help me plan a feature'];
 
-export function AgyChatPanel({ project, onOpenProjects }: { project: Project; onOpenProjects: () => void }) {
+export function AgyChatPanel({ project, onOpenProjects, canViewQuota }: { project: Project; onOpenProjects: () => void; canViewQuota: boolean }) {
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [session, setSession] = useState<AgentSession>();
   const [mode, setMode] = useState<AgentSession['mode']>('acp');
@@ -25,6 +26,7 @@ export function AgyChatPanel({ project, onOpenProjects }: { project: Project; on
   const [models, setModels] = useState<Models>();
   const [changing, setChanging] = useState(false);
   const [modelError, setModelError] = useState('');
+  const [modelLoadFailed, setModelLoadFailed] = useState(false);
   const [error, setError] = useState('');
   const [reconnect, setReconnect] = useState(0);
   const socket = useRef<WebSocket | null>(null);
@@ -76,6 +78,7 @@ export function AgyChatPanel({ project, onOpenProjects }: { project: Project; on
     setModels(undefined);
     setChanging(false);
     setModelError('');
+    setModelLoadFailed(false);
     setRunning(false);
     sending.current = false;
     keepBottom.current = true;
@@ -116,8 +119,8 @@ export function AgyChatPanel({ project, onOpenProjects }: { project: Project; on
         const { type, payload: p = {} } = JSON.parse(event.data);
         switch (type) {
           case 'status': setRunning(p.status === 'running'); break;
-          case 'models': setModels({ options: Array.isArray(p.options) ? p.options : [], currentId: p.currentId ?? null }); setChanging(false); setModelError(''); break;
-          case 'model_error': setModelError(String(p.message ?? 'Model is unavailable.')); setChanging(false); break;
+          case 'models': setModels({ options: Array.isArray(p.options) ? p.options : [], currentId: p.currentId ?? null }); setChanging(false); setModelError(''); setModelLoadFailed(false); break;
+          case 'model_error': setModelError(String(p.message ?? 'Model is unavailable.')); setModelLoadFailed(true); setChanging(false); break;
           case 'message_chunk': setStream(prev => prev + String(p.text ?? '')); break;
           case 'thought_chunk': setActivity(prev => (prev + String(p.text ?? '')).slice(-16000)); break;
           case 'tool_call': case 'tool_call_update': {
@@ -206,8 +209,25 @@ export function AgyChatPanel({ project, onOpenProjects }: { project: Project; on
           <div className="composer-controls">
             {!session && <label className="composer-select" title="Conversation mode"><Bot size={14} /><select aria-label="Conversation mode" value={mode} disabled={busy} onChange={e => setMode(e.target.value as AgentSession['mode'])}><option value="acp">Agent</option><option value="headless">Headless</option></select><ChevronDown size={12} /></label>}
             {!isHeadless && !session && <button type="button" className="ui-button model-trigger" disabled={busy} onClick={() => void create()}><Cpu size={14} /> Choose model</button>}
-            {!isHeadless && session && (models?.options.length ? <label className="composer-select"><Cpu size={14} /><select aria-label="Model" value={models.currentId ?? ''} disabled={running || changing || link !== 'ready'} onChange={e => { setModelError(''); if (send({ type: 'set_model', modelId: e.target.value })) setChanging(true); }}><option value="" disabled>Default model</option>{models.options.map(model => <option key={model.id} value={model.id} title={model.description}>{model.name}</option>)}</select><ChevronDown size={12} /></label> : <span className="composer-model-status" title={modelError || 'Models are provided by the installed AGY CLI.'}><Cpu size={14} />{models || modelError || link === 'offline' ? 'Default model' : 'Loading models…'}</span>)}
+            {!isHeadless && session && (models?.options.length ? (
+              <label className="composer-select model-select" title={models.options.find(model => model.id === models.currentId)?.name}>
+                <Cpu size={15} aria-hidden="true" />
+                <select aria-label="Antigravity model" value={models.currentId ?? ''} disabled={running || changing || link !== 'ready'} onChange={e => {
+                  setModelError('');
+                  if (send({ type: 'set_model', modelId: e.target.value })) setChanging(true);
+                }}>
+                  <option value="" disabled>CLI default</option>
+                  {models.options.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
+                </select>
+                <ChevronDown size={14} aria-hidden="true" />
+              </label>
+            ) : modelLoadFailed && link === 'ready' ? (
+              <button type="button" className="ui-button model-trigger" disabled={running} onClick={() => { if (send({ type: 'prepare' })) { setModelError(''); setModelLoadFailed(false); } }}><RefreshCw size={14} /> Retry models</button>
+            ) : (
+              <span className="composer-model-status" role="status"><Cpu size={15} />{link === 'offline' ? 'Models offline' : models ? 'CLI default' : 'Loading models…'}</span>
+            ))}
             {isHeadless && <span className="composer-model-status">CLI default</span>}
+            {canViewQuota && <AgyQuota />}
           </div>
           {running ? <button type="button" className="chat-send" aria-label="Stop agent" onClick={() => send({ type: 'cancel' })}><Square size={16} /></button> : <button type="submit" className="chat-send" aria-label="Send message" disabled={!prompt.trim() || busy || changing || Boolean(session && link !== 'ready')}><ArrowUp size={19} /></button>}
         </div>
