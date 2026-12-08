@@ -51,6 +51,8 @@ export interface GitStatusResult {
   ahead: number;
   behind: number;
   files: GitFileChange[];
+  reason?: 'not_repo' | 'dubious_ownership' | 'git_unavailable' | 'permission_denied' | 'error';
+  error?: string;
 }
 
 export interface GitCommit {

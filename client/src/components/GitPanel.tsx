@@ -93,7 +93,11 @@ export function GitPanel({ project, onOpenDiff, requestConfirm }: GitPanelProps)
   if (status && !status.isRepo) {
     return (
       <div className="p-4 text-xs space-y-2" style={{ color: 'var(--muted)' }}>
-        <p>This folder is not a Git repository.</p>
+        {status.error ? (
+          <p style={{ color: 'var(--danger)' }}>{status.error}</p>
+        ) : (
+          <p>This folder is not a Git repository.</p>
+        )}
         <button
           type="button"
           onClick={refresh}

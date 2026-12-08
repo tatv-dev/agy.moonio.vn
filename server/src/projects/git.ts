@@ -15,12 +15,16 @@ export interface GitFileChange {
   untracked: boolean;
 }
 
+export type GitNonRepoReason = 'not_repo' | 'dubious_ownership' | 'git_unavailable' | 'permission_denied' | 'error';
+
 export interface GitStatusResult {
   isRepo: boolean;
   branch: string;
   ahead: number;
   behind: number;
   files: GitFileChange[];
+  reason?: GitNonRepoReason;
+  error?: string;
 }
 
 export interface GitCommit {
@@ -31,7 +35,7 @@ export interface GitCommit {
   subject: string;
 }
 
-async function runGit(cwd: string, args: string[], allowNonZero = false): Promise<{ stdout: string; stderr: string; code: number }> {
+async function runGit(cwd: string, args: string[], allowNonZero = false): Promise<{ stdout: string; stderr: string; code: number; spawnCode?: string }> {
   try {
     const { stdout, stderr } = await execFileAsync('git', args, {
       cwd,
@@ -40,22 +44,52 @@ async function runGit(cwd: string, args: string[], allowNonZero = false): Promis
     });
     return { stdout, stderr, code: 0 };
   } catch (err: unknown) {
-    const e = err as { stdout?: string; stderr?: string; code?: number; message?: string };
+    const e = err as { stdout?: string; stderr?: string; code?: number | string; message?: string };
     if (allowNonZero) {
       return {
         stdout: e.stdout ?? '',
         stderr: e.stderr ?? e.message ?? '',
         code: typeof e.code === 'number' ? e.code : 1,
+        spawnCode: typeof e.code === 'string' ? e.code : undefined,
       };
     }
     throw new Error((e.stderr || e.message || 'Git command failed').trim());
   }
 }
 
+function classifyGitCheckFailure(spawnCode: string | undefined, stderr: string): { reason: GitNonRepoReason; error?: string } {
+  if (spawnCode === 'ENOENT') {
+    return {
+      reason: 'git_unavailable',
+      error: 'Git CLI is not installed or not in the service PATH.',
+    };
+  }
+  if (/dubious ownership/i.test(stderr)) {
+    return {
+      reason: 'dubious_ownership',
+      error: 'Git rejected this folder because it is owned by a different OS user (dubious ownership). Ensure the service user owns the folder or add this exact repository path to Git safe.directory for the service user.',
+    };
+  }
+  if (spawnCode === 'EACCES' || spawnCode === 'EPERM' || /permission denied/i.test(stderr)) {
+    return {
+      reason: 'permission_denied',
+      error: 'The service user does not have permission to access this Git repository.',
+    };
+  }
+  if (/not a git repository/i.test(stderr)) {
+    return { reason: 'not_repo' };
+  }
+  return {
+    reason: 'error',
+    error: 'Could not inspect Git repository status.',
+  };
+}
+
 export async function getGitStatus(projectRoot: string): Promise<GitStatusResult> {
   const check = await runGit(projectRoot, ['rev-parse', '--is-inside-work-tree'], true);
   if (check.code !== 0 || check.stdout.trim() !== 'true') {
-    return { isRepo: false, branch: '', ahead: 0, behind: 0, files: [] };
+    const { reason, error } = classifyGitCheckFailure(check.spawnCode, check.stderr);
+    return { isRepo: false, branch: '', ahead: 0, behind: 0, files: [], reason, ...(error ? { error } : {}) };
   }
 
   const { stdout } = await runGit(projectRoot, ['status', '--porcelain=v1', '-b']);
