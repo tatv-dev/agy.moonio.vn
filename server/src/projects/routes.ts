@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
+import { browseProjectHome } from './home-browser.js';
 import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
 import {
   assertPathInAllowedRoots,
@@ -150,6 +151,15 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   });
 
   // --- Projects ---
+  app.get('/api/projects/browse', { preHandler: requireAuth }, async (req, reply) => {
+    const query = z.object({ path: z.string().min(1).max(1024).optional() }).safeParse(req.query);
+    if (!query.success) return reply.code(400).send({ error: 'Invalid folder path' });
+    try {
+      return browseProjectHome(query.data.path);
+    } catch (err) {
+      return handlePathError(err, reply);
+    }
+  });
   app.get('/api/projects', { preHandler: requireAuth }, async () => {
     const db = getDb();
     const projects = db

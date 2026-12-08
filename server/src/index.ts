@@ -10,6 +10,7 @@ import { config } from './config.js';
 import { closeDb, getDb } from './db/index.js';
 import { registerAuthRoutes } from './auth/routes.js';
 import { registerProjectRoutes } from './projects/routes.js';
+import { registerGithubRoutes } from './projects/github.js';
 import { registerAgentRoutes } from './antigravity/agent-routes.js';
 import { registerSystemRoutes } from './system/routes.js';
 import { registerAgyAuthRoutes, stopAgyAuthProcess } from './antigravity/auth-helper.js';
@@ -39,6 +40,7 @@ async function main() {
 
   await registerAuthRoutes(app);
   await registerProjectRoutes(app);
+  await registerGithubRoutes(app);
   await registerAgentRoutes(app);
   await registerAgyAuthRoutes(app);
   await registerSystemRoutes(app);

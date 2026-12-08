@@ -109,6 +109,47 @@ sudo firewall-cmd --reload
 sudo firewall-cmd --list-all
 ```
 
+## Projects under `/home` and GitHub
+
+In **Projects → Add Project Folder**, choose **Open existing** to register a folder without copying files, or **Clone from GitHub** to create a new folder named after the selected repository. The browser starts at `/home` but only shows paths leading to allowed partitions. `/home` itself is not selectable, and an existing clone destination is never overwritten.
+
+On Rocky Linux, create or choose a dedicated directory below `/home`. For example, to create a new partition:
+
+```bash
+sudo install -d -m 0750 -o agyweb -g agyweb /home/projects
+sudo systemctl edit agy-web
+```
+
+Add this drop-in so `ProtectSystem=strict` does not prevent writes to the new partition:
+
+```ini
+[Service]
+ReadWritePaths=/home/projects
+```
+
+Then add `/home/projects` under **Security → Allowed Partitions**. `ALLOWED_ROOTS` can seed the database on first setup, but if the database already has partitions, add the new path in the web UI. Do not add `/home` as a partition. Existing folders need appropriate permissions for `agyweb` on the folder and its ancestors. Restart the service after editing the unit or environment:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart agy-web
+```
+
+### Enable GitHub repository listing and cloning
+
+1. [Register a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) with `https://agy.moonio.vn/api/github/callback` as its **Callback URL**. Disable webhooks if not used. Set repository **Contents: Read-only** (Metadata is automatically read-only), then install the app on the repositories you want AGY Control to access.
+2. Set these values in the server `.env` file and restart `agy-web`. The **Client ID** is not the numeric App ID. Keep the Client Secret on the server only. Configure the reverse proxy not to log the OAuth callback query string (it contains a one-time authorization code).
+
+   ```dotenv
+   GITHUB_APP_CLIENT_ID=
+   GITHUB_APP_CLIENT_SECRET=
+   GITHUB_APP_CALLBACK_URL=https://agy.moonio.vn/api/github/callback
+   GITHUB_APP_SLUG=
+   ```
+
+3. Sign in to AGY Control as admin and choose **Projects → Add Project Folder → Clone from GitHub → Connect GitHub**. Authorize the app, select a repository and a parent folder, then choose **Clone repository**.
+
+GitHub authorization is kept in server memory for the current web session; reconnect after expiration, logout or a server restart. The clone stores a clean HTTPS remote without a token. For subsequent private-repo pull/push in the Git tab, configure separate Git credentials (for example a repo-specific SSH deploy key, then switch the remote to SSH) for `agyweb`. Push requires write permission. Local Git actions continue to work without GitHub sign-in.
+
 ## Development
 
 ```bash

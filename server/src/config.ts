@@ -26,6 +26,10 @@ const EnvSchema = z.object({
   APP_MASTER_KEY: z.string().optional().default(''),
   ALLOWED_ROOTS: z.string().optional().default(''),
   AGY_BIN: z.string().default('agy'),
+  GITHUB_APP_CLIENT_ID: z.string().trim().default(''),
+  GITHUB_APP_CLIENT_SECRET: z.string().trim().default(''),
+  GITHUB_APP_CALLBACK_URL: z.string().trim().default(''),
+  GITHUB_APP_SLUG: z.string().trim().default(''),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(24),
 });
 
@@ -82,5 +86,11 @@ export const config = {
   appMasterKey: resolveHexKey(raw.APP_MASTER_KEY, 'APP_MASTER_KEY'),
   allowedRoots: parsedRoots,
   agyBin: raw.AGY_BIN,
+  github: {
+    clientId: raw.GITHUB_APP_CLIENT_ID,
+    clientSecret: raw.GITHUB_APP_CLIENT_SECRET,
+    callbackUrl: raw.GITHUB_APP_CALLBACK_URL,
+    slug: raw.GITHUB_APP_SLUG,
+  },
   sessionTtlMs: raw.SESSION_TTL_HOURS * 60 * 60 * 1000,
 };

@@ -11,13 +11,16 @@ import {
   RefreshCw,
   Trash2,
   X,
-  ArrowUp,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
+import { ProjectImport } from './ProjectImport';
 import type { FileEntry, Project } from '../lib/types';
 
 interface ProjectSidebarProps {
   open: boolean;
+  admin: boolean;
+  githubReturn: string | null;
+  onDismissGithubReturn: () => void;
   onCloseMobile: () => void;
   projects: Project[];
   activeProject: Project | null;
@@ -29,6 +32,9 @@ interface ProjectSidebarProps {
 
 export function ProjectSidebar({
   open,
+  admin,
+  githubReturn,
+  onDismissGithubReturn,
   onCloseMobile,
   projects,
   activeProject,
@@ -37,22 +43,16 @@ export function ProjectSidebar({
   onOpenFile,
   activeFilePath,
 }: ProjectSidebarProps) {
-  const [tab, setTab] = useState<'files' | 'projects'>(activeProject ? 'files' : 'projects');
+  const [tab, setTab] = useState<'files' | 'projects'>(!githubReturn && activeProject ? 'files' : 'projects');
   const [treeCache, setTreeCache] = useState<Record<string, FileEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [treeError, setTreeError] = useState('');
 
-  // Add Project browser state
-  const [showAddProject, setShowAddProject] = useState(false);
-  const [browsePath, setBrowsePath] = useState<string | null>(null);
-  const [browseEntries, setBrowseEntries] = useState<Array<{ name: string; path: string }>>([]);
-  const [newProjName, setNewProjName] = useState('');
-  const [newProjPath, setNewProjPath] = useState('');
-  const [projError, setProjError] = useState('');
+  const [showAddProject, setShowAddProject] = useState(Boolean(githubReturn));
 
   useEffect(() => {
     if (activeProject) {
-      setTab('files');
+      if (!githubReturn || !showAddProject) setTab('files');
       setTreeCache({});
       setExpandedDirs({});
       loadDir('');
@@ -112,47 +112,6 @@ export function ProjectSidebar({
       await loadDir(parent);
     } catch (err) {
       window.alert(err instanceof ApiError ? err.message : 'Failed to delete');
-    }
-  }
-
-  async function openBrowser(targetPath?: string) {
-    setProjError('');
-    try {
-      const url = targetPath
-        ? `/api/roots/browse?path=${encodeURIComponent(targetPath)}`
-        : '/api/roots/browse';
-      const res = await api<{ currentPath: string | null; entries: Array<{ name: string; path: string }> }>(
-        url,
-      );
-      setBrowsePath(res.currentPath);
-      setBrowseEntries(res.entries);
-      if (res.currentPath) {
-        setNewProjPath(res.currentPath);
-        const base = res.currentPath.split(/[\\/]/).filter(Boolean).pop() || '';
-        if (!newProjName) setNewProjName(base);
-      }
-    } catch (err) {
-      setProjError(err instanceof ApiError ? err.message : 'Cannot browse directory');
-    }
-  }
-
-  async function handleCreateProject() {
-    setProjError('');
-    try {
-      const res = await api<{ project: Project }>('/api/projects', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: newProjName.trim(),
-          rootPath: newProjPath.trim(),
-        }),
-      });
-      setShowAddProject(false);
-      setNewProjName('');
-      setNewProjPath('');
-      onProjectsChanged();
-      onSelectProject(res.project);
-    } catch (err) {
-      setProjError(err instanceof ApiError ? err.message : 'Failed to add project');
     }
   }
 
@@ -333,7 +292,7 @@ export function ProjectSidebar({
             type="button"
             onClick={() => {
               setShowAddProject((v) => !v);
-              if (!showAddProject) openBrowser();
+              if (showAddProject) onDismissGithubReturn();
             }}
             className="w-full py-1.5 px-2.5 border text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
             style={{
@@ -347,71 +306,14 @@ export function ProjectSidebar({
           </button>
 
           {showAddProject && (
-            <div
-              className="p-2.5 border space-y-2"
-              style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)' }}
-            >
-              {projError && (
-                <div className="text-[11px]" style={{ color: 'var(--danger)' }}>
-                  {projError}
-                </div>
-              )}
-              <div className="flex items-center justify-between text-[11px] font-mono" style={{ color: 'var(--muted)' }}>
-                <span className="truncate">{browsePath || 'Allowed Partitions'}</span>
-                {browsePath && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const parent = browsePath.replace(/[\\/][^\\/]+$/, '');
-                      openBrowser(parent || undefined);
-                    }}
-                    className="p-1 cursor-pointer shrink-0"
-                    title="Up"
-                  >
-                    <ArrowUp size={12} />
-                  </button>
-                )}
-              </div>
-              <div className="max-h-36 overflow-y-auto border divide-y" style={{ borderColor: 'var(--border)' }}>
-                {browseEntries.map((entry) => (
-                  <button
-                    key={entry.path}
-                    type="button"
-                    onClick={() => openBrowser(entry.path)}
-                    className="w-full px-2 py-1 text-left text-xs font-mono flex items-center gap-1.5 cursor-pointer hover:opacity-80"
-                    style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
-                  >
-                    <Folder size={12} style={{ color: 'var(--accent)' }} />
-                    <span className="truncate">{entry.name}</span>
-                  </button>
-                ))}
-              </div>
-              <input
-                type="text"
-                placeholder="Project name"
-                value={newProjName}
-                onChange={(e) => setNewProjName(e.target.value)}
-                className="w-full px-2 py-1 border text-xs outline-none"
-                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
-              />
-              <input
-                type="text"
-                placeholder="/srv/projects/my-app"
-                value={newProjPath}
-                onChange={(e) => setNewProjPath(e.target.value)}
-                className="w-full px-2 py-1 border text-xs font-mono outline-none"
-                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}
-              />
-              <button
-                type="button"
-                onClick={handleCreateProject}
-                disabled={!newProjName.trim() || !newProjPath.trim()}
-                className="w-full py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-              >
-                Save Project
-              </button>
-            </div>
+            <ProjectImport admin={admin} initialGithub={githubReturn} onAdded={(project) => {
+              setShowAddProject(false);
+              onDismissGithubReturn();
+              setTab('files');
+              onSelectProject(project);
+              onProjectsChanged();
+              onCloseMobile();
+            }} />
           )}
 
           <div className="space-y-1.5">

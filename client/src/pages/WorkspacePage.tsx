@@ -23,7 +23,15 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: Workspac
   const [roots, setRoots] = useState<AllowedRoot[]>([]);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
 
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [githubReturn, setGithubReturn] = useState(() => new URLSearchParams(window.location.search).get('github'));
+  const [sidebarOpen, setSidebarOpen] = useState(Boolean(githubReturn));
+
+  useEffect(() => {
+    if (!githubReturn) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('github');
+    window.history.replaceState(null, '', url);
+  }, [githubReturn]);
   const [securityTab, setSecurityTab] = useState<SecurityModalTab | null>(null);
   const [rightTab, setRightTab] = useState<'agent' | 'git'>('agent');
   const [mobileTab, setMobileTab] = useState<'agent' | 'editor' | 'git' | 'terminal'>('agent');
@@ -154,6 +162,9 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: Workspac
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <ProjectSidebar
           open={sidebarOpen}
+          admin={user.role === 'admin'}
+          githubReturn={githubReturn}
+          onDismissGithubReturn={() => setGithubReturn(null)}
           onCloseMobile={() => setSidebarOpen(false)}
           projects={projects}
           activeProject={activeProject}
