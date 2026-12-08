@@ -63,18 +63,50 @@ chmod 600 /opt/agy-control/.env
 npm run create-user -- --username admin --password "YourStrongPassword123" --role admin
 ```
 
-### 5. Systemd & Reverse Proxy
+### 5. Systemd Service (`systemctl`)
+
+Copy the unit file and start the service:
 ```bash
-sudo cp deploy/agy-web.service /etc/systemd/system/agy-web.service
+sudo cp /opt/agy-control/deploy/agy-web.service /etc/systemd/system/agy-web.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now agy-web
 ```
 
-For Nginx on Rocky Linux, enable SELinux proxy permission:
+Verify status and logs:
 ```bash
+sudo systemctl status agy-web
+sudo journalctl -u agy-web -f
+```
+
+Useful service management commands:
+```bash
+sudo systemctl restart agy-web
+sudo systemctl stop agy-web
+```
+
+> Note: `deploy/agy-web.service` uses `ProtectSystem=strict`. If you add new project directories outside `/srv/projects` to `ALLOWED_ROOTS`, add those paths to `ReadWritePaths=` in `/etc/systemd/system/agy-web.service`, then run `sudo systemctl daemon-reload && sudo systemctl restart agy-web`.
+
+### 6. Reverse Proxy & Firewall (`firewalld`)
+
+**Option A — Behind Nginx / Caddy (Recommended, HTTPS):**
+```bash
+# Allow Nginx outbound proxy under Rocky Linux SELinux
 sudo setsebool -P httpd_can_network_connect 1
+
+# Open HTTP (80) and HTTPS (443)
+sudo firewall-cmd --permanent --add-service=http
 sudo firewall-cmd --permanent --add-service=https
 sudo firewall-cmd --reload
+sudo firewall-cmd --list-all
+```
+See `deploy/Caddyfile.example` or `deploy/nginx-rocky.conf.example` for reverse proxy config.
+
+**Option B — Direct Port Access (Internal/VPN only, without reverse proxy):**
+Set `HOST=0.0.0.0` and `COOKIE_SECURE=false` in `/opt/agy-control/.env`, restart `agy-web`, then open port `3847/tcp`:
+```bash
+sudo firewall-cmd --permanent --add-port=3847/tcp
+sudo firewall-cmd --reload
+sudo firewall-cmd --list-all
 ```
 
 ## Development

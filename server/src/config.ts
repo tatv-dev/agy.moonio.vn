@@ -1,11 +1,13 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
-// Also check workspace root .env if started from server/
-dotenv.config({ path: path.resolve(process.cwd(), '..', '.env') });
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WORKSPACE_ROOT = path.resolve(__dirname, '../..');
+
+dotenv.config({ path: path.resolve(WORKSPACE_ROOT, '.env') });
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -75,7 +77,7 @@ export const config = {
   port: raw.PORT,
   trustProxy: raw.TRUST_PROXY,
   cookieSecure: raw.COOKIE_SECURE,
-  dbPath: path.resolve(raw.DB_PATH),
+  dbPath: path.isAbsolute(raw.DB_PATH) ? raw.DB_PATH : path.resolve(WORKSPACE_ROOT, raw.DB_PATH),
   dbEncryptionKey: resolveHexKey(raw.DB_ENCRYPTION_KEY, 'DB_ENCRYPTION_KEY'),
   appMasterKey: resolveHexKey(raw.APP_MASTER_KEY, 'APP_MASTER_KEY'),
   allowedRoots: parsedRoots,
