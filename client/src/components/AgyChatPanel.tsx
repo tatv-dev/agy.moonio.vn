@@ -1,460 +1,232 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import {
-  Bot,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Plus,
-  Send,
-  ShieldAlert,
-  Square,
-  Trash2,
-  Wrench,
-  X,
-} from 'lucide-react';
-import { api, ApiError, buildWsUrl } from '../lib/api';
+import { ArrowUp, Bot, ChevronDown, CircleHelp, Copy, Cpu, History, Plus, RefreshCw, ShieldAlert, Square, Trash2, Wrench } from 'lucide-react';
+import Markdown from 'react-markdown';
+import { api, buildWsUrl } from '../lib/api';
 import type { AgentMessage, AgentSession, PermissionRequest, Project } from '../lib/types';
 
-interface AgyChatPanelProps {
-  project: Project | null;
+type Models = { options: { id: string; name: string; description?: string }[]; currentId: string | null };
+type LinkState = 'connecting' | 'ready' | 'offline';
+const suggestions = ['Explain this codebase', 'Review the current changes', 'Help me plan a feature'];
+
+export function AgyChatPanel({ project, onOpenProjects }: { project: Project; onOpenProjects: () => void }) {
+  const [sessions, setSessions] = useState<AgentSession[]>([]);
+  const [session, setSession] = useState<AgentSession>();
+  const [mode, setMode] = useState<AgentSession['mode']>('acp');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [tools, setTools] = useState<Record<string, Record<string, unknown>>>({});
+  const [stream, setStream] = useState('');
+  const [activity, setActivity] = useState('');
+  const [permissions, setPermissions] = useState<PermissionRequest[]>([]);
+  const [running, setRunning] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [prompt, setPrompt] = useState('');
+  const [link, setLink] = useState<LinkState>('offline');
+  const [models, setModels] = useState<Models>();
+  const [changing, setChanging] = useState(false);
+  const [modelError, setModelError] = useState('');
+  const [error, setError] = useState('');
+  const [reconnect, setReconnect] = useState(0);
+  const socket = useRef<WebSocket | null>(null);
+  const queued = useRef<{ id: string; text: string } | null>(null);
+  const sending = useRef(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const keepBottom = useRef(true);
+  const input = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    api<{ sessions: AgentSession[] }>(`/api/projects/${project.id}/sessions`).then(data => {
+      if (active) setSessions(previous => [...previous, ...data.sessions.filter(s => !previous.some(item => item.id === s.id))]);
+    }).catch(err => { if (active) setError(String(err.message)); });
+    return () => { active = false; };
+  }, [project.id]);
+
+  useEffect(() => {
+    if (keepBottom.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+  }, [messages, stream, activity, permissions, tools]);
+
+  useEffect(() => {
+    if (input.current) {
+      input.current.style.height = 'auto';
+      input.current.style.height = `${Math.min(180, input.current.scrollHeight)}px`;
+    }
+  }, [prompt]);
+
+  function send(data: object) {
+    if (socket.current?.readyState !== WebSocket.OPEN) return false;
+    socket.current.send(JSON.stringify(data));
+    return true;
+  }
+
+  function publish(text: string, ws: WebSocket) {
+    keepBottom.current = true;
+    ws.send(JSON.stringify({ type: 'prompt', text }));
+    setMessages(previous => [...previous, { id: `local-${Date.now()}`, role: 'user', content: { text }, createdAt: Date.now() }]);
+    setPrompt(previous => previous.trim() === text ? '' : previous);
+    setRunning(true);
+  }
+
+  useEffect(() => {
+    setMessages([]);
+    setStream('');
+    setActivity('');
+    setTools({});
+    setPermissions([]);
+    setModels(undefined);
+    setChanging(false);
+    setModelError('');
+    setRunning(false);
+    sending.current = false;
+    keepBottom.current = true;
+    if (!session) { setLink('offline'); return; }
+    let active = true;
+    let request = 0;
+    async function refresh(clearTurn = false) {
+      const sequence = ++request;
+      try {
+        const data = await api<{ messages: AgentMessage[] }>(`/api/sessions/${session!.id}/messages`);
+        if (!active || request !== sequence || (!clearTurn && (sending.current || queued.current?.id === session!.id))) return;
+        setMessages(data.messages);
+        if (clearTurn) { setStream(''); setActivity(''); setTools({}); }
+      } catch (err) { if (active && request === sequence) setError(err instanceof Error ? err.message : 'Could not load conversation.'); }
+    }
+    void refresh();
+    setLink('connecting');
+    const ws = new WebSocket(buildWsUrl(`/ws/acp?sessionId=${encodeURIComponent(session.id)}`));
+    socket.current = ws;
+    ws.onopen = () => {
+      if (!active) return;
+      setLink('ready');
+      const first = queued.current;
+      if (first?.id === session.id) {
+        queued.current = null;
+        sending.current = true;
+        publish(first.text, ws);
+      } else if (session.mode === 'acp') ws.send(JSON.stringify({ type: 'prepare' }));
+    };
+    ws.onclose = () => {
+      if (!active) return;
+      setLink('offline'); setRunning(false); setChanging(false); sending.current = false;
+      if (queued.current?.id === session.id) queued.current = null;
+    };
+    ws.onmessage = event => {
+      if (!active) return;
+      try {
+        const { type, payload: p = {} } = JSON.parse(event.data);
+        switch (type) {
+          case 'status': setRunning(p.status === 'running'); break;
+          case 'models': setModels({ options: Array.isArray(p.options) ? p.options : [], currentId: p.currentId ?? null }); setChanging(false); setModelError(''); break;
+          case 'model_error': setModelError(String(p.message ?? 'Model is unavailable.')); setChanging(false); break;
+          case 'message_chunk': setStream(prev => prev + String(p.text ?? '')); break;
+          case 'thought_chunk': setActivity(prev => (prev + String(p.text ?? '')).slice(-16000)); break;
+          case 'tool_call': case 'tool_call_update': {
+            const id = String(p.toolCallId ?? p.id ?? `tool-${Date.now()}-${Math.random()}`);
+            setTools(prev => ({ ...prev, [id]: { ...prev[id], ...p } }));
+            break;
+          }
+          case 'permission_request': setPermissions(prev => [...prev.filter(item => item.rpcId !== p.rpcId), p]); break;
+          case 'turn_complete': setRunning(false); setPermissions([]); sending.current = false; void refresh(true); break;
+          case 'error': setError(String(p.message ?? 'Agent request failed.')); setRunning(false); setChanging(false); setPermissions([]); sending.current = false; void refresh(); break;
+        }
+      } catch { /* Ignore invalid events. */ }
+    };
+    return () => { active = false; if (socket.current === ws) socket.current = null; ws.close(); };
+  }, [session?.id, reconnect]);
+
+  async function create(text?: string) {
+    if (busy) return;
+    setBusy(true); setError('');
+    try {
+      const data = await api<{ session: AgentSession }>(`/api/projects/${project.id}/sessions`, {
+        method: 'POST', body: JSON.stringify({ mode, ...(text ? { title: text.replace(/\s+/g, ' ').slice(0, 70) } : {}) }),
+      });
+      if (text) queued.current = { id: data.session.id, text };
+      setSessions(prev => [data.session, ...prev]);
+      setSession(data.session);
+      setHistoryOpen(false);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not create conversation.'); }
+    finally { setBusy(false); }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const text = prompt.trim();
+    if (!text || running || busy || changing || sending.current) return;
+    setError('');
+    if (!session) { void create(text); return; }
+    const ws = socket.current;
+    if (ws?.readyState === WebSocket.OPEN) {
+      sending.current = true;
+      publish(text, ws);
+    }
+  }
+
+  async function remove() {
+    if (!session || running || !window.confirm('Delete this conversation and its history?')) return;
+    try {
+      await api(`/api/sessions/${session.id}`, { method: 'DELETE' });
+      setSessions(prev => prev.filter(item => item.id !== session.id));
+      setSession(undefined);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not delete conversation.'); }
+  }
+
+  const isEmpty = !messages.length && !stream && !activity && !Object.keys(tools).length;
+  const isHeadless = (session?.mode ?? mode) === 'headless';
+  return <section className="chat-shell" aria-label="Agent conversation">
+    <header className="chat-header">
+      <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
+      <div className="chat-header-actions">
+        <button type="button" className="ui-button" aria-label="Conversation history" aria-expanded={historyOpen} onClick={() => setHistoryOpen(v => !v)}><History size={16} /><span className="chat-action-label">History</span></button>
+        <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { queued.current = null; setSession(undefined); setPrompt(''); setError(''); setHistoryOpen(false); input.current?.focus(); }} disabled={busy}><Plus size={17} /><span className="chat-action-label">New</span></button>
+      </div>
+      {historyOpen && <div className="chat-history">
+        <div className="chat-history-title"><strong>Conversations</strong>{session && <button type="button" className="ui-button" aria-label="Delete active conversation" disabled={running} onClick={() => void remove()}><Trash2 size={14} /></button>}</div>
+        {!sessions.length && <p>No conversations for this project yet.</p>}
+        {sessions.map(item => <button type="button" key={item.id} className="history-item" aria-current={item.id === session?.id} onClick={() => { setError(''); setSession(item); setHistoryOpen(false); }}><span>{item.title}</span><small>{new Date(item.updated_at).toLocaleDateString()}</small></button>)}
+      </div>}
+    </header>
+    <div className="chat-scroll" ref={scroll} onScroll={e => { const el = e.currentTarget; keepBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72; }}>
+      <div className={`chat-canvas${isEmpty ? ' chat-canvas-empty' : ''}`}>
+        {isEmpty && <div className="chat-welcome"><div className="chat-mark"><Bot size={26} /></div><h1>What are we building?</h1><p>Ask about your code, review changes, or plan your next step in <strong>{project.name}</strong>.</p><div className="chat-suggestions">{suggestions.map(text => <button type="button" key={text} onClick={() => { setPrompt(text); input.current?.focus(); }}>{text}</button>)}</div></div>}
+        {messages.map(item => <Message key={item.id} message={item} />)}
+        {activity && <details className="chat-detail"><summary><CircleHelp size={15} /> Agent activity</summary><pre>{activity}</pre></details>}
+        {Object.entries(tools).map(([id, tool]) => <Message key={id} message={{ id, role: 'tool', content: tool, createdAt: 0 }} />)}
+        {stream && <Message message={{ id: 'stream', role: 'assistant', content: { text: stream }, createdAt: 0 }} />}
+        {running && !stream && <p className="chat-working" role="status">Agent is working…</p>}
+        {permissions.map(item => <div key={item.rpcId} className="chat-permission"><strong><ShieldAlert size={16} /> Permission required</strong><p>{item.toolCall?.title ?? item.toolCall?.kind ?? 'The agent requested permission to use a tool.'}</p><div className="chat-permission-actions">{(item.options ?? []).map(option => <button type="button" key={option.optionId} className="ui-button" onClick={() => respond(item, option.optionId)}>{option.name}</button>)}<button type="button" className="ui-button" onClick={() => respond(item, null)}>Deny</button></div></div>)}
+      </div>
+    </div>
+    <footer className="chat-footer">
+      {(error || modelError) && <div className="chat-error" role="alert">{error || modelError} <button type="button" onClick={() => { setError(''); setModelError(''); }}>Dismiss</button></div>}
+      {session && link === 'offline' && <div className="chat-error" role="status">Disconnected. Your draft stays here. <button type="button" onClick={() => setReconnect(v => v + 1)}><RefreshCw size={13} /> Reconnect</button></div>}
+      <form className="chat-composer" onSubmit={submit}>
+        <textarea aria-label="Message Antigravity" ref={input} placeholder="Message Antigravity…" rows={2} value={prompt} maxLength={16000} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) { e.preventDefault(); submit(e); } }} />
+        <div className="composer-bar">
+          <div className="composer-controls">
+            {!session && <label className="composer-select" title="Conversation mode"><Bot size={14} /><select aria-label="Conversation mode" value={mode} disabled={busy} onChange={e => setMode(e.target.value as AgentSession['mode'])}><option value="acp">Agent</option><option value="headless">Headless</option></select><ChevronDown size={12} /></label>}
+            {!isHeadless && !session && <button type="button" className="ui-button model-trigger" disabled={busy} onClick={() => void create()}><Cpu size={14} /> Choose model</button>}
+            {!isHeadless && session && (models?.options.length ? <label className="composer-select"><Cpu size={14} /><select aria-label="Model" value={models.currentId ?? ''} disabled={running || changing || link !== 'ready'} onChange={e => { setModelError(''); if (send({ type: 'set_model', modelId: e.target.value })) setChanging(true); }}><option value="" disabled>Default model</option>{models.options.map(model => <option key={model.id} value={model.id} title={model.description}>{model.name}</option>)}</select><ChevronDown size={12} /></label> : <span className="composer-model-status" title={modelError || 'Models are provided by the installed AGY CLI.'}><Cpu size={14} />{models || modelError || link === 'offline' ? 'Default model' : 'Loading models…'}</span>)}
+            {isHeadless && <span className="composer-model-status">CLI default</span>}
+          </div>
+          {running ? <button type="button" className="chat-send" aria-label="Stop agent" onClick={() => send({ type: 'cancel' })}><Square size={16} /></button> : <button type="submit" className="chat-send" aria-label="Send message" disabled={!prompt.trim() || busy || changing || Boolean(session && link !== 'ready')}><ArrowUp size={19} /></button>}
+        </div>
+      </form>
+      <div className="composer-caption"><button type="button" onClick={onOpenProjects}>Project: {project.name}</button><span>{changing ? 'Changing model…' : 'Shift + Enter for a new line'}</span></div>
+    </footer>
+  </section>;
+
+  function respond(item: PermissionRequest, optionId: string | null) {
+    if (send({ type: 'permission_response', rpcId: item.rpcId, optionId })) setPermissions(prev => prev.filter(p => p.rpcId !== item.rpcId));
+  }
 }
 
-export function AgyChatPanel({ project }: AgyChatPanelProps) {
-  const [sessions, setSessions] = useState<AgentSession[]>([]);
-  const [activeSession, setActiveSession] = useState<AgentSession | null>(null);
-  const [messages, setMessages] = useState<AgentMessage[]>([]);
-  const [mode, setMode] = useState<'acp' | 'headless'>('acp');
-  const [status, setStatus] = useState<'idle' | 'running' | 'stopped'>('idle');
-  const [streamText, setStreamText] = useState('');
-  const [streamThought, setStreamThought] = useState('');
-  const [showThought, setShowThought] = useState(false);
-  const [permissionReq, setPermissionReq] = useState<PermissionRequest | null>(null);
-  const [prompt, setPrompt] = useState('');
-  const [error, setError] = useState('');
-
-  const wsRef = useRef<WebSocket | null>(null);
-  const endRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, streamText, permissionReq]);
-
-  async function loadSessions(projId: string) {
-    try {
-      const res = await api<{ sessions: AgentSession[] }>(`/api/projects/${projId}/sessions`);
-      setSessions(res.sessions);
-      if (res.sessions.length > 0) {
-        setActiveSession(res.sessions[0]);
-      } else {
-        setActiveSession(null);
-        setMessages([]);
-      }
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load sessions');
-    }
-  }
-
-  useEffect(() => {
-    setSessions([]);
-    setActiveSession(null);
-    setMessages([]);
-    setStreamText('');
-    setStreamThought('');
-    setPermissionReq(null);
-    if (project) loadSessions(project.id);
-  }, [project?.id]);
-
-  async function loadMessages(sessionId: string) {
-    try {
-      const res = await api<{ messages: AgentMessage[] }>(`/api/sessions/${sessionId}/messages`);
-      setMessages(res.messages);
-    } catch {
-      // Ignore
-    }
-  }
-
-  useEffect(() => {
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-    if (!activeSession) return;
-
-    loadMessages(activeSession.id);
-    const ws = new WebSocket(buildWsUrl(`/ws/acp?sessionId=${encodeURIComponent(activeSession.id)}`));
-    wsRef.current = ws;
-
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data) as {
-          type: string;
-          payload?: Record<string, unknown>;
-        };
-        const p = msg.payload ?? {};
-        if (msg.type === 'status') {
-          const next = p.status as 'idle' | 'running' | 'stopped';
-          if (next) setStatus(next);
-        } else if (msg.type === 'message_chunk') {
-          setStreamText((prev) => prev + String(p.text ?? ''));
-        } else if (msg.type === 'thought_chunk') {
-          setStreamThought((prev) => prev + String(p.text ?? ''));
-        } else if (msg.type === 'tool_call') {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `tool-${Date.now()}-${Math.random()}`,
-              role: 'tool',
-              content: p,
-              createdAt: Date.now(),
-            },
-          ]);
-        } else if (msg.type === 'permission_request') {
-          setPermissionReq(p as unknown as PermissionRequest);
-        } else if (msg.type === 'turn_complete') {
-          setStreamText('');
-          setStreamThought('');
-          setPermissionReq(null);
-          loadMessages(activeSession.id);
-        } else if (msg.type === 'error') {
-          setError(String(p.message ?? 'Agent error'));
-          setStreamText('');
-        }
-      } catch {
-        // Ignore parse error
-      }
-    };
-
-    return () => {
-      ws.close();
-    };
-  }, [activeSession?.id]);
-
-  async function handleNewSession() {
-    if (!project) return;
-    setError('');
-    try {
-      const res = await api<{ session: AgentSession }>(`/api/projects/${project.id}/sessions`, {
-        method: 'POST',
-        body: JSON.stringify({ mode }),
-      });
-      setSessions((prev) => [res.session, ...prev]);
-      setActiveSession(res.session);
-      setMessages([]);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to create session');
-    }
-  }
-
-  async function handleDeleteSession() {
-    if (!activeSession || !project) return;
-    await api(`/api/sessions/${activeSession.id}`, { method: 'DELETE' });
-    await loadSessions(project.id);
-  }
-
-  async function handleSend(e: FormEvent) {
-    e.preventDefault();
-    if (!prompt.trim() || !project) return;
-    setError('');
-
-    let targetSession = activeSession;
-    if (!targetSession) {
-      const res = await api<{ session: AgentSession }>(`/api/projects/${project.id}/sessions`, {
-        method: 'POST',
-        body: JSON.stringify({ mode }),
-      });
-      targetSession = res.session;
-      setSessions((prev) => [res.session, ...prev]);
-      setActiveSession(res.session);
-      // Wait briefly for WS connection
-      await new Promise((r) => setTimeout(r, 250));
-    }
-
-    const text = prompt.trim();
-    setPrompt('');
-    setMessages((prev) => [
-      ...prev,
-      { id: `u-${Date.now()}`, role: 'user', content: { text }, createdAt: Date.now() },
-    ]);
-
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'prompt', text }));
-    } else {
-      setError('WebSocket not connected yet. Please retry.');
-    }
-  }
-
-  function handlePermission(optionId: string | null) {
-    if (!permissionReq || !wsRef.current) return;
-    wsRef.current.send(
-      JSON.stringify({
-        type: 'permission_response',
-        rpcId: permissionReq.rpcId,
-        optionId,
-      }),
-    );
-    setPermissionReq(null);
-  }
-
-  if (!project) {
-    return (
-      <div className="h-full flex flex-col items-center justify-center p-6 text-center" style={{ color: 'var(--muted)' }}>
-        <Bot size={24} className="mb-2" />
-        <p className="text-xs">Select a project to start controlling Antigravity.</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="h-full flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg)' }}>
-      {/* Session Header */}
-      <div
-        className="px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0"
-        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-      >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <Bot size={15} style={{ color: 'var(--accent)' }} className="shrink-0" />
-          <select
-            value={activeSession?.id ?? ''}
-            onChange={(e) => {
-              const found = sessions.find((s) => s.id === e.target.value);
-              if (found) setActiveSession(found);
-            }}
-            className="text-xs font-mono px-2 py-1 border outline-none min-w-0 flex-1 max-w-[200px]"
-            style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
-          >
-            {sessions.length === 0 ? (
-              <option value="">New session</option>
-            ) : (
-              sessions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.title} ({s.mode})
-                </option>
-              ))
-            )}
-          </select>
-
-          <select
-            value={mode}
-            onChange={(e) => setMode(e.target.value as 'acp' | 'headless')}
-            className="text-[11px] font-mono px-1.5 py-1 border outline-none"
-            style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--muted)' }}
-            title="Execution mode"
-          >
-            <option value="acp">ACP</option>
-            <option value="headless">Headless</option>
-          </select>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span
-            className="px-1.5 py-0.5 border text-[10px] font-mono uppercase"
-            style={{
-              borderColor: status === 'running' ? 'var(--accent)' : 'var(--border)',
-              color: status === 'running' ? 'var(--accent)' : 'var(--muted)',
-            }}
-          >
-            {status}
-          </span>
-          <button
-            type="button"
-            onClick={handleNewSession}
-            className="p-1.5 border cursor-pointer"
-            style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
-            title="New session"
-          >
-            <Plus size={13} />
-          </button>
-          {activeSession && (
-            <button
-              type="button"
-              onClick={handleDeleteSession}
-              className="p-1.5 border cursor-pointer"
-              style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
-              title="Delete session"
-            >
-              <Trash2 size={13} />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Messages Stream */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
-        {messages.map((m) => {
-          if (m.role === 'tool') {
-            const title = String(m.content.title ?? m.content.name ?? m.content.kind ?? 'Tool Call');
-            return (
-              <div
-                key={m.id}
-                className="px-2.5 py-1.5 border text-xs font-mono flex items-center gap-2"
-                style={{
-                  backgroundColor: 'var(--surface)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--muted)',
-                }}
-              >
-                <Wrench size={12} style={{ color: 'var(--accent)' }} />
-                <span className="truncate">{title}</span>
-              </div>
-            );
-          }
-
-          if (m.role === 'system') {
-            return (
-              <div
-                key={m.id}
-                className="px-2.5 py-2 border text-xs font-mono"
-                style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
-              >
-                {String(m.content.error ?? m.content.text ?? '')}
-              </div>
-            );
-          }
-
-          const isUser = m.role === 'user';
-          const text = String(m.content.text ?? '');
-          return (
-            <div
-              key={m.id}
-              className={`p-3 border text-xs whitespace-pre-wrap break-words ${
-                isUser ? 'ml-6' : 'mr-2'
-              }`}
-              style={{
-                backgroundColor: isUser ? 'var(--surface-2)' : 'var(--surface)',
-                borderColor: isUser ? 'var(--accent)' : 'var(--border)',
-              }}
-            >
-              <div className="text-[10px] font-mono uppercase mb-1" style={{ color: 'var(--muted)' }}>
-                {isUser ? 'You' : 'Antigravity'}
-              </div>
-              <div className="leading-relaxed">{text}</div>
-            </div>
-          );
-        })}
-
-        {streamThought && (
-          <div className="border p-2 text-xs" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
-            <button
-              type="button"
-              onClick={() => setShowThought((v) => !v)}
-              className="flex items-center gap-1 text-[11px] font-mono cursor-pointer"
-              style={{ color: 'var(--muted)' }}
-            >
-              {showThought ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-              <span>Reasoning</span>
-            </button>
-            {showThought && (
-              <div className="mt-1.5 font-mono text-[11px] whitespace-pre-wrap" style={{ color: 'var(--muted)' }}>
-                {streamThought}
-              </div>
-            )}
-          </div>
-        )}
-
-        {streamText && (
-          <div
-            className="p-3 border text-xs whitespace-pre-wrap break-words mr-2"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-          >
-            <div className="text-[10px] font-mono uppercase mb-1" style={{ color: 'var(--accent)' }}>
-              Antigravity (streaming)
-            </div>
-            <div className="leading-relaxed">{streamText}</div>
-          </div>
-        )}
-
-        {permissionReq && (
-          <div
-            className="p-3 border space-y-2"
-            style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--warning)' }}
-          >
-            <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--warning)' }}>
-              <ShieldAlert size={15} />
-              <span>Permission Required</span>
-            </div>
-            <div className="text-xs font-mono" style={{ color: 'var(--text)' }}>
-              {permissionReq.toolCall?.title || permissionReq.toolCall?.kind || 'Tool execution request'}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {(permissionReq.options && permissionReq.options.length > 0
-                ? permissionReq.options
-                : [{ optionId: 'allow_once', name: 'Approve' }]
-              ).map((opt) => (
-                <button
-                  key={opt.optionId}
-                  type="button"
-                  onClick={() => handlePermission(opt.optionId)}
-                  className="px-2.5 py-1 text-xs font-medium flex items-center gap-1 cursor-pointer"
-                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-                >
-                  <Check size={12} />
-                  <span>{opt.name}</span>
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => handlePermission(null)}
-                className="px-2.5 py-1 border text-xs flex items-center gap-1 cursor-pointer"
-                style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
-              >
-                <X size={12} />
-                <span>Deny</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div className="p-2.5 border text-xs font-mono" style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}>
-            {error}
-          </div>
-        )}
-
-        <div ref={endRef} />
-      </div>
-
-      {/* Prompt Input */}
-      <form
-        onSubmit={handleSend}
-        className="p-2.5 border-t flex items-end gap-2 shrink-0"
-        style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-      >
-        <textarea
-          rows={2}
-          placeholder="Instruct Antigravity..."
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              handleSend(e);
-            }
-          }}
-          className="flex-1 px-2.5 py-1.5 border text-xs outline-none resize-none"
-          style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
-        />
-        {status === 'running' ? (
-          <button
-            type="button"
-            onClick={() => wsRef.current?.send(JSON.stringify({ type: 'cancel' }))}
-            className="p-2.5 border cursor-pointer shrink-0"
-            style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
-            title="Stop"
-          >
-            <Square size={15} />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            disabled={!prompt.trim()}
-            className="p-2.5 cursor-pointer shrink-0 disabled:opacity-40"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-            title="Send prompt"
-          >
-            <Send size={15} />
-          </button>
-        )}
-      </form>
-    </div>
-  );
+function Message({ message }: { message: AgentMessage }) {
+  if (message.role === 'tool') return <details className="chat-detail"><summary><Wrench size={14} /> {String(message.content.title ?? message.content.kind ?? 'Tool activity')} <small>{String(message.content.status ?? '')}</small></summary><pre>{JSON.stringify(message.content, null, 2)}</pre></details>;
+  if (message.role === 'system') return <p className="chat-error">{String(message.content.error ?? message.content.text ?? 'Agent notice')}</p>;
+  const text = String(message.content.text ?? '');
+  return <article className={`chat-message chat-${message.role}`}><header>{message.role === 'user' ? 'You' : 'Antigravity'}{message.role === 'assistant' && text && <button type="button" className="ui-button" aria-label="Copy response" onClick={() => void navigator.clipboard?.writeText(text).catch(() => {})}><Copy size={13} /></button>}</header>
+    {message.role === 'user' ? <div className="chat-user-text">{text}</div> : <div className="chat-markdown"><Markdown skipHtml components={{ img: () => null }}>{text}</Markdown></div>}
+    {typeof message.content.thought === 'string' && message.content.thought && <details className="chat-detail"><summary><CircleHelp size={14} /> Agent activity</summary><pre>{message.content.thought}</pre></details>}
+  </article>;
 }

@@ -20,9 +20,9 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     const sessions = db
       .prepare(
-        'SELECT id, project_id, title, mode, status, created_at, updated_at FROM agent_sessions WHERE project_id = ? ORDER BY updated_at DESC',
+        'SELECT id, project_id, title, mode, status, created_at, updated_at FROM agent_sessions WHERE project_id = ? AND user_id = ? ORDER BY updated_at DESC',
       )
-      .all(id);
+      .all(id, req.authUser!.id);
     return { sessions };
   });
 
@@ -50,7 +50,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/sessions/:sessionId', { preHandler: requireAuth }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
-    const existing = db.prepare('SELECT id FROM agent_sessions WHERE id = ?').get(sessionId);
+    const existing = db.prepare('SELECT id FROM agent_sessions WHERE id = ? AND user_id = ?').get(sessionId, req.authUser!.id);
     if (!existing) return reply.code(404).send({ error: 'Session not found' });
 
     acpManager.stopSession(sessionId);
@@ -61,7 +61,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/sessions/:sessionId/messages', { preHandler: requireAuth }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
-    const existing = db.prepare('SELECT id FROM agent_sessions WHERE id = ?').get(sessionId);
+    const existing = db.prepare('SELECT id FROM agent_sessions WHERE id = ? AND user_id = ?').get(sessionId, req.authUser!.id);
     if (!existing) return reply.code(404).send({ error: 'Session not found' });
 
     const rows = db

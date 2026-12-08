@@ -24,7 +24,7 @@ function checkWsOrigin(req: IncomingMessage): boolean {
 }
 
 export function attachWebSocketServer(app: FastifyInstance): () => void {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
   const activePtys = new Set<PtySession>();
 
   app.server.on('upgrade', (req, socket, head) => {
@@ -68,7 +68,7 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
   };
 }
 
-function handleAcpSocket(ws: WebSocket, url: URL, _userId: string): void {
+function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
   const sessionId = url.searchParams.get('sessionId');
   if (!sessionId) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'sessionId is required' } }));
@@ -76,7 +76,7 @@ function handleAcpSocket(ws: WebSocket, url: URL, _userId: string): void {
     return;
   }
 
-  const runtime = acpManager.getOrCreate(sessionId);
+  const runtime = acpManager.getOrCreate(sessionId, userId);
   if (!runtime) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'Agent session not found' } }));
     ws.close();
@@ -103,10 +103,15 @@ function handleAcpSocket(ws: WebSocket, url: URL, _userId: string): void {
       const msg = JSON.parse(raw.toString('utf8')) as {
         type: string;
         text?: string;
+        modelId?: string;
         rpcId?: number | string;
         optionId?: string | null;
       };
-      if (msg.type === 'prompt' && typeof msg.text === 'string') {
+      if (msg.type === 'prepare') {
+        await runtime.prepare();
+      } else if (msg.type === 'set_model' && typeof msg.modelId === 'string' && msg.modelId.length <= 256) {
+        await runtime.setModel(msg.modelId);
+      } else if (msg.type === 'prompt' && typeof msg.text === 'string' && msg.text.length <= 16000) {
         await runtime.sendPrompt(msg.text);
       } else if (msg.type === 'cancel') {
         runtime.cancel();

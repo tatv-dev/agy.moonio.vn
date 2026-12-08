@@ -5,12 +5,15 @@ import readline from 'node:readline';
 import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
+import { parseModels, type ModelState } from './acp-models.js';
 
 export type AgentMode = 'acp' | 'headless';
 
 export interface AcpEvent {
   type:
     | 'status'
+    | 'models'
+    | 'model_error'
     | 'message_chunk'
     | 'thought_chunk'
     | 'tool_call'
@@ -37,6 +40,11 @@ class AcpSessionRuntime extends EventEmitter {
   private rpcSeq = 1;
   private pending = new Map<number, PendingRpc>();
   private initialized = false;
+  private starting: Promise<void> | null = null;
+  private turnActive = false;
+  private modelChanging = false;
+  private models: ModelState = { options: [], currentId: null };
+  private disposed = false;
   private status: 'idle' | 'running' | 'stopped' = 'idle';
   private activeAssistantText = '';
   private activeThoughtText = '';
@@ -89,9 +97,18 @@ class AcpSessionRuntime extends EventEmitter {
     }
     const id = this.rpcSeq++;
     const msg = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
+    const proc = this.proc;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.proc!.stdin.write(msg, 'utf8');
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Antigravity did not respond to ${method}.`));
+      }, method === 'session/prompt' ? 30 * 60_000 : 20_000);
+      timer.unref();
+      const fail = (err: Error) => { clearTimeout(timer); reject(err); };
+      this.pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: fail });
+      proc.stdin.write(msg, 'utf8', err => {
+        if (err && this.pending.delete(id)) fail(err);
+      });
     });
   }
 
@@ -110,11 +127,57 @@ class AcpSessionRuntime extends EventEmitter {
     this.proc.stdin.write(msg, 'utf8');
   }
 
-  private async ensureAcpStarted(): Promise<void> {
-    if (this.proc && !this.proc.killed && this.initialized && this.acpSessionId) {
+  private emitModels() {
+    this.emitEvent('models', { options: this.models.options, currentId: this.models.currentId });
+  }
+
+  async prepare(): Promise<void> {
+    try {
+      if (this.mode === 'acp') await this.ensureAcpStarted();
+      this.emitModels();
+    } catch (err) {
+      this.emitEvent('model_error', { message: err instanceof Error ? err.message : 'Could not load models.' });
+    }
+  }
+
+  async setModel(modelId: string): Promise<void> {
+    if (this.turnActive || this.modelChanging) {
+      this.emitEvent('model_error', { message: 'Wait for the current agent action before changing models.' });
       return;
     }
+    this.modelChanging = true;
+    try {
+      if (this.mode !== 'acp') throw new Error('Headless mode uses the CLI default model.');
+      await this.ensureAcpStarted();
+      if (!this.models.options.some(model => model.id === modelId)) throw new Error('This model is not available for the current session.');
+      const sessionId = this.acpSessionId;
+      if (this.models.configId) {
+        const result = await this.sendRpcRequest('session/set_config_option', { sessionId, configId: this.models.configId, value: modelId });
+        this.models = parseModels(result);
+      } else {
+        await this.sendRpcRequest('session/set_model', { sessionId, modelId });
+        this.models = { ...this.models, currentId: modelId };
+      }
+      this.emitModels();
+    } catch (err) {
+      this.emitEvent('model_error', { message: err instanceof Error ? err.message : 'Could not change model.' });
+    } finally { this.modelChanging = false; }
+  }
 
+  private async ensureAcpStarted(): Promise<void> {
+    if (this.disposed) throw new Error('Conversation was closed.');
+    if (this.starting) return this.starting;
+    if (this.proc && !this.proc.killed && this.initialized && this.acpSessionId) return;
+    this.starting = this.startAcp().catch(err => {
+      if (this.proc && !this.proc.killed) this.proc.kill();
+      this.initialized = false;
+      this.acpSessionId = null;
+      throw err;
+    }).finally(() => { this.starting = null; });
+    return this.starting;
+  }
+
+  private async startAcp(): Promise<void> {
     const validRoot = assertPathInAllowedRoots(this.projectRoot);
     const proc = spawn(config.agyBin, ['acp', '--add-dir', validRoot], {
       cwd: validRoot,
@@ -123,22 +186,19 @@ class AcpSessionRuntime extends EventEmitter {
     });
     this.proc = proc;
 
-    proc.on('error', (err) => {
-      this.emitEvent('error', {
-        message: `Failed to start "${config.agyBin} acp": ${err.message}. Verify agy CLI is installed and on PATH.`,
-      });
-      this.updateDbStatus('stopped');
-    });
-
-    proc.on('exit', (code) => {
-      for (const [, pending] of this.pending) {
-        pending.reject(new Error(`ACP process exited with code ${code ?? 'null'}`));
-      }
+    const close = (err: Error) => {
+      if (this.proc !== proc) return;
+      for (const pending of this.pending.values()) pending.reject(err);
       this.pending.clear();
       this.initialized = false;
+      this.acpSessionId = null;
+      this.models = { options: [], currentId: null };
       this.proc = null;
-      this.updateDbStatus('stopped');
-    });
+      if (!this.disposed) this.updateDbStatus('stopped');
+    };
+    proc.on('error', err => close(new Error(`Could not start AGY CLI: ${err.message}. Check AGY_BIN and the service user.`)));
+    proc.stdin.on('error', () => { /* write callback rejects the request */ });
+    proc.on('close', code => close(new Error(`AGY CLI exited (${code ?? 'terminated'}). Check the service logs and AGY login.`)));
 
     const rl = readline.createInterface({ input: proc.stdout });
     rl.on('line', (line) => {
@@ -171,15 +231,16 @@ class AcpSessionRuntime extends EventEmitter {
         fs: { readTextFile: false, writeTextFile: false },
       },
     });
-    this.initialized = true;
-
     const sessionRes = (await this.sendRpcRequest('session/new', {
       cwd: validRoot,
       mcpServers: [],
     })) as { sessionId?: string } | undefined;
-
-    this.acpSessionId = sessionRes?.sessionId ?? crypto.randomUUID();
-    this.updateDbStatus('idle', this.acpSessionId);
+    if (!sessionRes?.sessionId || this.disposed || this.proc !== proc) throw new Error('AGY CLI did not open an ACP session.');
+    this.acpSessionId = sessionRes.sessionId;
+    this.initialized = true;
+    this.models = parseModels(sessionRes);
+    this.updateDbStatus(this.turnActive ? 'running' : 'idle', this.acpSessionId);
+    this.emitModels();
   }
 
   private handleRpcMessage(msg: {
@@ -210,7 +271,10 @@ class AcpSessionRuntime extends EventEmitter {
       const kind = String(update.sessionUpdate ?? update.type ?? '');
       const content = update.content as { text?: string } | undefined;
 
-      if (kind === 'agent_message_chunk' || kind === 'agent_message') {
+      if (kind === 'config_option_update') {
+        this.models = parseModels(update);
+        this.emitModels();
+      } else if (kind === 'agent_message_chunk' || kind === 'agent_message') {
         const text = String(content?.text ?? update.text ?? '');
         if (text) {
           this.activeAssistantText += text;
@@ -242,8 +306,23 @@ class AcpSessionRuntime extends EventEmitter {
 
   async sendPrompt(text: string): Promise<void> {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed || this.disposed) return;
+    if (this.turnActive || this.modelChanging) {
+      this.emitEvent('error', { message: 'Wait for the current action before sending another message.' });
+      return;
+    }
+    this.turnActive = true;
+    try {
+      await this.runPrompt(trimmed);
+    } catch (err) {
+      if (!this.disposed) {
+        this.updateDbStatus('idle');
+        this.emitEvent('error', { message: err instanceof Error ? err.message : 'Agent request failed.' });
+      }
+    } finally { this.turnActive = false; }
+  }
 
+  private async runPrompt(trimmed: string): Promise<void> {
     this.persistMessage('user', { text: trimmed });
     this.activeAssistantText = '';
     this.activeThoughtText = '';
@@ -269,10 +348,11 @@ class AcpSessionRuntime extends EventEmitter {
       this.updateDbStatus('idle');
       this.emitEvent('turn_complete', { result });
     } catch (err) {
+      if (this.disposed) return;
       const message = err instanceof Error ? err.message : 'ACP prompt failed';
-      this.emitEvent('error', { message });
       this.persistMessage('system', { error: message });
       this.updateDbStatus('idle');
+      this.emitEvent('error', { message });
     }
   }
 
@@ -330,6 +410,7 @@ class AcpSessionRuntime extends EventEmitter {
 
       proc.on('close', () => {
         this.proc = null;
+        if (this.disposed) { resolve(); return; }
         if (this.activeAssistantText) {
           this.persistMessage('assistant', { text: this.activeAssistantText });
         }
@@ -346,20 +427,17 @@ class AcpSessionRuntime extends EventEmitter {
     } else if (this.proc && !this.proc.killed) {
       this.proc.kill('SIGTERM');
     }
-    this.updateDbStatus('idle');
   }
 
   stop(): void {
-    if (this.proc && !this.proc.killed) {
-      this.proc.kill('SIGTERM');
+    this.disposed = true;
+    const proc = this.proc;
+    if (proc && proc.exitCode === null && proc.signalCode === null) {
+      proc.kill('SIGTERM');
       setTimeout(() => {
-        if (this.proc && !this.proc.killed) {
-          this.proc.kill('SIGKILL');
-        }
-      }, 1500);
+        if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
+      }, 1500).unref();
     }
-    this.proc = null;
-    this.initialized = false;
     this.updateDbStatus('stopped');
   }
 }
@@ -367,9 +445,7 @@ class AcpSessionRuntime extends EventEmitter {
 class AcpManager {
   private runtimes = new Map<string, AcpSessionRuntime>();
 
-  getOrCreate(sessionId: string): AcpSessionRuntime | null {
-    const existing = this.runtimes.get(sessionId);
-    if (existing) return existing;
+  getOrCreate(sessionId: string, userId: string): AcpSessionRuntime | null {
 
     const db = getDb();
     const row = db
@@ -377,11 +453,13 @@ class AcpManager {
         `SELECT s.id, s.mode, p.root_path
          FROM agent_sessions s
          JOIN projects p ON p.id = s.project_id
-         WHERE s.id = ?`,
+         WHERE s.id = ? AND s.user_id = ?`,
       )
-      .get(sessionId) as { id: string; mode: AgentMode; root_path: string } | undefined;
+      .get(sessionId, userId) as { id: string; mode: AgentMode; root_path: string } | undefined;
 
     if (!row) return null;
+    const existing = this.runtimes.get(sessionId);
+    if (existing) return existing;
     const runtime = new AcpSessionRuntime(row.id, row.root_path, row.mode);
     this.runtimes.set(sessionId, runtime);
     return runtime;

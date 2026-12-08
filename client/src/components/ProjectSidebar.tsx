@@ -18,6 +18,7 @@ import type { FileEntry, Project } from '../lib/types';
 
 interface ProjectSidebarProps {
   open: boolean;
+  projectsRequest: number;
   admin: boolean;
   githubReturn: string | null;
   onDismissGithubReturn: () => void;
@@ -32,6 +33,7 @@ interface ProjectSidebarProps {
 
 export function ProjectSidebar({
   open,
+  projectsRequest,
   admin,
   githubReturn,
   onDismissGithubReturn,
@@ -49,6 +51,8 @@ export function ProjectSidebar({
   const [treeError, setTreeError] = useState('');
 
   const [showAddProject, setShowAddProject] = useState(Boolean(githubReturn));
+
+  useEffect(() => { if (projectsRequest) setTab('projects'); }, [projectsRequest]);
 
   useEffect(() => {
     if (activeProject) {
@@ -191,7 +195,7 @@ export function ProjectSidebar({
 
   const sidebarContent = (
     <aside
-      className="w-64 h-full border-r flex flex-col shrink-0"
+      className="project-sidebar w-64 h-full border-r flex flex-col shrink-0"
       style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
     >
       <div className="flex items-center border-b" style={{ borderColor: 'var(--border)' }}>
@@ -360,18 +364,9 @@ export function ProjectSidebar({
   );
 
   return (
-    <>
-      <div className="hidden lg:block h-full">{sidebarContent}</div>
-      {open && (
-        <div className="fixed inset-0 z-40 lg:hidden flex">
-          <div className="h-full z-10">{sidebarContent}</div>
-          <div
-            className="flex-1 h-full"
-            style={{ backgroundColor: 'rgba(0,0,0,0.6)' }}
-            onClick={onCloseMobile}
-          />
-        </div>
-      )}
-    </>
+    <div className={`work-sidebar${open ? ' work-sidebar-open' : ''}`}>
+      {sidebarContent}
+      {open && <button type="button" className="work-sidebar-backdrop" aria-label="Close workspace sidebar" onClick={onCloseMobile} />}
+    </div>
   );
 }

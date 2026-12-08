@@ -1,340 +1,155 @@
-import { useEffect, useState } from 'react';
-import { Bot, FileCode2, GitBranch, Terminal, ChevronDown, ChevronUp } from 'lucide-react';
-import { api, ApiError } from '../lib/api';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Bot, FileCode2, FolderOpen, GitBranch, Menu, Moon, Settings, Sun, Terminal, X, LogOut } from 'lucide-react';
+import { api } from '../lib/api';
 import type { AllowedRoot, AuthUser, OpenTab, Project, SystemStatus } from '../lib/types';
-import { Topbar } from '../components/Topbar';
 import { ProjectSidebar } from '../components/ProjectSidebar';
-import { EditorPanel } from '../components/EditorPanel';
-import { GitPanel } from '../components/GitPanel';
 import { AgyChatPanel } from '../components/AgyChatPanel';
-import { TerminalDrawer } from '../components/TerminalDrawer';
 import { PartitionsModal, type SecurityModalTab } from '../components/PartitionsModal';
 
-interface WorkspacePageProps {
-  user: AuthUser;
-  theme: 'dark' | 'light';
-  onToggleTheme: () => void;
-  onLogout: () => void;
-}
+const EditorPanel = lazy(() => import('../components/EditorPanel').then(m => ({ default: m.EditorPanel })));
+const GitPanel = lazy(() => import('../components/GitPanel').then(m => ({ default: m.GitPanel })));
+const TerminalDrawer = lazy(() => import('../components/TerminalDrawer').then(m => ({ default: m.TerminalDrawer })));
+const views = [{ id: 'editor', label: 'Editor', Icon: FileCode2 }, { id: 'git', label: 'Git', Icon: GitBranch }, { id: 'terminal', label: 'Terminal', Icon: Terminal }] as const;
+type Tool = typeof views[number]['id'];
+type Diff = { path: string; original: string; modified: string };
 
-export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: WorkspacePageProps) {
+export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme: 'dark' | 'light'; onToggleTheme: () => void; onLogout: () => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [activeProject, setActiveProject] = useState<Project | null>(null);
+  const [projectId, setProjectId] = useState(() => localStorage.getItem('agy-project') ?? '');
   const [roots, setRoots] = useState<AllowedRoot[]>([]);
-  const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
-
-  const [githubReturn, setGithubReturn] = useState(() => new URLSearchParams(window.location.search).get('github'));
+  const [status, setStatus] = useState<SystemStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [githubReturn, setGithubReturn] = useState(() => new URLSearchParams(location.search).get('github'));
   const [sidebarOpen, setSidebarOpen] = useState(Boolean(githubReturn));
+  const [sidebarRequest, requestSidebar] = useState(0);
+  const [securityTab, setSecurityTab] = useState<SecurityModalTab | null>(null);
+  const [tool, setTool] = useState<Tool | null>(null);
+  const [terminalStarted, setTerminalStarted] = useState(false);
+  const [tabs, setTabs] = useState<OpenTab[]>([]);
+  const [activeTab, setActiveTab] = useState<string | null>(null);
+  const [diff, setDiff] = useState<Diff | null>(null);
+  const activeProject = projects.find(item => item.id === projectId) ?? null;
+  const scope = useRef(projectId);
 
   useEffect(() => {
     if (!githubReturn) return;
-    const url = new URL(window.location.href);
+    const url = new URL(location.href);
     url.searchParams.delete('github');
-    window.history.replaceState(null, '', url);
+    history.replaceState(null, '', url);
   }, [githubReturn]);
-  const [securityTab, setSecurityTab] = useState<SecurityModalTab | null>(null);
-  const [rightTab, setRightTab] = useState<'agent' | 'git'>('agent');
-  const [mobileTab, setMobileTab] = useState<'agent' | 'editor' | 'git' | 'terminal'>('agent');
-  const [terminalCollapsed, setTerminalCollapsed] = useState(false);
 
-  const [tabs, setTabs] = useState<OpenTab[]>([]);
-  const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
-  const [diffView, setDiffView] = useState<{ path: string; original: string; modified: string } | null>(null);
-
-  async function loadInitial() {
+  async function loadProjects() {
     try {
-      const [projRes, rootsRes, sysRes] = await Promise.all([
-        api<{ projects: Project[] }>('/api/projects'),
-        api<{ roots: AllowedRoot[] }>('/api/roots'),
-        api<SystemStatus>('/api/system/status'),
-      ]);
-      setProjects(projRes.projects);
-      setRoots(rootsRes.roots);
-      setSystemStatus(sysRes);
-      if (projRes.projects.length > 0) {
-        setActiveProject((prev) => {
-          if (prev && projRes.projects.some((p) => p.id === prev.id)) return prev;
-          return projRes.projects[0];
-        });
-      } else {
-        setActiveProject(null);
-      }
-    } catch {
-      // Handled by individual panels
-    }
+      const { projects: values } = await api<{ projects: Project[] }>('/api/projects');
+      setProjects(values);
+      setProjectId(prev => values.some(item => item.id === prev) ? prev : (values[0]?.id ?? ''));
+    } catch (err) { setError(message(err)); }
+    finally { setLoading(false); }
   }
 
   useEffect(() => {
-    loadInitial();
-    const timer = setInterval(() => {
-      api<SystemStatus>('/api/system/status')
-        .then(setSystemStatus)
-        .catch(() => {});
-    }, 30_000);
+    void loadProjects();
+    api<{ roots: AllowedRoot[] }>('/api/roots').then(data => setRoots(data.roots)).catch(() => {});
+    const updateStatus = () => api<SystemStatus>('/api/system/status').then(setStatus).catch(() => {});
+    void updateStatus();
+    const timer = setInterval(updateStatus, 30_000);
     return () => clearInterval(timer);
   }, []);
 
-  function handleSelectProject(project: Project) {
-    setActiveProject(project);
-    setTabs([]);
-    setActiveTabPath(null);
-    setDiffView(null);
+  useEffect(() => {
+    scope.current = projectId;
+    if (projectId) localStorage.setItem('agy-project', projectId);
+    setTool(null); setTerminalStarted(false); setTabs([]); setActiveTab(null); setDiff(null);
+  }, [projectId]);
+
+  function openProjects() { setSidebarOpen(true); requestSidebar(v => v + 1); }
+  function selectProject(project: Project) {
+    if (project.id !== projectId && tabs.some(tab => tab.content !== tab.savedContent) && !window.confirm('Switch projects and discard unsaved edits?')) return;
+    scope.current = project.id;
+    setProjects(prev => prev.some(item => item.id === project.id) ? prev : [project, ...prev]);
+    setProjectId(project.id);
   }
 
-  async function handleOpenFile(filePath: string) {
+  function openTool(next: Tool) {
     if (!activeProject) return;
-    setDiffView(null);
-    const existing = tabs.find((t) => t.path === filePath);
-    if (existing) {
-      setActiveTabPath(filePath);
-      setMobileTab('editor');
-      return;
-    }
-
-    try {
-      const res = await api<{ path: string; content: string }>(
-        `/api/projects/${activeProject.id}/file?path=${encodeURIComponent(filePath)}`,
-      );
-      const name = res.path.split('/').pop() || res.path;
-      setTabs((prev) => [
-        ...prev,
-        { path: res.path, name, content: res.content, savedContent: res.content },
-      ]);
-      setActiveTabPath(res.path);
-      setMobileTab('editor');
-    } catch (err) {
-      window.alert(err instanceof ApiError ? err.message : 'Cannot open file');
-    }
+    if (next === 'terminal') setTerminalStarted(true);
+    setTool(current => current === next ? null : next);
   }
 
-  function handleChangeContent(path: string, content: string) {
-    setTabs((prev) => prev.map((t) => (t.path === path ? { ...t, content } : t)));
-  }
-
-  async function handleSaveTab(path: string) {
+  async function openFile(filePath: string) {
     if (!activeProject) return;
-    const tab = tabs.find((t) => t.path === path);
-    if (!tab) return;
+    const id = activeProject.id;
+    setError('');
     try {
-      await api(`/api/projects/${activeProject.id}/file`, {
-        method: 'PUT',
-        body: JSON.stringify({ path: tab.path, content: tab.content }),
-      });
-      setTabs((prev) => prev.map((t) => (t.path === path ? { ...t, savedContent: t.content } : t)));
-    } catch (err) {
-      window.alert(err instanceof ApiError ? err.message : 'Failed to save file');
-    }
+      if (tabs.some(tab => tab.path === filePath)) setActiveTab(filePath);
+      else {
+        const data = await api<{ path: string; content: string }>(`/api/projects/${id}/file?path=${encodeURIComponent(filePath)}`);
+        if (scope.current !== id) return;
+        setTabs(prev => prev.some(tab => tab.path === data.path) ? prev : [...prev, { path: data.path, name: data.path.split('/').pop() ?? data.path, content: data.content, savedContent: data.content }]);
+        setActiveTab(data.path);
+      }
+      setDiff(null); setTool('editor');
+    } catch (err) { if (scope.current === id) setError(message(err)); }
   }
 
-  function handleCloseTab(path: string) {
-    const tab = tabs.find((t) => t.path === path);
-    if (tab && tab.content !== tab.savedContent) {
-      if (!window.confirm(`Discard unsaved changes in ${tab.name}?`)) return;
-    }
-    const nextTabs = tabs.filter((t) => t.path !== path);
-    setTabs(nextTabs);
-    if (activeTabPath === path) {
-      setActiveTabPath(nextTabs.length > 0 ? nextTabs[nextTabs.length - 1].path : null);
-    }
+  async function saveFile(path: string) {
+    const tab = tabs.find(t => t.path === path);
+    if (!activeProject || !tab || tab.content === tab.savedContent) return;
+    const id = activeProject.id;
+    try {
+      await api(`/api/projects/${id}/file`, { method: 'PUT', body: JSON.stringify({ path, content: tab.content }) });
+      if (scope.current === id) setTabs(prev => prev.map(item => item.path === path ? { ...item, savedContent: tab.content } : item));
+    } catch (err) { if (scope.current === id) setError(message(err)); }
   }
 
-  function handleOpenDiff(path: string, original: string, modified: string) {
-    setDiffView({ path, original, modified });
-    setMobileTab('editor');
+  function closeFile(path: string) {
+    const tab = tabs.find(t => t.path === path);
+    if (tab && tab.savedContent !== tab.content && !confirm(`Discard unsaved changes in ${tab.name}?`)) return;
+    const remaining = tabs.filter(t => t.path !== path);
+    setTabs(remaining);
+    if (activeTab === path) setActiveTab(remaining.at(-1)?.path ?? null);
   }
 
-  return (
-    <div className="h-screen flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg)' }}>
-      <Topbar
-        user={user}
-        projects={projects}
-        activeProject={activeProject}
-        onSelectProject={handleSelectProject}
-        systemStatus={systemStatus}
-        theme={theme}
-        onToggleTheme={onToggleTheme}
-        onToggleSidebar={() => setSidebarOpen((v) => !v)}
-        onOpenSecurity={(tab = 'partitions') => setSecurityTab(tab)}
-        onLogout={onLogout}
-      />
-
-      {/* Main Desktop + Mobile Workspace */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        <ProjectSidebar
-          open={sidebarOpen}
-          admin={user.role === 'admin'}
-          githubReturn={githubReturn}
-          onDismissGithubReturn={() => setGithubReturn(null)}
-          onCloseMobile={() => setSidebarOpen(false)}
-          projects={projects}
-          activeProject={activeProject}
-          onSelectProject={handleSelectProject}
-          onProjectsChanged={loadInitial}
-          onOpenFile={handleOpenFile}
-          activeFilePath={activeTabPath}
-        />
-
-        {/* Desktop Split Layout (lg+) */}
-        <div className="hidden lg:flex flex-1 min-w-0 min-h-0">
-          {/* Center Column: Editor + Bottom Terminal */}
-          <div className="flex-1 flex flex-col min-w-0 min-h-0 border-r" style={{ borderColor: 'var(--border)' }}>
-            <div className="flex-1 min-h-0">
-              <EditorPanel
-                theme={theme}
-                tabs={tabs}
-                activeTabPath={activeTabPath}
-                diffView={diffView}
-                onCloseDiff={() => setDiffView(null)}
-                onSelectTab={(p) => {
-                  setDiffView(null);
-                  setActiveTabPath(p);
-                }}
-                onCloseTab={handleCloseTab}
-                onChangeContent={handleChangeContent}
-                onSaveTab={handleSaveTab}
-              />
-            </div>
-
-            <div
-              className="border-t flex flex-col shrink-0"
-              style={{
-                borderColor: 'var(--border)',
-                height: terminalCollapsed ? '32px' : '220px',
-              }}
-            >
-              <div
-                onClick={() => setTerminalCollapsed((v) => !v)}
-                className="h-8 px-3 flex items-center justify-between text-xs cursor-pointer shrink-0 border-b"
-                style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-              >
-                <span className="font-mono flex items-center gap-1.5">
-                  <Terminal size={12} style={{ color: 'var(--accent)' }} />
-                  <span>VPS Terminal</span>
-                </span>
-                {terminalCollapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              </div>
-              {!terminalCollapsed && (
-                <div className="flex-1 min-h-0">
-                  <TerminalDrawer project={activeProject} theme={theme} />
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Right Column: Antigravity Agent / Git */}
-          <div className="w-[400px] xl:w-[440px] flex flex-col min-h-0 shrink-0">
-            <div
-              className="h-9 border-b flex shrink-0"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-            >
-              <button
-                type="button"
-                onClick={() => setRightTab('agent')}
-                className="flex-1 text-xs font-medium flex items-center justify-center gap-1.5 border-b-2 cursor-pointer"
-                style={{
-                  borderColor: rightTab === 'agent' ? 'var(--accent)' : 'transparent',
-                  color: rightTab === 'agent' ? 'var(--text)' : 'var(--muted)',
-                }}
-              >
-                <Bot size={14} />
-                <span>Antigravity</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightTab('git')}
-                className="flex-1 text-xs font-medium flex items-center justify-center gap-1.5 border-b-2 cursor-pointer"
-                style={{
-                  borderColor: rightTab === 'git' ? 'var(--accent)' : 'transparent',
-                  color: rightTab === 'git' ? 'var(--text)' : 'var(--muted)',
-                }}
-              >
-                <GitBranch size={14} />
-                <span>Git</span>
-              </button>
-            </div>
-            <div className="flex-1 min-h-0">
-              {rightTab === 'agent' ? (
-                <AgyChatPanel project={activeProject} />
-              ) : (
-                <GitPanel project={activeProject} onOpenDiff={handleOpenDiff} />
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Mobile Single-Pane Layout (< lg) */}
-        <div className="flex-1 flex flex-col min-w-0 min-h-0 lg:hidden">
-          <div className="flex-1 min-h-0">
-            {mobileTab === 'agent' && <AgyChatPanel project={activeProject} />}
-            {mobileTab === 'editor' && (
-              <EditorPanel
-                theme={theme}
-                tabs={tabs}
-                activeTabPath={activeTabPath}
-                diffView={diffView}
-                onCloseDiff={() => setDiffView(null)}
-                onSelectTab={(p) => {
-                  setDiffView(null);
-                  setActiveTabPath(p);
-                }}
-                onCloseTab={handleCloseTab}
-                onChangeContent={handleChangeContent}
-                onSaveTab={handleSaveTab}
-              />
-            )}
-            {mobileTab === 'git' && (
-              <GitPanel project={activeProject} onOpenDiff={handleOpenDiff} />
-            )}
-            {mobileTab === 'terminal' && (
-              <TerminalDrawer project={activeProject} theme={theme} />
-            )}
-          </div>
-
-          {/* Mobile Bottom Navigation */}
-          <nav
-            className="h-12 border-t grid grid-cols-4 shrink-0"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-          >
-            {(
-              [
-                { id: 'agent', label: 'Agent', icon: Bot },
-                { id: 'editor', label: 'Editor', icon: FileCode2 },
-                { id: 'git', label: 'Git', icon: GitBranch },
-                { id: 'terminal', label: 'Terminal', icon: Terminal },
-              ] as const
-            ).map((item) => {
-              const Icon = item.icon;
-              const active = mobileTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setMobileTab(item.id)}
-                  className="flex flex-col items-center justify-center gap-0.5 text-[11px] border-t-2 cursor-pointer"
-                  style={{
-                    borderColor: active ? 'var(--accent)' : 'transparent',
-                    color: active ? 'var(--text)' : 'var(--muted)',
-                    backgroundColor: active ? 'var(--surface-2)' : 'transparent',
-                  }}
-                >
-                  <Icon size={15} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+  return <div className="workspace-app">
+    <header className="work-top">
+      <div className="work-context">
+        <button type="button" className="ui-button mobile-menu" aria-label="Open workspace sidebar" onClick={() => setSidebarOpen(true)}><Menu size={19} /></button>
+        <div className="work-brand"><span><Bot size={18} /></span><strong>AGY Control</strong></div>
+        <button type="button" className="ui-button work-project" onClick={openProjects} aria-label="Browse projects"><FolderOpen size={15} /><span>{activeProject?.name ?? 'Projects'}</span></button>
       </div>
-
-      {securityTab && (
-        <PartitionsModal
-          user={user}
-          roots={roots}
-          initialTab={securityTab}
-          onRootsUpdated={setRoots}
-          onClose={() => setSecurityTab(null)}
-        />
-      )}
+      <div className="work-actions">
+        {status && user.role === 'admin' && <button type="button" className="ui-button cli-status" onClick={() => setSecurityTab('agy-auth')} title="AGY Login"><span className={status.agy.available ? 'indicator ready' : 'indicator'} />{status.agy.available ? 'CLI ready' : 'CLI unavailable'}</button>}
+        <button type="button" className="ui-button" aria-label="Workspace settings" onClick={() => setSecurityTab('partitions')}><Settings size={17} /></button>
+        <button type="button" className="ui-button theme-button" aria-label="Toggle theme" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
+        <button type="button" className="ui-button" aria-label={`Sign out ${user.username}`} onClick={onLogout}><LogOut size={17} /></button>
+      </div>
+    </header>
+    <div className="work-body">
+      <ProjectSidebar open={sidebarOpen} admin={user.role === 'admin'} githubReturn={githubReturn} onDismissGithubReturn={() => setGithubReturn(null)} onCloseMobile={() => setSidebarOpen(false)} projects={projects} activeProject={activeProject} onSelectProject={selectProject} onProjectsChanged={loadProjects} onOpenFile={path => void openFile(path)} activeFilePath={activeTab} projectsRequest={sidebarRequest} />
+      <main className="work-content">
+        {error && <div className="work-error" role="alert">{error}<button className="ui-button" aria-label="Dismiss error" onClick={() => setError('')}><X size={15} /></button></div>}
+        <div className="work-panes">
+          <div className={`work-chat${tool ? ' work-chat-with-tool' : ''}`}>
+            {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} onOpenProjects={openProjects} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Browse an existing folder or clone a repository from GitHub.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
+          </div>
+          {activeProject && (tool || terminalStarted) && <section className="work-tool" hidden={!tool} aria-label="Workspace tools">
+            <header className="work-tool-title"><div>{views.map(({ id, label, Icon }) => <button type="button" key={id} className="ui-button" aria-pressed={tool === id} onClick={() => openTool(id)}><Icon size={15} /><span>{label}</span></button>)}</div><button type="button" className="ui-button" aria-label="Back to chat" onClick={() => setTool(null)}><X size={17} /></button></header>
+            <div className="work-tool-content"><Suspense fallback={<div className="work-loading">Loading tool…</div>}>
+              {tool === 'editor' && <EditorPanel theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} />}
+              {tool === 'git' && <GitPanel key={activeProject.id} project={activeProject} onOpenDiff={(path, original, modified) => { setDiff({ path, original, modified }); setTool('editor'); }} />}
+              {terminalStarted && <div className="h-full" hidden={tool !== 'terminal'}><TerminalDrawer key={activeProject.id} project={activeProject} theme={theme} /></div>}
+            </Suspense></div>
+          </section>}
+        </div>
+        <nav className="work-nav" aria-label="Workspace views">
+          <button type="button" className="ui-button" aria-pressed={!tool} onClick={() => setTool(null)}><Bot size={16} /><span>Chat</span></button>
+          {views.map(({ id, label, Icon }) => <button type="button" key={id} className="ui-button" disabled={!activeProject} aria-pressed={tool === id} onClick={() => openTool(id)}><Icon size={16} /><span>{label}</span></button>)}
+        </nav>
+      </main>
     </div>
-  );
+    {securityTab && <PartitionsModal user={user} roots={roots} initialTab={securityTab} onRootsUpdated={setRoots} onClose={() => setSecurityTab(null)} />}
+  </div>;
 }
+
+function message(err: unknown) { return err instanceof Error ? err.message : 'Something went wrong.'; }
