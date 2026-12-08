@@ -28,9 +28,12 @@ sudo chown -R agyweb:agyweb /opt/agy-control /srv/projects
 
 cd /opt/agy-control
 # Copy repository files here, then:
-npm install
+npm ci --include=dev --include=optional
 npm run build
+# Alternative: npm run build:swc
 ```
+
+`npm run build:swc` uses the same type-checked Vite build for the client and type-checks the server before emitting ES modules with SWC. Both commands produce `client/dist/index.html` and `server/dist/index.js`; `npm start` and the systemd service are unchanged. Keep dev dependencies installed until the build completes; both builds also require the normal runtime dependencies (including native SQLite and PTY modules).
 
 ### 3. Configure `.env`
 ```bash

@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "npm --workspace client run build && npm --workspace server run build",
+    "build:swc": "npm --workspace client run build && npm --workspace server run build:swc",
     "start": "node server/dist/index.js",
     "create-user": "npm --workspace server run create-user --",
     "typecheck": "npm --workspace server run typecheck && npm --workspace client run typecheck"
