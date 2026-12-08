@@ -1,0 +1,22 @@
+[Unit]
+Description=AGY Control - VPS Web Console for Antigravity
+After=network.target
+
+[Service]
+Type=simple
+User=agyweb
+Group=agyweb
+WorkingDirectory=/opt/agy-control
+EnvironmentFile=/opt/agy-control/.env
+ExecStart=/usr/bin/node /opt/agy-control/server/dist/index.js
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/agy-control/data /opt/agy-control/.gemini /opt/agy-control/.config /srv/projects
+
+[Install]
+WantedBy=multi-user.target

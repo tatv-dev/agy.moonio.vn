@@ -1,0 +1,72 @@
+import { useEffect, useState } from 'react';
+import { api } from './lib/api';
+import type { AuthUser } from './lib/types';
+import { LoginPage } from './pages/LoginPage';
+import { WorkspacePage } from './pages/WorkspacePage';
+
+export function App() {
+  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [hasUsers, setHasUsers] = useState(true);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    const saved = localStorage.getItem('agy_theme');
+    return saved === 'light' ? 'light' : 'dark';
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('agy_theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    api<{ authenticated: boolean; hasUsers: boolean; user: AuthUser | null }>('/api/auth/me')
+      .then((res) => {
+        setHasUsers(res.hasUsers);
+        setUser(res.authenticated ? res.user : null);
+      })
+      .catch(() => {
+        setUser(null);
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  async function handleLogout() {
+    try {
+      await api('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Ignore
+    }
+    setUser(null);
+  }
+
+  if (loading) {
+    return (
+      <div
+        className="h-screen flex items-center justify-center text-xs font-mono"
+        style={{ backgroundColor: 'var(--bg)', color: 'var(--muted)' }}
+      >
+        Initializing...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <LoginPage
+        hasUsers={hasUsers}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onSuccess={(u) => setUser(u)}
+      />
+    );
+  }
+
+  return (
+    <WorkspacePage
+      user={user}
+      theme={theme}
+      onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+      onLogout={handleLogout}
+    />
+  );
+}

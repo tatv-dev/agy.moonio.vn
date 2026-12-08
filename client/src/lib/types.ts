@@ -1,0 +1,122 @@
+export interface AuthUser {
+  id: string;
+  username: string;
+  role: 'admin' | 'viewer';
+}
+
+export interface AllowedRoot {
+  id: string;
+  label: string;
+  path: string;
+  exists: boolean;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  root_path: string;
+  description: string;
+  default_model: string;
+  last_opened_at: number | null;
+  created_at: number;
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+}
+
+export interface OpenTab {
+  path: string;
+  name: string;
+  content: string;
+  savedContent: string;
+  loading?: boolean;
+}
+
+export interface GitFileChange {
+  path: string;
+  indexStatus: string;
+  workTreeStatus: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+}
+
+export interface GitStatusResult {
+  isRepo: boolean;
+  branch: string;
+  ahead: number;
+  behind: number;
+  files: GitFileChange[];
+}
+
+export interface GitCommit {
+  hash: string;
+  shortHash: string;
+  author: string;
+  date: string;
+  subject: string;
+}
+
+export interface AgentSession {
+  id: string;
+  project_id: string;
+  title: string;
+  mode: 'acp' | 'headless';
+  status: 'idle' | 'running' | 'stopped';
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AgentMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'tool' | 'system';
+  content: Record<string, unknown>;
+  createdAt: number;
+}
+
+export interface PermissionOption {
+  optionId: string;
+  name: string;
+  kind?: string;
+}
+
+export interface PermissionRequest {
+  rpcId: number | string;
+  toolCall?: {
+    title?: string;
+    kind?: string;
+    rawInput?: unknown;
+  };
+  options?: PermissionOption[];
+}
+
+export interface SystemStatus {
+  hostname: string;
+  platform: string;
+  release: string;
+  uptimeSec: number;
+  loadAvg: number[];
+  memory: {
+    totalMb: number;
+    usedMb: number;
+    percent: number;
+  };
+  agy: {
+    available: boolean;
+    version: string;
+  };
+}
+
+export interface AuditLog {
+  id: string;
+  user_id: string | null;
+  username: string | null;
+  action: string;
+  target: string;
+  ip_address: string | null;
+  created_at: number;
+}

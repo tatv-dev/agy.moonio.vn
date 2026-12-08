@@ -1,0 +1,238 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs';
+import path from 'node:path';
+import { assertPathInProject } from './fs-safe.js';
+
+const execFileAsync = promisify(execFile);
+
+export interface GitFileChange {
+  path: string;
+  indexStatus: string;
+  workTreeStatus: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+}
+
+export interface GitStatusResult {
+  isRepo: boolean;
+  branch: string;
+  ahead: number;
+  behind: number;
+  files: GitFileChange[];
+}
+
+export interface GitCommit {
+  hash: string;
+  shortHash: string;
+  author: string;
+  date: string;
+  subject: string;
+}
+
+async function runGit(cwd: string, args: string[], allowNonZero = false): Promise<{ stdout: string; stderr: string; code: number }> {
+  try {
+    const { stdout, stderr } = await execFileAsync('git', args, {
+      cwd,
+      maxBuffer: 8 * 1024 * 1024,
+      windowsHide: true,
+    });
+    return { stdout, stderr, code: 0 };
+  } catch (err: unknown) {
+    const e = err as { stdout?: string; stderr?: string; code?: number; message?: string };
+    if (allowNonZero) {
+      return {
+        stdout: e.stdout ?? '',
+        stderr: e.stderr ?? e.message ?? '',
+        code: typeof e.code === 'number' ? e.code : 1,
+      };
+    }
+    throw new Error((e.stderr || e.message || 'Git command failed').trim());
+  }
+}
+
+export async function getGitStatus(projectRoot: string): Promise<GitStatusResult> {
+  const check = await runGit(projectRoot, ['rev-parse', '--is-inside-work-tree'], true);
+  if (check.code !== 0 || check.stdout.trim() !== 'true') {
+    return { isRepo: false, branch: '', ahead: 0, behind: 0, files: [] };
+  }
+
+  const { stdout } = await runGit(projectRoot, ['status', '--porcelain=v1', '-b']);
+  const lines = stdout.split(/\r?\n/).filter(Boolean);
+
+  let branch = 'HEAD';
+  let ahead = 0;
+  let behind = 0;
+  const files: GitFileChange[] = [];
+
+  for (const line of lines) {
+    if (line.startsWith('## ')) {
+      const header = line.slice(3);
+      const bracketMatch = header.match(/\[(.*?)\]$/);
+      if (bracketMatch) {
+        const info = bracketMatch[1];
+        const aMatch = info.match(/ahead (\d+)/);
+        const bMatch = info.match(/behind (\d+)/);
+        if (aMatch) ahead = Number(aMatch[1]);
+        if (bMatch) behind = Number(bMatch[1]);
+      }
+      const branchPart = header.split('...')[0].replace(/^No commits yet on /, '').trim();
+      if (branchPart) branch = branchPart;
+      continue;
+    }
+
+    if (line.length < 4) continue;
+    const x = line[0];
+    const y = line[1];
+    let filePath = line.slice(3).trim();
+    if (filePath.includes(' -> ')) {
+      filePath = filePath.split(' -> ').pop()!.trim();
+    }
+    if (filePath.startsWith('"') && filePath.endsWith('"')) {
+      filePath = filePath.slice(1, -1);
+    }
+
+    const untracked = x === '?' && y === '?';
+    const staged = !untracked && x !== ' ';
+    const unstaged = untracked || y !== ' ';
+
+    files.push({
+      path: filePath,
+      indexStatus: x,
+      workTreeStatus: y,
+      staged,
+      unstaged,
+      untracked,
+    });
+  }
+
+  return { isRepo: true, branch, ahead, behind, files };
+}
+
+export async function getGitBranches(projectRoot: string): Promise<{ current: string; branches: string[] }> {
+  const { stdout } = await runGit(projectRoot, ['branch', '--no-color']);
+  let current = '';
+  const branches: string[] = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('* ')) {
+      const name = line.slice(2).trim();
+      current = name;
+      branches.push(name);
+    } else {
+      branches.push(line);
+    }
+  }
+  return { current, branches };
+}
+
+export async function checkoutBranch(projectRoot: string, branch: string, create = false): Promise<void> {
+  if (!/^[a-zA-Z0-9._/-]+$/.test(branch) || branch.includes('..')) {
+    throw new Error('Invalid branch name');
+  }
+  const args = create ? ['checkout', '-b', branch] : ['checkout', branch];
+  await runGit(projectRoot, args);
+}
+
+export async function stageFiles(projectRoot: string, paths?: string[]): Promise<void> {
+  if (!paths || paths.length === 0) {
+    await runGit(projectRoot, ['add', '-A']);
+    return;
+  }
+  for (const p of paths) {
+    assertPathInProject(projectRoot, p);
+  }
+  await runGit(projectRoot, ['add', '--', ...paths]);
+}
+
+export async function unstageFiles(projectRoot: string, paths?: string[]): Promise<void> {
+  if (!paths || paths.length === 0) {
+    await runGit(projectRoot, ['reset', 'HEAD']);
+    return;
+  }
+  for (const p of paths) {
+    assertPathInProject(projectRoot, p);
+  }
+  await runGit(projectRoot, ['reset', 'HEAD', '--', ...paths]);
+}
+
+export async function discardFiles(projectRoot: string, paths: string[]): Promise<void> {
+  for (const p of paths) {
+    assertPathInProject(projectRoot, p);
+  }
+  await runGit(projectRoot, ['checkout', '--', ...paths]);
+}
+
+export async function commitChanges(projectRoot: string, message: string): Promise<string> {
+  const trimmed = message.trim();
+  if (!trimmed) throw new Error('Commit message cannot be empty');
+  const { stdout } = await runGit(projectRoot, ['commit', '-m', trimmed]);
+  return stdout;
+}
+
+export async function pullRepo(projectRoot: string): Promise<string> {
+  const { stdout, stderr } = await runGit(projectRoot, ['pull']);
+  return [stdout, stderr].filter(Boolean).join('\n').trim();
+}
+
+export async function pushRepo(projectRoot: string): Promise<string> {
+  const { stdout, stderr } = await runGit(projectRoot, ['push']);
+  return [stdout, stderr].filter(Boolean).join('\n').trim();
+}
+
+export async function getGitDiff(
+  projectRoot: string,
+  relPath: string,
+  staged: boolean,
+): Promise<{ original: string; modified: string; patch: string }> {
+  const absPath = assertPathInProject(projectRoot, relPath);
+  const normalizedRel = path.relative(projectRoot, absPath).split(path.sep).join('/');
+
+  const headRes = await runGit(projectRoot, ['show', `HEAD:${normalizedRel}`], true);
+  const headContent = headRes.code === 0 ? headRes.stdout : '';
+
+  const indexRes = await runGit(projectRoot, ['show', `:${normalizedRel}`], true);
+  const indexContent = indexRes.code === 0 ? indexRes.stdout : '';
+
+  let worktreeContent = '';
+  if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
+    worktreeContent = fs.readFileSync(absPath, 'utf8');
+  }
+
+  const diffArgs = staged
+    ? ['diff', '--cached', '--', normalizedRel]
+    : ['diff', '--', normalizedRel];
+  const patchRes = await runGit(projectRoot, diffArgs, true);
+
+  if (staged) {
+    return {
+      original: headContent,
+      modified: indexContent,
+      patch: patchRes.stdout,
+    };
+  }
+  return {
+    original: indexRes.code === 0 ? indexContent : headContent,
+    modified: worktreeContent,
+    patch: patchRes.stdout,
+  };
+}
+
+export async function getGitLog(projectRoot: string, limit = 20): Promise<GitCommit[]> {
+  const safeLimit = Math.max(1, Math.min(100, limit));
+  const res = await runGit(
+    projectRoot,
+    ['log', `-${safeLimit}`, '--pretty=format:%H%x1f%h%x1f%an%x1f%ad%x1f%s', '--date=short'],
+    true,
+  );
+  if (res.code !== 0 || !res.stdout.trim()) return [];
+  return res.stdout
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => {
+      const [hash, shortHash, author, date, subject] = line.split('\x1f');
+      return { hash, shortHash, author, date, subject };
+    });
+}

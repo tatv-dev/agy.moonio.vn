@@ -1,0 +1,85 @@
+import crypto from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { getDb } from '../db/index.js';
+import { requireAuth } from '../auth/session.js';
+import { getProjectById } from '../projects/routes.js';
+import { acpManager } from './acp-bridge.js';
+
+const CreateSessionSchema = z.object({
+  title: z.string().trim().min(1).max(120).optional(),
+  mode: z.enum(['acp', 'headless']).default('acp'),
+});
+
+export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/projects/:id/sessions', { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const project = getProjectById(id);
+    if (!project) return reply.code(404).send({ error: 'Project not found' });
+
+    const db = getDb();
+    const sessions = db
+      .prepare(
+        'SELECT id, project_id, title, mode, status, created_at, updated_at FROM agent_sessions WHERE project_id = ? ORDER BY updated_at DESC',
+      )
+      .all(id);
+    return { sessions };
+  });
+
+  app.post('/api/projects/:id/sessions', { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const project = getProjectById(id);
+    if (!project) return reply.code(404).send({ error: 'Project not found' });
+
+    const parsed = CreateSessionSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid session payload' });
+
+    const db = getDb();
+    const now = Date.now();
+    const sessionId = crypto.randomUUID();
+    const title = parsed.data.title || `Session ${new Date(now).toISOString().slice(11, 16)}`;
+
+    db.prepare(
+      'INSERT INTO agent_sessions (id, project_id, user_id, title, mode, status, acp_session_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)',
+    ).run(sessionId, id, req.authUser!.id, title, parsed.data.mode, 'idle', now, now);
+
+    const session = db.prepare('SELECT * FROM agent_sessions WHERE id = ?').get(sessionId);
+    return { session };
+  });
+
+  app.delete('/api/sessions/:sessionId', { preHandler: requireAuth }, async (req, reply) => {
+    const { sessionId } = req.params as { sessionId: string };
+    const db = getDb();
+    const existing = db.prepare('SELECT id FROM agent_sessions WHERE id = ?').get(sessionId);
+    if (!existing) return reply.code(404).send({ error: 'Session not found' });
+
+    acpManager.stopSession(sessionId);
+    db.prepare('DELETE FROM agent_sessions WHERE id = ?').run(sessionId);
+    return { ok: true };
+  });
+
+  app.get('/api/sessions/:sessionId/messages', { preHandler: requireAuth }, async (req, reply) => {
+    const { sessionId } = req.params as { sessionId: string };
+    const db = getDb();
+    const existing = db.prepare('SELECT id FROM agent_sessions WHERE id = ?').get(sessionId);
+    if (!existing) return reply.code(404).send({ error: 'Session not found' });
+
+    const rows = db
+      .prepare(
+        'SELECT id, role, content_json, created_at FROM agent_messages WHERE agent_session_id = ? ORDER BY created_at ASC',
+      )
+      .all(sessionId) as Array<{ id: string; role: string; content_json: string; created_at: number }>;
+
+    const messages = rows.map((r) => {
+      let content: Record<string, unknown> = {};
+      try {
+        content = JSON.parse(r.content_json) as Record<string, unknown>;
+      } catch {
+        content = { text: r.content_json };
+      }
+      return { id: r.id, role: r.role, content, createdAt: r.created_at };
+    });
+
+    return { messages };
+  });
+}

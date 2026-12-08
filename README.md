@@ -1,0 +1,86 @@
+# AGY Control
+
+Lightweight, flat dev-lite web console for browsing VPS projects, managing Git, editing files with Monaco Editor (VS Code core), and controlling Google Antigravity (`agy`) remotely from desktop and mobile.
+
+## Security Architecture
+
+- **Encrypted SQLite (SQLCipher)**: Full-database encryption via `better-sqlite3-multiple-ciphers` (`PRAGMA cipher = 'sqlcipher'`).
+- **Password Hashing**: Node.js `crypto.scrypt` (`N=16384, r=8, p=1`) with per-user 16-byte random salt and `crypto.timingSafeEqual`.
+- **Session Storage**: `HttpOnly`, `SameSite=Lax`, `Secure` cookies; only SHA-256 hashes are persisted in SQLite.
+- **Account Lockout & Rate Limiting**: Progressive lockout after 5 failed login attempts (15 minutes) plus per-IP rate limiting.
+- **Directory Partitioning (Workspace Jail)**: All file, Git, ACP, and PTY operations are strictly confined to `ALLOWED_ROOTS` using `fs.realpathSync` checks.
+
+## Rocky Linux 9 Deployment
+
+### 1. System Prerequisites
+```bash
+sudo dnf install -y nodejs git gcc-c++ make python3 sqlite
+# Verify Node.js 20+ and agy CLI
+node -v
+agy --version
+```
+
+### 2. Install & Build
+```bash
+sudo mkdir -p /opt/agy-control /srv/projects
+sudo useradd -r -m -d /opt/agy-control -s /bin/bash agyweb
+sudo chown -R agyweb:agyweb /opt/agy-control /srv/projects
+
+cd /opt/agy-control
+# Copy repository files here, then:
+npm install
+npm run build
+```
+
+### 3. Configure `.env`
+```bash
+cp .env.example .env
+# Generate 64-char hex keys:
+openssl rand -hex 32
+openssl rand -hex 32
+```
+
+Set in `/opt/agy-control/.env`:
+```env
+NODE_ENV=production
+HOST=127.0.0.1
+PORT=3847
+TRUST_PROXY=true
+COOKIE_SECURE=true
+DB_PATH=/opt/agy-control/data/agy-control.db
+DB_ENCRYPTION_KEY=<64-char-hex-1>
+APP_MASTER_KEY=<64-char-hex-2>
+ALLOWED_ROOTS=/srv/projects
+AGY_BIN=agy
+SESSION_TTL_HOURS=24
+```
+```bash
+chmod 600 /opt/agy-control/.env
+```
+
+### 4. Create Admin User
+```bash
+npm run create-user -- --username admin --password "YourStrongPassword123" --role admin
+```
+
+### 5. Systemd & Reverse Proxy
+```bash
+sudo cp deploy/agy-web.service /etc/systemd/system/agy-web.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now agy-web
+```
+
+For Nginx on Rocky Linux, enable SELinux proxy permission:
+```bash
+sudo setsebool -P httpd_can_network_connect 1
+sudo firewall-cmd --permanent --add-service=https
+sudo firewall-cmd --reload
+```
+
+## Development
+
+```bash
+npm install
+npm run create-user -- --username admin --password "devpassword123" --role admin
+npm run dev
+```

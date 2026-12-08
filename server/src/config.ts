@@ -1,0 +1,84 @@
+import path from 'node:path';
+import crypto from 'node:crypto';
+import dotenv from 'dotenv';
+import { z } from 'zod';
+
+dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+// Also check workspace root .env if started from server/
+dotenv.config({ path: path.resolve(process.cwd(), '..', '.env') });
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  HOST: z.string().default('127.0.0.1'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3847),
+  TRUST_PROXY: z
+    .string()
+    .optional()
+    .transform((v) => v !== 'false'),
+  COOKIE_SECURE: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
+  DB_PATH: z.string().default('./data/agy-control.db'),
+  DB_ENCRYPTION_KEY: z.string().optional().default(''),
+  APP_MASTER_KEY: z.string().optional().default(''),
+  ALLOWED_ROOTS: z.string().optional().default(''),
+  AGY_BIN: z.string().default('agy'),
+  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(24),
+});
+
+const parsed = EnvSchema.safeParse(process.env);
+if (!parsed.success) {
+  console.error('Invalid environment configuration:', parsed.error.flatten().fieldErrors);
+  process.exit(1);
+}
+
+const raw = parsed.data;
+const isProd = raw.NODE_ENV === 'production';
+
+function resolveHexKey(value: string, name: string): string {
+  const trimmed = value.trim();
+  if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  if (isProd) {
+    console.error(`FATAL: ${name} must be a 64-character hex string in production.`);
+    process.exit(1);
+  }
+  // Ephemeral deterministic-per-run or random key in development if unset
+  const fallback = crypto
+    .createHash('sha256')
+    .update(`dev-fallback-${name}-${process.cwd()}`)
+    .digest('hex');
+  if (!trimmed) {
+    console.warn(`[WARN] ${name} is not set in .env; using development fallback key. Do NOT use in production.`);
+  } else {
+    console.warn(`[WARN] ${name} is not a 64-char hex string; using development fallback key.`);
+  }
+  return fallback;
+}
+
+const defaultRoots =
+  process.platform === 'win32' ? [process.cwd()] : ['/srv/projects', '/home'];
+
+const parsedRoots = raw.ALLOWED_ROOTS
+  ? raw.ALLOWED_ROOTS.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((p) => path.resolve(p))
+  : defaultRoots.map((p) => path.resolve(p));
+
+export const config = {
+  nodeEnv: raw.NODE_ENV,
+  isProd,
+  host: raw.HOST,
+  port: raw.PORT,
+  trustProxy: raw.TRUST_PROXY,
+  cookieSecure: raw.COOKIE_SECURE,
+  dbPath: path.resolve(raw.DB_PATH),
+  dbEncryptionKey: resolveHexKey(raw.DB_ENCRYPTION_KEY, 'DB_ENCRYPTION_KEY'),
+  appMasterKey: resolveHexKey(raw.APP_MASTER_KEY, 'APP_MASTER_KEY'),
+  allowedRoots: parsedRoots,
+  agyBin: raw.AGY_BIN,
+  sessionTtlMs: raw.SESSION_TTL_HOURS * 60 * 60 * 1000,
+};
