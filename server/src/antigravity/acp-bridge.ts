@@ -453,7 +453,7 @@ class AcpManager {
         `SELECT s.id, s.mode, p.root_path
          FROM agent_sessions s
          JOIN projects p ON p.id = s.project_id
-         WHERE s.id = ? AND s.user_id = ?`,
+         WHERE s.id = ? AND s.user_id = ? AND s.mode IN ('acp', 'headless')`,
       )
       .get(sessionId, userId) as { id: string; mode: AgentMode; root_path: string } | undefined;
 

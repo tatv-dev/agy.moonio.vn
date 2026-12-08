@@ -35,6 +35,10 @@ export function logAudit(
   }
 }
 
+export function canAccessInstance(username: string, role: string): boolean {
+  return !config.codex.owner || (username === config.codex.owner && role === 'admin');
+}
+
 export function authenticateSessionToken(rawToken: string | undefined): AuthUser | null {
   if (!rawToken || rawToken.length < 16) return null;
   const db = getDb();
@@ -59,7 +63,7 @@ export function authenticateSessionToken(rawToken: string | undefined): AuthUser
       }
     | undefined;
 
-  if (!row) return null;
+  if (!row || !canAccessInstance(row.username, row.role)) return null;
   if (row.expires_at <= now || row.is_active !== 1) {
     db.prepare('DELETE FROM sessions WHERE id = ?').run(row.session_id);
     return null;

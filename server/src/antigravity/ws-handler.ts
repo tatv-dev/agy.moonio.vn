@@ -10,6 +10,7 @@ import {
 import { getProjectById } from '../projects/routes.js';
 import { acpManager, type AcpEvent } from './acp-bridge.js';
 import { PtySession } from './pty-manager.js';
+import { findCodexSession } from '../codex/provider.js';
 
 function checkWsOrigin(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
@@ -76,7 +77,7 @@ function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
     return;
   }
 
-  const runtime = acpManager.getOrCreate(sessionId, userId);
+  const runtime = acpManager.getOrCreate(sessionId, userId) ?? findCodexSession(sessionId, userId);
   if (!runtime) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'Agent session not found' } }));
     ws.close();

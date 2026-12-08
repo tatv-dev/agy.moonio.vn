@@ -15,6 +15,8 @@ import { registerAgentRoutes } from './antigravity/agent-routes.js';
 import { registerSystemRoutes } from './system/routes.js';
 import { registerAgyAuthRoutes, stopAgyAuthProcess } from './antigravity/auth-helper.js';
 import { attachWebSocketServer } from './antigravity/ws-handler.js';
+import { registerCodexRoutes } from './codex/routes.js';
+import { stopCodex } from './codex/provider.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -44,6 +46,7 @@ async function main() {
   await registerAgentRoutes(app);
   await registerAgyAuthRoutes(app);
   await registerSystemRoutes(app);
+  registerCodexRoutes(app);
 
   // Health endpoint (public minimal)
   app.get('/api/health', async () => ({ ok: true }));
@@ -69,6 +72,7 @@ async function main() {
 
   const shutdown = async () => {
     stopAgyAuthProcess();
+    stopCodex();
     cleanupWs();
     await app.close();
     closeDb();

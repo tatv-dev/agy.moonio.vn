@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
@@ -26,6 +27,8 @@ const EnvSchema = z.object({
   APP_MASTER_KEY: z.string().optional().default(''),
   ALLOWED_ROOTS: z.string().optional().default(''),
   AGY_BIN: z.string().default('agy'),
+  CODEX_BIN: z.string().trim().default(''),
+  CODEX_OWNER: z.string().trim().default(''),
   GITHUB_APP_CLIENT_ID: z.string().trim().default(''),
   GITHUB_APP_CLIENT_SECRET: z.string().trim().default(''),
   GITHUB_APP_CALLBACK_URL: z.string().trim().default(''),
@@ -79,6 +82,23 @@ for (const entry of raw.ALLOWED_ROOTS.split(',').map((value) => value.trim()).fi
   if (!allowedRoots.has(key)) allowedRoots.set(key, resolved);
 }
 
+const dbPath = path.isAbsolute(raw.DB_PATH) ? raw.DB_PATH : path.resolve(WORKSPACE_ROOT, raw.DB_PATH);
+const codexHome = path.join(path.dirname(dbPath), 'codex-profile');
+const codexProfileOwner = path.join(codexHome, '.agy-owner');
+if ((raw.CODEX_BIN && (!path.isAbsolute(raw.CODEX_BIN) || !raw.CODEX_OWNER)) || (!raw.CODEX_OWNER && fs.existsSync(codexHome))) {
+  console.error('FATAL: Codex requires an absolute CODEX_BIN and a trusted CODEX_OWNER. Remove the old profile securely before opening the instance to other users.');
+  process.exit(1);
+}
+
+if (fs.existsSync(codexHome)) {
+  try {
+    if (!fs.lstatSync(codexHome).isDirectory() || !fs.lstatSync(codexProfileOwner).isFile() || fs.readFileSync(codexProfileOwner, 'utf8') !== raw.CODEX_OWNER) throw new Error('Profile owner mismatch');
+  } catch {
+    console.error('FATAL: Codex profile owner does not match CODEX_OWNER. Disconnect and remove the old profile before changing the owner.');
+    process.exit(1);
+  }
+}
+
 export const config = {
   nodeEnv: raw.NODE_ENV,
   isProd,
@@ -86,11 +106,12 @@ export const config = {
   port: raw.PORT,
   trustProxy: raw.TRUST_PROXY,
   cookieSecure: raw.COOKIE_SECURE,
-  dbPath: path.isAbsolute(raw.DB_PATH) ? raw.DB_PATH : path.resolve(WORKSPACE_ROOT, raw.DB_PATH),
+  dbPath,
   dbEncryptionKey: resolveHexKey(raw.DB_ENCRYPTION_KEY, 'DB_ENCRYPTION_KEY'),
   appMasterKey: resolveHexKey(raw.APP_MASTER_KEY, 'APP_MASTER_KEY'),
   allowedRoots: [...allowedRoots.values()],
   agyBin: raw.AGY_BIN,
+  codex: { bin: raw.CODEX_BIN, owner: raw.CODEX_OWNER, home: codexHome, ownerFile: codexProfileOwner },
   github: {
     clientId: raw.GITHUB_APP_CLIENT_ID,
     clientSecret: raw.GITHUB_APP_CLIENT_SECRET,

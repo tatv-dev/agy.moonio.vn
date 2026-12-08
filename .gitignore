@@ -6,5 +6,6 @@ client/dist/
 data/*.db
 data/*.db-wal
 data/*.db-shm
+data/codex-profile/
 *.log
 .DS_Store

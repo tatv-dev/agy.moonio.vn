@@ -9,10 +9,10 @@ type Models = { options: { id: string; name: string; description?: string }[]; c
 type LinkState = 'connecting' | 'ready' | 'offline';
 const suggestions = ['Explain this codebase', 'Review the current changes', 'Help me plan a feature'];
 
-export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, requestConfirm }: { project: Project; onOpenProjects: () => void; onOpenQuota?: () => void; requestConfirm: RequestConfirm }) {
+export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onOpenAccounts, codexConnected, requestConfirm }: { project: Project; onOpenProjects: () => void; onOpenQuota?: () => void; onOpenAccounts?: () => void; codexConnected: boolean; requestConfirm: RequestConfirm }) {
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [session, setSession] = useState<AgentSession>();
-  const [mode, setMode] = useState<AgentSession['mode']>('acp');
+  const [mode, setMode] = useState<'acp' | 'codex'>('acp');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [tools, setTools] = useState<Record<string, Record<string, unknown>>>({});
@@ -108,7 +108,7 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, requestConf
         queued.current = null;
         sending.current = true;
         publish(first.text, ws);
-      } else if (session.mode === 'acp') ws.send(JSON.stringify({ type: 'prepare' }));
+      } else if (session.mode !== 'headless') ws.send(JSON.stringify({ type: 'prepare' }));
     };
     ws.onclose = () => {
       if (!active) return;
@@ -177,10 +177,12 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, requestConf
   }
 
   const isEmpty = !messages.length && !stream && !activity && !Object.keys(tools).length;
-  const isHeadless = (session?.mode ?? mode) === 'headless';
+  const provider = session?.mode ?? mode;
+  const isHeadless = provider === 'headless';
+  const isCodex = provider === 'codex';
   return <section className="chat-shell" aria-label="Agent conversation">
     <header className="chat-header">
-      <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
+      <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {isCodex ? 'Codex' : 'Antigravity'}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
         <button type="button" className="ui-button" aria-label="Conversation history" aria-expanded={historyOpen} onClick={() => setHistoryOpen(v => !v)}><History size={16} /><span className="chat-action-label">History</span></button>
         <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { queued.current = null; setSession(undefined); setPrompt(''); setError(''); setHistoryOpen(false); input.current?.focus(); }} disabled={busy}><Plus size={17} /><span className="chat-action-label">New</span></button>
@@ -194,10 +196,10 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, requestConf
     <div className="chat-scroll" ref={scroll} onScroll={e => { const el = e.currentTarget; keepBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72; }}>
       <div className={`chat-canvas${isEmpty ? ' chat-canvas-empty' : ''}`}>
         {isEmpty && <div className="chat-welcome"><div className="chat-mark"><Bot size={26} /></div><h1>What are we building?</h1><p>Ask about your code, review changes, or plan your next step in <strong>{project.name}</strong>.</p><div className="chat-suggestions">{suggestions.map(text => <button type="button" key={text} onClick={() => { setPrompt(text); input.current?.focus(); }}>{text}</button>)}</div></div>}
-        {messages.map(item => <Message key={item.id} message={item} />)}
+        {messages.map(item => <Message key={item.id} message={item} providerName={isCodex ? 'Codex' : 'Antigravity'} />)}
         {activity && <details className="chat-detail"><summary><CircleHelp size={15} /> Agent activity</summary><pre>{activity}</pre></details>}
         {Object.entries(tools).map(([id, tool]) => <Message key={id} message={{ id, role: 'tool', content: tool, createdAt: 0 }} />)}
-        {stream && <Message message={{ id: 'stream', role: 'assistant', content: { text: stream }, createdAt: 0 }} />}
+        {stream && <Message providerName={isCodex ? 'Codex' : 'Antigravity'} message={{ id: 'stream', role: 'assistant', content: { text: stream }, createdAt: 0 }} />}
         {running && !stream && <p className="chat-working" role="status">Agent is working…</p>}
         {permissions.map(item => <div key={item.rpcId} className="chat-permission"><strong><ShieldAlert size={16} /> Permission required</strong><p>{item.toolCall?.title ?? item.toolCall?.kind ?? 'The agent requested permission to use a tool.'}</p><div className="chat-permission-actions">{(item.options ?? []).map(option => <button type="button" key={option.optionId} className="ui-button" onClick={() => respond(item, option.optionId)}>{option.name}</button>)}<button type="button" className="ui-button" onClick={() => respond(item, null)}>Deny</button></div></div>)}
       </div>
@@ -206,19 +208,20 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, requestConf
       {(error || modelError) && <div className="chat-error" role="alert">{error || modelError} <button type="button" onClick={() => { setError(''); setModelError(''); }}>Dismiss</button></div>}
       {session && link === 'offline' && <div className="chat-error" role="status">Disconnected. Your draft stays here. <button type="button" onClick={() => setReconnect(v => v + 1)}><RefreshCw size={13} /> Reconnect</button></div>}
       <form className="chat-composer" onSubmit={submit}>
-        <textarea aria-label="Message Antigravity" ref={input} placeholder="Message Antigravity…" rows={2} value={prompt} maxLength={16000} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) { e.preventDefault(); submit(e); } }} />
+        <textarea aria-label={isCodex ? 'Message Codex' : 'Message Antigravity'} ref={input} placeholder={isCodex ? 'Message Codex…' : 'Message Antigravity…'} rows={2} value={prompt} maxLength={16000} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) { e.preventDefault(); submit(e); } }} />
         <div className="composer-bar">
           <div className="composer-controls">
-            {!session && <label className="composer-select" title="Conversation mode"><Bot size={14} /><select aria-label="Conversation mode" value={mode} disabled={busy} onChange={e => setMode(e.target.value as AgentSession['mode'])}><option value="acp">Agent</option><option value="headless">Headless</option></select><ChevronDown size={12} /></label>}
-            {!isHeadless && !session && <button type="button" className="ui-button model-trigger" disabled={busy} onClick={() => void create()}><Cpu size={14} /> Choose model</button>}
+            {!session && codexConnected && <label className="composer-select" title="Provider for new conversation"><Bot size={14} /><select aria-label="Provider" value={mode} disabled={busy} onChange={e => setMode(e.target.value === 'codex' ? 'codex' : 'acp')}><option value="acp">Antigravity</option><option value="codex">ChatGPT · Codex</option></select><ChevronDown size={12} /></label>}
+            {isCodex && !codexConnected && onOpenAccounts && <button type="button" className="ui-button model-trigger" onClick={onOpenAccounts}>Connect ChatGPT</button>}
+            {!isHeadless && !session && (!isCodex || codexConnected) && <button type="button" className="ui-button model-trigger" disabled={busy} onClick={() => void create()}><Cpu size={14} /> Choose model</button>}
             {!isHeadless && session && (models?.options.length ? (
               <label className="composer-select model-select" title={models.options.find(model => model.id === models.currentId)?.name}>
                 <Cpu size={15} aria-hidden="true" />
-                <select aria-label="Antigravity model" value={models.currentId ?? ''} disabled={running || changing || link !== 'ready'} onChange={e => {
+                <select aria-label="Model" value={models.currentId ?? ''} disabled={running || changing || link !== 'ready' || (isCodex && !codexConnected)} onChange={e => {
                   setModelError('');
                   if (send({ type: 'set_model', modelId: e.target.value })) setChanging(true);
                 }}>
-                  <option value="" disabled>CLI default</option>
+                  <option value="" disabled>Provider default</option>
                   {models.options.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
                 </select>
                 <ChevronDown size={14} aria-hidden="true" />
@@ -229,9 +232,9 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, requestConf
               <span className="composer-model-status" role="status"><Cpu size={15} />{link === 'offline' ? 'Models offline' : models ? 'CLI default' : 'Loading models…'}</span>
             ))}
             {isHeadless && <span className="composer-model-status">CLI default</span>}
-            {onOpenQuota && <button type="button" className="ui-button composer-quota" onClick={onOpenQuota}><Gauge size={15} /> Quota</button>}
+            {onOpenQuota && !isCodex && <button type="button" className="ui-button composer-quota" onClick={onOpenQuota}><Gauge size={15} /> Quota</button>}
           </div>
-          {running ? <button type="button" className="chat-send" aria-label="Stop agent" onClick={() => send({ type: 'cancel' })}><Square size={16} /></button> : <button type="submit" className="chat-send" aria-label="Send message" disabled={!prompt.trim() || busy || changing || Boolean(session && link !== 'ready')}><ArrowUp size={19} /></button>}
+          {running ? <button type="button" className="chat-send" aria-label="Stop agent" onClick={() => send({ type: 'cancel' })}><Square size={16} /></button> : <button type="submit" className="chat-send" aria-label="Send message" disabled={!prompt.trim() || busy || changing || (isCodex && !codexConnected) || Boolean(session && (link !== 'ready' || (isCodex && !models?.options.length)))}><ArrowUp size={19} /></button>}
         </div>
       </form>
       <div className="composer-caption"><button type="button" onClick={onOpenProjects}>Project: {project.name}</button><span>{changing ? 'Changing model…' : 'Shift + Enter for a new line'}</span></div>
@@ -243,11 +246,11 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, requestConf
   }
 }
 
-function Message({ message }: { message: AgentMessage }) {
+function Message({ message, providerName = 'Antigravity' }: { message: AgentMessage; providerName?: string }) {
   if (message.role === 'tool') return <details className="chat-detail"><summary><Wrench size={14} /> {String(message.content.title ?? message.content.kind ?? 'Tool activity')} <small>{String(message.content.status ?? '')}</small></summary><pre>{JSON.stringify(message.content, null, 2)}</pre></details>;
   if (message.role === 'system') return <p className="chat-error">{String(message.content.error ?? message.content.text ?? 'Agent notice')}</p>;
   const text = String(message.content.text ?? '');
-  return <article className={`chat-message chat-${message.role}`}><header>{message.role === 'user' ? 'You' : 'Antigravity'}{message.role === 'assistant' && text && <button type="button" className="ui-button" aria-label="Copy response" onClick={() => void navigator.clipboard?.writeText(text).catch(() => {})}><Copy size={13} /></button>}</header>
+  return <article className={`chat-message chat-${message.role}`}><header>{message.role === 'user' ? 'You' : providerName}{message.role === 'assistant' && text && <button type="button" className="ui-button" aria-label="Copy response" onClick={() => void navigator.clipboard?.writeText(text).catch(() => {})}><Copy size={13} /></button>}</header>
     {message.role === 'user' ? <div className="chat-user-text">{text}</div> : <div className="chat-markdown"><Markdown skipHtml components={{ img: () => null }}>{text}</Markdown></div>}
     {typeof message.content.thought === 'string' && message.content.thought && <details className="chat-detail"><summary><CircleHelp size={14} /> Agent activity</summary><pre>{message.content.thought}</pre></details>}
   </article>;

@@ -5,10 +5,11 @@ import { getDb } from '../db/index.js';
 import { requireAuth } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import { acpManager } from './acp-bridge.js';
+import { connectedKey, deleteCodexSession } from '../codex/provider.js';
 
 const CreateSessionSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
-  mode: z.enum(['acp', 'headless']).default('acp'),
+  mode: z.enum(['acp', 'headless', 'codex']).default('acp'),
 });
 
 export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
@@ -39,9 +40,17 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     const sessionId = crypto.randomUUID();
     const title = parsed.data.title || `Session ${new Date(now).toISOString().slice(11, 16)}`;
 
-    db.prepare(
-      'INSERT INTO agent_sessions (id, project_id, user_id, title, mode, status, acp_session_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)',
-    ).run(sessionId, id, req.authUser!.id, title, parsed.data.mode, 'idle', now, now);
+    let accountKey: string | null = null;
+    if (parsed.data.mode === 'codex') {
+      if (req.authUser!.role !== 'admin') return reply.code(403).send({ error: 'Codex requires the configured admin account.' });
+      accountKey = await connectedKey().catch(() => null);
+      if (!accountKey) return reply.code(409).send({ error: 'Connect ChatGPT in Settings before starting a Codex conversation.' });
+    }
+    db.transaction(() => {
+      db.prepare('INSERT INTO agent_sessions (id, project_id, user_id, title, mode, status, acp_session_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)')
+        .run(sessionId, id, req.authUser!.id, title, parsed.data.mode, 'idle', now, now);
+      if (accountKey) db.prepare('INSERT INTO codex_sessions (session_id, account_key) VALUES (?, ?)').run(sessionId, accountKey);
+    })();
 
     const session = db.prepare('SELECT * FROM agent_sessions WHERE id = ?').get(sessionId);
     return { session };
@@ -54,6 +63,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     if (!existing) return reply.code(404).send({ error: 'Session not found' });
 
     acpManager.stopSession(sessionId);
+    deleteCodexSession(sessionId);
     db.prepare('DELETE FROM agent_sessions WHERE id = ?').run(sessionId);
     return { ok: true };
   });

@@ -65,7 +65,7 @@ export interface AgentSession {
   id: string;
   project_id: string;
   title: string;
-  mode: 'acp' | 'headless';
+  mode: 'acp' | 'headless' | 'codex';
   status: 'idle' | 'running' | 'stopped';
   created_at: number;
   updated_at: number;

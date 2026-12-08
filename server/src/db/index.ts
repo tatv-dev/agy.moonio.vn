@@ -83,6 +83,19 @@ function runMigrations(db: Database.Database): void {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS codex_sessions (
+      session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE,
+      account_key TEXT NOT NULL,
+      thread_id TEXT,
+      model_id TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS codex_profile (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      account_key TEXT NOT NULL,
+      identity TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS agent_messages (
       id TEXT PRIMARY KEY,
       agent_session_id TEXT NOT NULL,

@@ -1,0 +1,254 @@
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { config } from '../config.js';
+import { getDb } from '../db/index.js';
+import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
+import { CodexRpc, object, type RpcObject } from './rpc.js';
+
+const enabled = () => Boolean(config.codex.bin && config.codex.owner);
+type Profile = { account_key: string; identity: string };
+type Stored = { thread_id: string | null; model_id: string | null; account_key: string };
+type Model = { id: string; name: string; isDefault: boolean };
+type Login = { session: string; id?: string; url?: string; code?: string; expiresAt: number; timer: NodeJS.Timeout };
+let login: Login | undefined;
+let process: CodexRpc | undefined;
+let changing = false;
+let active: CodexSession | undefined;
+const runtimes = new Map<string, CodexSession>();
+
+function clearLogin() { if (login) clearTimeout(login.timer); login = undefined; }
+function resetProfile() { getDb().prepare('DELETE FROM codex_profile').run(); }
+export function stopCodex() { clearLogin(); process?.stop(); }
+
+async function rpc() {
+  if (!enabled()) throw new Error('Codex not configured');
+  if (!process) {
+    const child = new CodexRpc();
+    process = child;
+    child.on('stopped', () => { if (process !== child) return; process = undefined; clearLogin(); active?.finish(false); for (const session of runtimes.values()) session.thread = null; });
+    child.on('notification', (method: string, params: RpcObject) => {
+      if (method === 'account/login/completed' && login && typeof params.loginId === 'string' && login.id === params.loginId) clearLogin();
+      active?.notify(method, params);
+    });
+  }
+  const child = process;
+  await child.ready;
+  return child;
+}
+
+async function account() {
+  const child = await rpc();
+  const { account } = await child.call('account/read', { refreshToken: false });
+  const a = object(account);
+  if (a.type !== 'chatgpt' || typeof a.email !== 'string' || !a.email) return null;
+  const identity = crypto.createHash('sha256').update(JSON.stringify([a.email.toLowerCase(), a.workspaceName ?? ''])).digest('hex');
+  const db = getDb();
+  const profile = db.prepare('SELECT account_key, identity FROM codex_profile WHERE id = 1').get() as Profile | undefined;
+  const key = profile?.identity === identity ? profile.account_key : crypto.randomUUID();
+  if (key !== profile?.account_key) db.prepare('INSERT OR REPLACE INTO codex_profile (id, account_key, identity) VALUES (1, ?, ?)').run(key, identity);
+  return { key, email: a.email, plan: typeof a.planType === 'string' ? a.planType : null };
+}
+
+export async function accountState(session: string) {
+  if (!enabled()) return { configured: false, connected: false };
+  if (changing || login) return { configured: true, connected: false, pending: true, device: login?.session === session && login.code ? { url: login.url, code: login.code, expiresAt: login.expiresAt } : null };
+  const a = await account();
+  return { configured: true, connected: Boolean(a), account: a ? { email: a.email, plan: a.plan } : null };
+}
+
+export async function startLogin(session: string) {
+  if (changing || login || active) throw new Error('Another Codex operation is running');
+  changing = true;
+  try {
+    if (await account()) throw new Error('Disconnect the existing Codex account first');
+    resetProfile();
+    const child = await rpc();
+    const request: Login = { session, expiresAt: Date.now() + 10 * 60_000, timer: setTimeout(() => child.stop(), 10 * 60_000) };
+    request.timer.unref();
+    login = request;
+    try {
+      const result = await child.call('account/login/start', { type: 'chatgptDeviceCode' });
+      if (result.type !== 'chatgptDeviceCode' || typeof result.loginId !== 'string' || typeof result.verificationUrl !== 'string' || typeof result.userCode !== 'string') throw new Error('Unsupported device login response');
+      const url = new URL(result.verificationUrl);
+      if (url.protocol !== 'https:' || !['auth.openai.com', 'chatgpt.com'].includes(url.hostname) || url.port || url.username || url.password) throw new Error('Invalid device verification URL');
+      Object.assign(request, { id: result.loginId, url: url.href, code: result.userCode });
+    } catch (err) { child.stop(); throw err; }
+  } finally { changing = false; }
+  return accountState(session);
+}
+
+export async function cancelLogin(session: string) {
+  if (changing || !login || login.session !== session) return;
+  changing = true;
+  const id = login.id;
+  const child = process;
+  try { if (id && child) await child.call('account/login/cancel', { loginId: id }); }
+  finally { clearLogin(); child?.stop(); changing = false; }
+}
+
+export async function disconnect() {
+  if (changing || login || active) throw new Error('Stop the active Codex operation before disconnecting');
+  changing = true;
+  try { await (await rpc()).call('account/logout'); resetProfile(); }
+  finally { stopCodex(); changing = false; }
+}
+
+export async function connectedKey() {
+  if (!enabled() || changing || login) return null;
+  return (await account())?.key ?? null;
+}
+
+async function listModels(child: CodexRpc): Promise<Model[]> {
+  const models = new Map<string, Model>();
+  let cursor: string | undefined;
+  for (let pageNumber = 0; pageNumber < 5; pageNumber++) {
+    const page = await child.call('model/list', { limit: 50, cursor, includeHidden: false });
+    for (const value of Array.isArray(page.data) ? page.data : []) {
+      const m = object(value);
+      const id = typeof m.model === 'string' ? m.model : m.id;
+      if (typeof id === 'string' && id.length && id.length <= 256 && m.hidden !== true) models.set(id, { id, name: typeof m.displayName === 'string' ? m.displayName.slice(0, 120) : id, isDefault: m.isDefault === true });
+    }
+    if (typeof page.nextCursor !== 'string' || page.nextCursor === cursor || models.size >= 200) break;
+    cursor = page.nextCursor;
+  }
+  return [...models.values()];
+}
+
+export class CodexSession extends EventEmitter {
+  readonly mode = 'codex';
+  thread: string | null = null;
+  private models: Model[] = [];
+  private model: string | null = null;
+  private preparing = false;
+  private turn: string | null = null;
+  private turnTimer?: NodeJS.Timeout;
+  private response = new Map<string, string>();
+  private emittedBytes = 0;
+  private stopping = false;
+  private cancelRequested = false;
+
+  constructor(private id: string, private root: string) { super(); }
+  getStatus() { return active === this ? 'running' : 'idle'; }
+  private event(type: string, payload: RpcObject) { if (!this.stopping) this.emit('event', { type, sessionId: this.id, payload }); }
+  private get saved() { return getDb().prepare('SELECT thread_id, model_id, account_key FROM codex_sessions WHERE session_id = ?').get(this.id) as Stored | undefined; }
+  private async context() {
+    const saved = this.saved;
+    if (!saved || saved.account_key !== await connectedKey()) throw new Error('Connect the original Codex account or start a new conversation.');
+    return { saved, child: await rpc() };
+  }
+  private announceModels() { this.event('models', { options: this.models, currentId: this.model }); }
+
+  async prepare() {
+    if (this.preparing || this.stopping) return;
+    this.preparing = true;
+    try {
+      const { saved, child } = await this.context();
+      this.models = await listModels(child);
+      this.model = this.models.find(m => m.id === saved.model_id)?.id ?? this.models.find(m => m.isDefault)?.id ?? this.models[0]?.id ?? null;
+      if (!this.model) throw new Error('Empty model catalog');
+      this.announceModels();
+    } catch { this.event('model_error', { message: 'No Codex models available. Check the connected account in Settings.' }); }
+    finally { this.preparing = false; }
+  }
+
+  async setModel(id: string) {
+    if (active === this || this.preparing || this.stopping || !this.models.some(m => m.id === id)) {
+      this.event('model_error', { message: 'Choose a listed Codex model between turns.' }); return;
+    }
+    getDb().prepare('UPDATE codex_sessions SET model_id = ? WHERE session_id = ?').run(id, this.id);
+    this.model = id;
+    this.announceModels();
+  }
+
+  async sendPrompt(text: string) {
+    if (!text.trim() || this.stopping) return;
+    if (active || changing || login) { this.event('error', { message: 'Another Codex operation is running.' }); return; }
+    active = this;
+    this.turn = null; this.cancelRequested = false; this.response.clear(); this.emittedBytes = 0;
+    this.turnTimer = setTimeout(() => { if (active === this) { this.event('error', { message: 'Codex turn timed out.' }); stopCodex(); } }, 8 * 60_000);
+    this.turnTimer.unref();
+    try {
+      const { saved, child } = await this.context();
+      if (!this.models.length) this.models = await listModels(child);
+      const model = this.models.find(m => m.id === (this.model ?? saved.model_id))?.id ?? this.models.find(m => m.isDefault)?.id ?? this.models[0]?.id;
+      if (!model || (saved.model_id && saved.model_id !== model)) throw new Error('Model is unavailable');
+      if (active !== this || this.cancelRequested) { this.finish(false); return; }
+      const cwd = assertPathInAllowedRoots(this.root);
+      if (!this.thread) {
+        const result = await child.call(saved.thread_id ? 'thread/resume' : 'thread/start', { ...(saved.thread_id ? { threadId: saved.thread_id } : {}), cwd, model, approvalPolicy: 'never', sandbox: 'read-only' });
+        if (active !== this || this.stopping) return;
+        const id = object(result.thread).id;
+        if (typeof id !== 'string' || (saved.thread_id && id !== saved.thread_id)) throw new Error('Invalid thread identifier');
+        this.thread = id;
+        getDb().prepare('UPDATE codex_sessions SET thread_id = ? WHERE session_id = ?').run(id, this.id);
+      }
+      if (this.cancelRequested) { this.finish(false); return; }
+      this.save('user', text);
+      this.model = model;
+      this.announceModels();
+      const started = await child.call('turn/start', { threadId: this.thread, cwd, model, approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false }, input: [{ type: 'text', text, text_elements: [] }] });
+      if (active === this && !this.turn) this.turn = typeof object(started.turn).id === 'string' ? String(object(started.turn).id) : null;
+      if (this.cancelRequested && active === this) this.cancel();
+    } catch {
+      if (active === this) { this.event('error', { message: 'Codex turn could not start. Check the connected account and selected model.' }); this.finish(false); }
+    }
+  }
+
+  notify(method: string, params: RpcObject) {
+    if (!this.thread || params.threadId !== this.thread) return;
+    const turn = object(params.turn);
+    if (method === 'turn/started' && typeof turn.id === 'string' && !this.turn) this.turn = turn.id;
+    if (!this.turn || (params.turnId ?? turn.id) !== this.turn) return;
+    if (method === 'item/agentMessage/delta' && typeof params.delta === 'string' && typeof params.itemId === 'string' && this.emittedBytes < 256_000) {
+      const chunk = params.delta.slice(0, 256_000 - this.emittedBytes);
+      this.emittedBytes += chunk.length;
+      this.response.set(params.itemId, (this.response.get(params.itemId) ?? '') + chunk);
+      this.event('message_chunk', { text: chunk });
+    }
+    if (method === 'item/completed') {
+      const item = object(params.item);
+      if (item.type === 'agentMessage' && typeof item.id === 'string' && typeof item.text === 'string' && !this.response.has(item.id) && this.emittedBytes < 256_000) {
+        const text = item.text.slice(0, 256_000 - this.emittedBytes);
+        this.emittedBytes += text.length;
+        this.response.set(item.id, text);
+        this.event('message_chunk', { text });
+      }
+    }
+    if (method === 'turn/completed') {
+      if (turn.status === 'failed') this.event('error', { message: 'Codex could not complete this turn.' });
+      this.finish(turn.status !== 'failed');
+    }
+  }
+
+  finish(save: boolean) {
+    if (active !== this) return;
+    clearTimeout(this.turnTimer);
+    active = undefined;
+    this.turn = null;
+    if (save && !this.stopping && this.response.size) this.save('assistant', [...this.response.values()].join('\n\n'));
+    this.response.clear();
+    this.event('turn_complete', {});
+  }
+
+  cancel() {
+    if (active !== this) return;
+    this.cancelRequested = true;
+    if (this.thread && this.turn) void process?.call('turn/interrupt', { threadId: this.thread, turnId: this.turn }).catch(() => stopCodex());
+  }
+  sendPermissionResponse() { /* Never accept approvals for this provider. */ }
+  stop() { this.stopping = true; if (active === this) stopCodex(); }
+  private save(role: string, text: string) {
+    getDb().prepare('INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at) VALUES (?, ?, ?, ?, ?)').run(crypto.randomUUID(), this.id, role, JSON.stringify({ text }), Date.now());
+  }
+}
+
+export function findCodexSession(id: string, userId: string) {
+  if (!enabled()) return null;
+  const row = getDb().prepare(`SELECT p.root_path FROM agent_sessions s JOIN projects p ON p.id = s.project_id JOIN codex_sessions c ON c.session_id = s.id WHERE s.id = ? AND s.user_id = ? AND s.mode = 'codex'`).get(id, userId) as { root_path: string } | undefined;
+  if (!row) return null;
+  let session = runtimes.get(id);
+  if (!session) { session = new CodexSession(id, row.root_path); runtimes.set(id, session); }
+  return session;
+}
+
+export function deleteCodexSession(id: string) { runtimes.get(id)?.stop(); runtimes.delete(id); }

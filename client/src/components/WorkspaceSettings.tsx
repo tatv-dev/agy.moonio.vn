@@ -12,9 +12,10 @@ import {
   Send,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
+import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import type { AllowedRoot, AuditLog, AuthUser } from '../lib/types';
 
-export type SettingsTab = 'partitions' | 'agy-auth' | 'password' | 'audit';
+export type SettingsTab = 'partitions' | 'agy-auth' | 'password' | 'audit' | 'accounts';
 
 interface AgyAuthStatus {
   state: 'idle' | 'awaiting_auth' | 'completed' | 'failed';
@@ -29,12 +30,14 @@ interface WorkspaceSettingsProps {
   user: AuthUser;
   roots: AllowedRoot[];
   initialTab?: SettingsTab;
+  onCodexChange: (state: CodexAccountState) => void;
 }
 
 export function WorkspaceSettings({
   user,
   roots,
   initialTab = 'partitions',
+  onCodexChange,
 }: WorkspaceSettingsProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -154,6 +157,7 @@ export function WorkspaceSettings({
   return (
     <div className="ide-settings">
         <div className="ide-settings-nav" style={{ borderColor: 'var(--border)' }}>
+          {user.role === 'admin' && <button type="button" className="ui-button" aria-pressed={tab === 'accounts'} onClick={() => { setTab('accounts'); setErrorMsg(''); setStatusMsg(''); }}>Accounts</button>}
           <button
             type="button"
             onClick={() => {
@@ -235,6 +239,8 @@ export function WorkspaceSettings({
               {statusMsg}
             </div>
           )}
+
+          {tab === 'accounts' && user.role === 'admin' && <CodexAccount onChange={onCodexChange} />}
 
           {tab === 'partitions' && (
             <div className="space-y-4">

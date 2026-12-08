@@ -169,6 +169,21 @@ sudo systemctl restart agy-web
 
 GitHub authorization is kept in server memory for the current web session; reconnect after expiration, logout or a server restart. The clone stores a clean HTTPS remote without a token. For subsequent private-repo pull/push in the Git tab, configure separate Git credentials (for example a repo-specific SSH deploy key, then switch the remote to SSH) for `agyweb`. Push requires write permission. Local Git actions continue to work without GitHub sign-in.
 
+## Optional ChatGPT / Codex (single trusted admin)
+
+Install a current [Codex CLI](https://developers.openai.com/codex/cli) with App Server device-code support on the VPS. Confirm `agyweb` can execute the binary. Set the following in the server `.env`, then restart `agy-web`:
+
+```dotenv
+CODEX_BIN=/absolute/path/to/codex
+CODEX_OWNER=admin
+```
+
+`CODEX_OWNER` is the **AGY Control username**, not the ChatGPT email. This opt-in mode deliberately restricts **all** web and WebSocket sessions to that admin so other web users cannot launch shells under the same service identity. Do not enable it on a shared instance, or authorize untrusted projects/OS users. Keep the DB directory and `codex-profile/` private and outside `ALLOWED_ROOTS`; the profile is stored beside the DB and must be writable by `agyweb` (the default systemd unit already permits `/opt/agy-control/data`). Use a separate OS identity or instance before sharing this feature. To return to multi-user mode, disconnect ChatGPT, stop the service, securely remove the dedicated `codex-profile/` directory, then unset both values and start again.
+
+In **Settings → Accounts**, choose **Connect ChatGPT** and complete the device code on OpenAI’s verification page. If prompted, enable device-code authentication in your ChatGPT account/workspace settings. Start a **new** conversation, choose **ChatGPT · Codex**, select **Choose model**, and choose any model returned by Codex for the account. Change models when no turn is running; the same conversation continues with the chosen model on the next turn. Provider switches use a new conversation. After a disconnect and new sign-in, start a new Codex conversation; the previous chats remain readable locally.
+
+Codex in this integration is **read-only**, with shell network access disabled and interactive tool approvals rejected. It does not auto-edit, commit, or push. This application setting does not replace OS isolation. Antigravity remains available separately. The Codex account is separate from GitHub and Google.
+
 ## Development
 
 Copy `.env.example` to `.env` and set `ALLOWED_ROOTS` to your absolute development project directory before starting the app.
