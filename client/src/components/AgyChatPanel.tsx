@@ -7,12 +7,14 @@ import type { AgentMessage, AgentSession, PermissionRequest, Project } from '../
 
 type Models = { options: { id: string; name: string; description?: string }[]; currentId: string | null };
 type LinkState = 'connecting' | 'ready' | 'offline';
+type Provider = 'acp' | 'codex';
 const suggestions = ['Explain this codebase', 'Review the current changes', 'Help me plan a feature'];
 
-export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onOpenAccounts, codexConnected, requestConfirm }: { project: Project; onOpenProjects: () => void; onOpenQuota?: () => void; onOpenAccounts?: () => void; codexConnected: boolean; requestConfirm: RequestConfirm }) {
+export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onAgyTurnComplete, onOpenAccounts, codexConnected, requestConfirm }: { project: Project; onOpenProjects: () => void; onOpenQuota?: () => void; onAgyTurnComplete?: () => void; onOpenAccounts?: () => void; codexConnected: boolean; requestConfirm: RequestConfirm }) {
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [session, setSession] = useState<AgentSession>();
-  const [mode, setMode] = useState<'acp' | 'codex'>('acp');
+  const [mode, setMode] = useState<Provider>('acp');
+  const [providerNotice, setProviderNotice] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [tools, setTools] = useState<Record<string, Record<string, unknown>>>({});
@@ -93,6 +95,10 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onOpenAccou
         const data = await api<{ messages: AgentMessage[] }>(`/api/sessions/${session!.id}/messages`);
         if (!active || request !== sequence || (!clearTurn && (sending.current || queued.current?.id === session!.id))) return;
         setMessages(data.messages);
+        if (data.messages.length && session) {
+          const updated = { ...session, updated_at: data.messages[data.messages.length - 1].createdAt };
+          setSessions(previous => [updated, ...previous.filter(item => item.id !== updated.id)].sort((a, b) => b.updated_at - a.updated_at));
+        }
         if (clearTurn) { setStream(''); setActivity(''); setTools({}); }
       } catch (err) { if (active && request === sequence) setError(err instanceof Error ? err.message : 'Could not load conversation.'); }
     }
@@ -131,7 +137,10 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onOpenAccou
             break;
           }
           case 'permission_request': setPermissions(prev => [...prev.filter(item => item.rpcId !== p.rpcId), p]); break;
-          case 'turn_complete': setRunning(false); setPermissions([]); sending.current = false; void refresh(true); break;
+          case 'turn_complete':
+            setRunning(false); setPermissions([]); sending.current = false; void refresh(true);
+            if (session.mode !== 'codex') onAgyTurnComplete?.();
+            break;
           case 'error': setError(String(p.message ?? 'Agent request failed.')); setRunning(false); setChanging(false); setPermissions([]); sending.current = false; void refresh(); break;
         }
       } catch { /* Ignore invalid events. */ }
@@ -139,16 +148,37 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onOpenAccou
     return () => { active = false; if (socket.current === ws) socket.current = null; ws.close(); };
   }, [session?.id, reconnect]);
 
+  const selectedProvider: Provider = (session?.mode ?? mode) === 'codex' ? 'codex' : 'acp';
+  const canStartNew = !busy && !running && !changing && !sending.current && !(session && link === 'connecting');
+
+  function startDraft(next: Provider, keepPrompt = false) {
+    if (!canStartNew || sending.current) return;
+    queued.current = null;
+    setMode(next);
+    setSession(undefined);
+    setError('');
+    setModelError('');
+    setHistoryOpen(false);
+    if (!keepPrompt) setPrompt('');
+  }
+
+  function switchProvider(next: Provider) {
+    if (!canStartNew || next === selectedProvider) return;
+    if (next === 'codex' && !codexConnected) { onOpenAccounts?.(); return; }
+    setProviderNotice(session && sessions.some(item => item.id === session.id) ? `New ${next === 'codex' ? 'Codex' : 'Antigravity'} conversation. The previous conversation is in History.` : '');
+    startDraft(next, true);
+  }
+
   async function create(text?: string) {
-    if (busy) return;
+    if (busy || (mode === 'codex' && !codexConnected)) return;
     setBusy(true); setError('');
     try {
       const data = await api<{ session: AgentSession }>(`/api/projects/${project.id}/sessions`, {
         method: 'POST', body: JSON.stringify({ mode, ...(text ? { title: text.replace(/\s+/g, ' ').slice(0, 70) } : {}) }),
       });
       if (text) queued.current = { id: data.session.id, text };
-      setSessions(prev => [data.session, ...prev]);
       setSession(data.session);
+      setProviderNotice('');
       setHistoryOpen(false);
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not create conversation.'); }
     finally { setBusy(false); }
@@ -157,7 +187,7 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onOpenAccou
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = prompt.trim();
-    if (!text || running || busy || changing || sending.current) return;
+    if (!text || running || busy || changing || sending.current || (selectedProvider === 'codex' && (!codexConnected || (session && !models?.options.length)))) return;
     setError('');
     if (!session) { void create(text); return; }
     const ws = socket.current;
@@ -179,19 +209,20 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onOpenAccou
   const isEmpty = !messages.length && !stream && !activity && !Object.keys(tools).length;
   const provider = session?.mode ?? mode;
   const isHeadless = provider === 'headless';
-  const isCodex = provider === 'codex';
+  const isCodex = selectedProvider === 'codex';
+  const showCodexOption = codexConnected || isCodex || Boolean(onOpenAccounts);
   return <section className="chat-shell" aria-label="Agent conversation">
     <header className="chat-header">
       <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {isCodex ? 'Codex' : 'Antigravity'}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
         <button type="button" className="ui-button" aria-label="Conversation history" aria-expanded={historyOpen} onClick={() => setHistoryOpen(v => !v)}><History size={16} /><span className="chat-action-label">History</span></button>
-        <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { queued.current = null; setSession(undefined); setPrompt(''); setError(''); setHistoryOpen(false); input.current?.focus(); }} disabled={busy}><Plus size={17} /><span className="chat-action-label">New</span></button>
+        <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { setProviderNotice(''); startDraft(selectedProvider); input.current?.focus(); }} disabled={!canStartNew}><Plus size={17} /><span className="chat-action-label">New</span></button>
       </div>
     </header>
     {historyOpen && <section className="chat-history" aria-label="Conversation history">
         <div className="chat-history-title"><strong>Conversations</strong>{session && <button type="button" className="ui-button" aria-label="Delete active conversation" disabled={running} onClick={() => requestConfirm({ message: 'Delete this conversation and its history?', label: 'Delete conversation', run: () => void remove() })}><Trash2 size={14} /></button>}</div>
-        {!sessions.length && <p>No conversations for this project yet.</p>}
-        {sessions.map(item => <button type="button" key={item.id} className="history-item" aria-current={item.id === session?.id} onClick={() => { setError(''); setSession(item); setHistoryOpen(false); }}><span>{item.title}</span><small>{new Date(item.updated_at).toLocaleDateString()}</small></button>)}
+        {!sessions.length && <p>No conversations with messages for this project yet.</p>}
+        {sessions.map(item => <button type="button" key={item.id} className="history-item" aria-current={item.id === session?.id} disabled={!canStartNew} onClick={() => { setError(''); setProviderNotice(''); setSession(item); setHistoryOpen(false); }}><span>{item.title}</span><small>{new Date(item.updated_at).toLocaleDateString()}</small></button>)}
     </section>}
     <div className="chat-scroll" ref={scroll} onScroll={e => { const el = e.currentTarget; keepBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72; }}>
       <div className={`chat-canvas${isEmpty ? ' chat-canvas-empty' : ''}`}>
@@ -207,11 +238,19 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onOpenAccou
     <footer className="chat-footer">
       {(error || modelError) && <div className="chat-error" role="alert">{error || modelError} <button type="button" onClick={() => { setError(''); setModelError(''); }}>Dismiss</button></div>}
       {session && link === 'offline' && <div className="chat-error" role="status">Disconnected. Your draft stays here. <button type="button" onClick={() => setReconnect(v => v + 1)}><RefreshCw size={13} /> Reconnect</button></div>}
+      {providerNotice && <p className="composer-provider-note" role="status">{providerNotice}</p>}
       <form className="chat-composer" onSubmit={submit}>
         <textarea aria-label={isCodex ? 'Message Codex' : 'Message Antigravity'} ref={input} placeholder={isCodex ? 'Message Codex…' : 'Message Antigravity…'} rows={2} value={prompt} maxLength={16000} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) { e.preventDefault(); submit(e); } }} />
         <div className="composer-bar">
           <div className="composer-controls">
-            {!session && codexConnected && <label className="composer-select" title="Provider for new conversation"><Bot size={14} /><select aria-label="Provider" value={mode} disabled={busy} onChange={e => setMode(e.target.value === 'codex' ? 'codex' : 'acp')}><option value="acp">Antigravity</option><option value="codex">ChatGPT · Codex</option></select><ChevronDown size={12} /></label>}
+            <label className="composer-select composer-provider" title="Switching providers starts a new conversation">
+              <Bot size={14} aria-hidden="true" />
+              <select aria-label="Provider" value={selectedProvider} disabled={!canStartNew} onChange={e => switchProvider(e.target.value === 'codex' ? 'codex' : 'acp')}>
+                <option value="acp">Antigravity</option>
+                {showCodexOption && <option value="codex" disabled={!codexConnected && !onOpenAccounts && !isCodex}>{codexConnected || isCodex ? 'ChatGPT · Codex' : 'Connect Codex…'}</option>}
+              </select>
+              <ChevronDown size={12} aria-hidden="true" />
+            </label>
             {isCodex && !codexConnected && onOpenAccounts && <button type="button" className="ui-button model-trigger" onClick={onOpenAccounts}>Connect ChatGPT</button>}
             {!isHeadless && !session && (!isCodex || codexConnected) && <button type="button" className="ui-button model-trigger" disabled={busy} onClick={() => void create()}><Cpu size={14} /> Choose model</button>}
             {!isHeadless && session && (models?.options.length ? (

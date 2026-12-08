@@ -26,6 +26,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [projectId, setProjectId] = useState(() => localStorage.getItem('agy-project') ?? '');
   const [roots, setRoots] = useState<AllowedRoot[]>([]);
   const [codex, setCodex] = useState<CodexAccountState>();
+  const [agyQuotaRevision, setAgyQuotaRevision] = useState(0);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -35,7 +36,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [center, setCenter] = useState<'chat' | 'editor'>('chat');
   const [right, setRight] = useState<RightPane>(null);
   const [compactView, setCompactView] = useState<View>(githubReturn ? 'explorer' : 'chat');
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('partitions');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('accounts');
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalProject, setTerminalProject] = useState<string | null>(null);
   const [tabs, setTabs] = useState<OpenTab[]>([]);
@@ -202,7 +203,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
         <button type="button" className="ui-button" aria-pressed={center === 'editor'} disabled={!activeProject} onClick={openEditor}><FileCode2 size={16} /> Editor</button>
       </nav>
       <div className="work-actions">
-        {status && admin && <button type="button" className="ui-button cli-status" onClick={() => showInspector('settings', 'agy-auth')} title="AGY Login"><span className={status.agy.available ? 'indicator ready' : 'indicator'} />{status.agy.available ? 'CLI ready' : 'CLI unavailable'}</button>}
+        {status && admin && <button type="button" className="ui-button cli-status" onClick={() => showInspector('settings', 'server')} title="Server readiness"><span className={status.agy.available ? 'indicator ready' : 'indicator'} />{status.agy.available ? 'AGY CLI detected' : 'AGY CLI unavailable'}</button>}
         <button type="button" className="ui-button ide-desktop" aria-label="Toggle terminal dock" title="Toggle terminal dock" aria-pressed={terminalOpen} disabled={!activeProject} onClick={() => terminalOpen ? closeTerminal() : openTerminal()}><Terminal size={17} /></button>
         <button type="button" className="ui-button ide-desktop" aria-label="Toggle chat sidebar" title="Toggle chat sidebar" aria-pressed={chatDocked} disabled={!activeProject || center !== 'editor'} onClick={() => setRight(prev => prev === 'chat' ? null : 'chat')}><PanelRight size={17} /></button>
         <button type="button" className="ui-button" aria-label="Workspace settings" title="Workspace settings" aria-pressed={right === 'settings'} onClick={() => showInspector('settings')}><Settings size={17} /></button>
@@ -225,7 +226,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
       </aside>
       <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked)} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
-          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showInspector('settings', 'accounts') : undefined} onOpenQuota={admin ? () => showInspector('quota') : undefined} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Browse an existing folder or clone a repository from GitHub.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
+          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showInspector('settings', 'accounts') : undefined} onOpenQuota={admin ? () => showInspector('quota') : undefined} onAgyTurnComplete={admin ? () => setAgyQuotaRevision(value => value + 1) : undefined} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Browse an existing folder or clone a repository from GitHub.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
@@ -236,7 +237,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
             {admin && <button type="button" className="ui-button" aria-pressed={inspector === 'quota'} onClick={() => showInspector('quota')}><Gauge size={14} /> Quota</button>}
           </div><button type="button" className="ui-button" aria-label="Close inspector" onClick={closeInspector}><X size={16} /></button></header>
           <div className="ide-fill ide-inspector-content">
-            {inspector === 'settings' ? <WorkspaceSettings key={settingsTab} user={user} roots={roots} initialTab={settingsTab} onCodexChange={setCodex} /> : <AgyQuota />}
+            {inspector === 'settings' ? <WorkspaceSettings key={settingsTab} user={user} roots={roots} initialTab={settingsTab} onCodexChange={setCodex} /> : <AgyQuota revision={agyQuotaRevision} />}
           </div>
         </aside>}
         {activeProject && terminalProject === activeProject.id && <section className="ide-bottom" data-open={terminalOpen} aria-label="Terminal dock">

@@ -4,34 +4,53 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
-import { requireAdmin, requireAuth } from '../auth/session.js';
+import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
+import { parseAgyUsage } from './agy-usage.js';
+import { diagnosticCache } from './diagnostic-cache.js';
+import { agyRuntime, checkAgyVersion, checkCodexRuntime } from './runtime-status.js';
 
 const execFileAsync = promisify(execFile);
 
-let cachedAgyVersion: { value: string; available: boolean; checkedAt: number } | null = null;
-
-async function checkAgyVersion(): Promise<{ available: boolean; version: string }> {
-  const now = Date.now();
-  if (cachedAgyVersion && now - cachedAgyVersion.checkedAt < 30_000) {
-    return { available: cachedAgyVersion.available, version: cachedAgyVersion.value };
-  }
-  try {
-    const { stdout } = await execFileAsync(config.agyBin, ['--version'], {
-      timeout: 3000,
-      windowsHide: true,
-    });
-    const version = stdout.trim() || 'installed';
-    cachedAgyVersion = { value: version, available: true, checkedAt: now };
-    return { available: true, version };
-  } catch {
-    cachedAgyVersion = { value: 'unavailable', available: false, checkedAt: now };
-    return { available: false, version: 'unavailable' };
-  }
-}
-
 export async function registerSystemRoutes(app: FastifyInstance): Promise<void> {
+  const agyVersion = diagnosticCache(checkAgyVersion);
+  const codexReadiness = diagnosticCache(checkCodexRuntime);
+  const caches = [
+    { id: 'agy-version', label: 'AGY CLI version check', cache: agyVersion },
+    { id: 'runtime-status', label: 'Codex readiness check', cache: codexReadiness },
+  ];
+  const cacheState = () => ({ caches: caches.map(({ id, label, cache }) => ({ id, label, entries: cache.entries() })) });
+  const adminReads = { preHandler: requireAdmin, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } };
+
+  app.get('/api/system/runtime-status', adminReads, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const [agy, codex] = await Promise.all([agyVersion.get(), codexReadiness.get()]);
+    return {
+      // The oldest check dates the combined result; each provider has its own TTL.
+      checkedAt: agy.checkedAt < codex.checkedAt ? agy.checkedAt : codex.checkedAt,
+      runtimes: [agyRuntime(agy.cli), codex.runtime],
+    };
+  });
+
+  app.get('/api/system/cache', adminReads, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return cacheState();
+  });
+
+  app.post('/api/system/cache/clear', {
+    preHandler: requireAdmin,
+    config: { rateLimit: { max: 8, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const body = req.body;
+    const cache = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 1 && 'id' in body
+      ? caches.find(({ id }) => id === body.id) : undefined;
+    if (!cache) return reply.code(400).send({ error: 'Unknown cache ID.' });
+    const entries = cache.cache.clear();
+    logAudit(req.authUser!.id, 'system.cache_clear', cache.id, req.ip);
+    return { ...cacheState(), cleared: { id: cache.id, entries } };
+  });
   // Quota belongs to the Google account of the service profile, not the AGY Control user.
-  let quotaInFlight: Promise<{ text: string; checkedAt: string }> | undefined;
+  let quotaInFlight: Promise<{ text: string; checkedAt: string } & ReturnType<typeof parseAgyUsage>> | undefined;
   app.get('/api/system/agy-usage', { preHandler: requireAdmin, config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');
     quotaInFlight ??= execFileAsync(config.agyBin, ['usage', '--output-format', 'text'], {
@@ -41,7 +60,7 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
     }).then(({ stdout }) => {
       const text = stripVTControlCharacters(stdout).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
       if (!text) throw new Error('Empty quota response');
-      return { text, checkedAt: new Date().toISOString() };
+      return { text, checkedAt: new Date().toISOString(), ...parseAgyUsage(text) };
     }).finally(() => { quotaInFlight = undefined; });
     try {
       return await quotaInFlight;
@@ -54,7 +73,7 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
     const totalMem = os.totalmem();
     const freeMem = os.freemem();
     const usedMem = totalMem - freeMem;
-    const agy = await checkAgyVersion();
+    const { cli, version } = await agyVersion.get();
 
     return {
       hostname: os.hostname(),
@@ -67,7 +86,7 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
         usedMb: Math.round(usedMem / (1024 * 1024)),
         percent: Math.round((usedMem / totalMem) * 100),
       },
-      agy,
+      agy: { available: cli === 'available', version },
     };
   });
 }

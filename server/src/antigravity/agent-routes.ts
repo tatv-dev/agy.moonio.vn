@@ -21,7 +21,11 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     const sessions = db
       .prepare(
-        'SELECT id, project_id, title, mode, status, created_at, updated_at FROM agent_sessions WHERE project_id = ? AND user_id = ? ORDER BY updated_at DESC',
+        `SELECT s.id, s.project_id, s.title, s.mode, s.status, s.created_at, s.updated_at
+         FROM agent_sessions s
+         WHERE s.project_id = ? AND s.user_id = ?
+           AND EXISTS (SELECT 1 FROM agent_messages m WHERE m.agent_session_id = s.id)
+         ORDER BY s.updated_at DESC`,
       )
       .all(id, req.authUser!.id);
     return { sessions };

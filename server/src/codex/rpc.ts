@@ -6,6 +6,20 @@ import { config } from '../config.js';
 export type RpcObject = Record<string, unknown>;
 export const object = (value: unknown): RpcObject => value && typeof value === 'object' && !Array.isArray(value) ? value as RpcObject : {};
 
+export const codexFileStoreArgs = ['-c', 'cli_auth_credentials_store="file"'] as const;
+
+export function codexLaunchEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { CODEX_HOME: config.codex.home, HOME: config.codex.home, USERPROFILE: config.codex.home };
+  for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR']) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  return env;
+}
+
+export function assertCodexProfileOwner(): void {
+  if (!fs.lstatSync(config.codex.home).isDirectory() || !fs.lstatSync(config.codex.ownerFile).isFile() || fs.readFileSync(config.codex.ownerFile, 'utf8') !== config.codex.owner) throw new Error('Invalid Codex profile');
+}
+
 export class CodexRpc extends EventEmitter {
   private proc;
   private seq = 0;
@@ -19,14 +33,10 @@ export class CodexRpc extends EventEmitter {
       fs.mkdirSync(config.codex.home, { mode: 0o700 });
       fs.writeFileSync(config.codex.ownerFile, config.codex.owner, { flag: 'wx', mode: 0o600 });
     }
-    if (!fs.lstatSync(config.codex.home).isDirectory() || !fs.lstatSync(config.codex.ownerFile).isFile() || fs.readFileSync(config.codex.ownerFile, 'utf8') !== config.codex.owner) throw new Error('Invalid Codex profile');
+    assertCodexProfileOwner();
     fs.chmodSync(config.codex.home, 0o700);
-    const env: NodeJS.ProcessEnv = { CODEX_HOME: config.codex.home, HOME: config.codex.home, USERPROFILE: config.codex.home };
-    for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR']) {
-      if (process.env[key]) env[key] = process.env[key];
-    }
-    this.proc = spawn(config.codex.bin, ['-c', 'cli_auth_credentials_store="file"', 'app-server'], {
-      cwd: config.codex.home, env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
+    this.proc = spawn(config.codex.bin, [...codexFileStoreArgs, 'app-server'], {
+      cwd: config.codex.home, env: codexLaunchEnv(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
     });
     let buffer = '';
     this.proc.stdout.setEncoding('utf8');

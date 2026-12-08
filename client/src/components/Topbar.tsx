@@ -106,9 +106,9 @@ export function Topbar({
           >
             <button
               type="button"
-              onClick={() => user.role === 'admin' && onOpenSecurity('agy-auth')}
+              onClick={() => user.role === 'admin' && onOpenSecurity('server')}
               className={`flex items-center gap-1.5 ${user.role === 'admin' ? 'cursor-pointer hover:opacity-80' : ''}`}
-              title={user.role === 'admin' ? 'Open AGY Login Helper' : 'AGY CLI status'}
+              title={user.role === 'admin' ? 'Open Server Readiness' : 'AGY CLI status'}
             >
               <span
                 className="w-2 h-2 inline-block"

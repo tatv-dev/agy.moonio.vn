@@ -1,22 +1,36 @@
-import { useEffect, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Gauge, RefreshCw } from 'lucide-react';
 import { api } from '../lib/api';
 
-type Usage = { text: string; checkedAt: string };
+type Limit = { label: string; remaining: string; percent: number | null; resetsAt: string | null };
+type Usage = { text: string; checkedAt: string; groups?: { name: string; limits: Limit[] }[]; hasOtherLines?: boolean };
+const INTERVAL = 5 * 60_000;
+const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-export function AgyQuota() {
+function formatDate(value: string) {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? formatter.format(date) : 'Unavailable';
+}
+
+function windowLabel(label: string) {
+  if (/^weekly limit remaining$/i.test(label)) return 'Weekly';
+  if (/^five hour limit remaining$/i.test(label)) return '5-hour window';
+  return label.replace(/\s+limit remaining$/i, '');
+}
+
+export function AgyQuota({ revision }: { revision: number }) {
   const inFlight = useRef<AbortController>(null);
+  const queued = useRef(false);
+  const lastAttempt = useRef(0);
   const [usage, setUsage] = useState<Usage>();
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    void refresh();
-    return () => inFlight.current?.abort();
-  }, []);
-
-  async function refresh() {
-    inFlight.current?.abort();
+  const refresh = useCallback(async function run(afterTurn = false) {
+    if (document.hidden) { if (afterTurn) queued.current = true; return; }
+    if (inFlight.current) { if (afterTurn) queued.current = true; return; }
+    queued.current = false;
+    lastAttempt.current = Date.now();
     const controller = new AbortController();
     inFlight.current = controller;
     setLoading(true);
@@ -27,15 +41,55 @@ export function AgyQuota() {
     } catch (err) {
       if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load quota.');
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      if (inFlight.current === controller) {
+        inFlight.current = null;
+        setLoading(false);
+        if (queued.current && !document.hidden) void run();
+      }
     }
-  }
+  }, []);
 
+  useEffect(() => {
+    const check = () => {
+      if (!document.hidden && (queued.current || Date.now() - lastAttempt.current >= INTERVAL)) void refresh();
+    };
+    const timer = window.setInterval(() => void refresh(), INTERVAL);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+      inFlight.current?.abort();
+      inFlight.current = null;
+      queued.current = false;
+      lastAttempt.current = 0;
+    };
+  }, [refresh]);
+
+  const previousRevision = useRef(revision);
+  useEffect(() => {
+    const afterTurn = previousRevision.current !== revision;
+    previousRevision.current = revision;
+    // Opening the panel loads immediately. In-flight checks coalesce into one follow-up after a turn.
+    if (afterTurn || !lastAttempt.current) void refresh(afterTurn);
+  }, [revision, refresh]);
+
+  const groups = usage?.groups ?? [];
   return <section className="quota-body" aria-label="Antigravity quota" aria-busy={loading}>
-    <p>Usage for the Google account signed in to AGY CLI on the VPS. Models in the same group can share a limit.</p>
-    {loading && <p role="status">Checking remaining quota…</p>}
+    <header className="quota-heading">
+      <div><h2><Gauge size={17} aria-hidden="true" /> Usage limits</h2><p>Google account connected to AGY CLI on this VPS. Models in a group can share a limit.</p></div>
+      <button type="button" className="ui-button quota-refresh" title="Refresh quota" aria-label="Refresh quota" disabled={loading} onClick={() => void refresh()}><RefreshCw size={16} /></button>
+    </header>
+    <div className="quota-meta" role="status">{loading ? 'Checking quota…' : error ? usage ? `Showing last successful check · ${formatDate(usage.checkedAt)}` : 'Quota unavailable' : usage ? `Updated ${formatDate(usage.checkedAt)}` : 'Waiting to check quota'}</div>
     {error && <p className="chat-error" role="alert">{error}</p>}
-    {usage && <><pre tabIndex={0} aria-label="Remaining quota and reset times">{usage.text}</pre><small>Checked at {new Date(usage.checkedAt).toLocaleTimeString()}</small></>}
-    <button type="button" className="ui-button quota-refresh" disabled={loading} onClick={() => void refresh()}><RefreshCw size={15} /> Refresh quota</button>
+    {groups.map(group => <article className="quota-group" key={group.name}>
+      <h3>{group.name}</h3>
+      <ul>{group.limits.map((limit, index) => <li key={`${limit.label}-${index}`}>
+        <div className="quota-limit-heading"><span>{windowLabel(limit.label)}</span><strong>{limit.remaining} <small>left</small></strong></div>
+        {limit.percent !== null && <meter min={0} max={100} value={limit.percent} aria-label={`${group.name} · ${windowLabel(limit.label)} remaining`} />}
+        <p>{limit.resetsAt ? <>Resets <time dateTime={limit.resetsAt} title={limit.resetsAt}>{formatDate(limit.resetsAt)}</time></> : 'Reset time not reported'}</p>
+      </li>)}</ul>
+    </article>)}
+    {usage && (!groups.length || usage.hasOtherLines) && <details className="quota-raw" open={!groups.length}><summary>CLI output</summary><pre tabIndex={0}>{usage.text}</pre></details>}
+    <small className="quota-footnote">Refreshes after an Antigravity turn and every 5 minutes while this panel is open and the tab is visible.</small>
   </section>;
 }

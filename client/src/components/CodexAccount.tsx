@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, LogIn, LogOut, RefreshCw } from 'lucide-react';
+import { Bot, ExternalLink, LogIn, LogOut, RefreshCw } from 'lucide-react';
 import { api } from '../lib/api';
 
 export type CodexAccountState = { configured: boolean; connected: boolean; account?: { email: string; plan: string | null }; pending?: boolean; device?: { url: string; code: string; expiresAt: number } };
@@ -35,14 +35,14 @@ export function CodexAccount({ onChange }: { onChange: (state: CodexAccountState
     finally { setBusy(false); }
   }
 
-  return <section className="space-y-3" aria-label="ChatGPT account">
-    <h3 className="font-semibold">ChatGPT · Codex</h3>
+  return <section className="settings-card" aria-labelledby="codex-account-heading">
+    <header className="settings-card-heading"><Bot size={17} /><h3 id="codex-account-heading">ChatGPT · Codex</h3></header>
     <p className="text-xs" style={{ color: 'var(--muted)' }}>Connect on OpenAI’s official page. AGY Control does not ask for your password or API token.</p>
     {error && <p className="chat-error" role="alert">{error}</p>}
     {!state && !error && <p role="status">Checking account…</p>}
     {state?.configured === false && <p>Codex is disabled. Configure CODEX_BIN and CODEX_OWNER on the server.</p>}
-    {!!state?.connected && <div className="space-y-2"><p className="break-all">{state.account?.email}{state.account?.plan && ` · ${state.account.plan}`}</p><button type="button" className="ui-button" disabled={busy} onClick={() => void act('logout')}><LogOut size={15} /> Disconnect ChatGPT</button></div>}
-    {state?.configured && !state.connected && !state.pending && <button type="button" className="ui-button" disabled={busy} onClick={() => void act('login')}><LogIn size={15} /> Connect ChatGPT</button>}
+    {!!state?.connected && <><p className="settings-status" data-tone="positive">Connected</p><dl className="settings-profile"><div><dt>Account</dt><dd>{state.account?.email || 'Not reported by Codex'}</dd></div>{state.account?.plan && <div><dt>Plan</dt><dd>{state.account.plan}</dd></div>}</dl><div className="settings-actions"><button type="button" className="ui-button settings-secondary" disabled={busy} onClick={() => void act('logout')}><LogOut size={15} /> Disconnect ChatGPT</button></div></>}
+    {state?.configured && !state.connected && !state.pending && <div className="settings-actions"><button type="button" className="ui-button settings-secondary" disabled={busy} onClick={() => void act('login')}><LogIn size={15} /> Connect ChatGPT</button></div>}
     {state?.pending && <div className="space-y-2"><p role="status">Waiting for OpenAI sign-in…</p>{state.device && <>
       <p>Enter this one-time code on the verification page. Don’t share it.</p>
       <code className="block select-all text-lg tracking-wider">{state.device.code}</code>
