@@ -8,7 +8,7 @@ import {
   SESSION_COOKIE_NAME,
 } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
-import { acpManager, type AcpEvent } from './acp-bridge.js';
+import { acpManager, type AcpEvent, type PromptAttachment } from './acp-bridge.js';
 import { PtySession } from './pty-manager.js';
 import { findCodexSession } from '../codex/provider.js';
 
@@ -24,8 +24,37 @@ function checkWsOrigin(req: IncomingMessage): boolean {
   }
 }
 
+function parseAttachments(raw: unknown): PromptAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: PromptAttachment[] = [];
+  let totalLen = 0;
+  for (const item of raw.slice(0, 5)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    const mimeType = typeof obj.mimeType === 'string' ? obj.mimeType.trim() : '';
+    const kind = obj.kind;
+    const data = obj.data;
+    const size = obj.size;
+    if (
+      !name || name.length > 256 ||
+      !mimeType || mimeType.length > 128 ||
+      (kind !== 'image' && kind !== 'audio' && kind !== 'text' && kind !== 'file') ||
+      typeof data !== 'string' || data.length > 6_000_000 ||
+      typeof size !== 'number' || !Number.isFinite(size) || size < 0
+    ) {
+      continue;
+    }
+    if (totalLen + data.length > 12_000_000) break;
+    totalLen += data.length;
+    valid.push({ name, mimeType, kind, data, size });
+  }
+  return valid;
+}
+
 export function attachWebSocketServer(app: FastifyInstance): () => void {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
+  const acpWss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+  const ptyWss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
   const activePtys = new Set<PtySession>();
 
   app.server.on('upgrade', (req, socket, head) => {
@@ -44,19 +73,18 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
     }
 
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-    if (url.pathname !== '/ws/acp' && url.pathname !== '/ws/pty') {
+    if (url.pathname === '/ws/acp') {
+      acpWss.handleUpgrade(req, socket, head, (ws) => {
+        handleAcpSocket(ws, url, user.id);
+      });
+    } else if (url.pathname === '/ws/pty') {
+      ptyWss.handleUpgrade(req, socket, head, (ws) => {
+        handlePtySocket(ws, url, user.id, req.socket.remoteAddress || null, activePtys);
+      });
+    } else {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
-      return;
     }
-
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      if (url.pathname === '/ws/acp') {
-        handleAcpSocket(ws, url, user.id);
-      } else {
-        handlePtySocket(ws, url, user.id, req.socket.remoteAddress || null, activePtys);
-      }
-    });
   });
 
   return () => {
@@ -65,7 +93,8 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
     }
     activePtys.clear();
     acpManager.stopAll();
-    wss.close();
+    acpWss.close();
+    ptyWss.close();
   };
 }
 
@@ -105,6 +134,9 @@ function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
         type: string;
         text?: string;
         modelId?: string;
+        reasoningId?: string;
+        mode?: string;
+        attachments?: unknown;
         rpcId?: number | string;
         optionId?: string | null;
       };
@@ -112,8 +144,14 @@ function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
         await runtime.prepare();
       } else if (msg.type === 'set_model' && typeof msg.modelId === 'string' && msg.modelId.length <= 256) {
         await runtime.setModel(msg.modelId);
-      } else if (msg.type === 'prompt' && typeof msg.text === 'string' && msg.text.length <= 16000) {
-        await runtime.sendPrompt(msg.text);
+      } else if (msg.type === 'set_reasoning' && typeof msg.reasoningId === 'string' && msg.reasoningId.length > 0 && msg.reasoningId.length <= 256) {
+        await runtime.setReasoning(msg.reasoningId);
+      } else if (msg.type === 'set_execution_mode' && (msg.mode === 'review' || msg.mode === 'turbo')) {
+        runtime.setExecutionMode(msg.mode);
+      } else if (msg.type === 'prompt' && ((typeof msg.text === 'string' && msg.text.length <= 16000) || Array.isArray(msg.attachments))) {
+        const attachments = parseAttachments(msg.attachments);
+        const text = typeof msg.text === 'string' ? msg.text : '';
+        await runtime.sendPrompt(text, attachments);
       } else if (msg.type === 'cancel') {
         runtime.cancel();
       } else if (msg.type === 'permission_response' && msg.rpcId !== undefined) {

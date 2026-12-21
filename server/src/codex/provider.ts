@@ -4,11 +4,13 @@ import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { CodexRpc, object, type RpcObject } from './rpc.js';
+import type { ExecutionMode, PromptAttachment } from '../antigravity/acp-bridge.js';
 
 const enabled = () => Boolean(config.codex.bin && config.codex.owner);
 type Profile = { account_key: string; identity: string };
 type Stored = { thread_id: string | null; model_id: string | null; account_key: string };
-type Model = { id: string; name: string; isDefault: boolean };
+type ReasoningOption = { id: string; name: string; description?: string };
+type Model = { id: string; name: string; isDefault: boolean; efforts: ReasoningOption[]; defaultEffort: string | null };
 type Login = { session: string; id?: string; url?: string; code?: string; expiresAt: number; timer: NodeJS.Timeout };
 let login: Login | undefined;
 let process: CodexRpc | undefined;
@@ -106,7 +108,15 @@ async function listModels(child: CodexRpc): Promise<Model[]> {
     for (const value of Array.isArray(page.data) ? page.data : []) {
       const m = object(value);
       const id = typeof m.model === 'string' ? m.model : m.id;
-      if (typeof id === 'string' && id.length && id.length <= 256 && m.hidden !== true) models.set(id, { id, name: typeof m.displayName === 'string' ? m.displayName.slice(0, 120) : id, isDefault: m.isDefault === true });
+      if (typeof id !== 'string' || !id.length || id.length > 256 || m.hidden === true) continue;
+      const choices = new Map<string, ReasoningOption>();
+      for (const item of Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.slice(0, 32) : []) {
+        const entry = object(item);
+        const level = entry.reasoningEffort;
+        if (typeof level !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(level)) continue;
+        choices.set(level, { id: level, name: level === 'xhigh' ? 'Extra' : level.charAt(0).toUpperCase() + level.slice(1), description: typeof entry.description === 'string' ? entry.description.slice(0, 400) : undefined });
+      }
+      models.set(id, { id, name: typeof m.displayName === 'string' ? m.displayName.slice(0, 120) : id, isDefault: m.isDefault === true, efforts: [...choices.values()], defaultEffort: typeof m.defaultReasoningEffort === 'string' && choices.has(m.defaultReasoningEffort) ? m.defaultReasoningEffort : null });
     }
     if (typeof page.nextCursor !== 'string' || page.nextCursor === cursor || models.size >= 200) break;
     cursor = page.nextCursor;
@@ -114,11 +124,20 @@ async function listModels(child: CodexRpc): Promise<Model[]> {
   return [...models.values()];
 }
 
+export async function listCodexModels() {
+  if (!enabled() || !(await connectedKey())) {
+    return { connected: false, models: [] as Array<{ id: string; name: string; isDefault: boolean; efforts: ReasoningOption[]; defaultEffort: string | null }> };
+  }
+  const models = await listModels(await rpc());
+  return { connected: true, models };
+}
+
 export class CodexSession extends EventEmitter {
   readonly mode = 'codex';
   thread: string | null = null;
   private models: Model[] = [];
   private model: string | null = null;
+  private selectedEffort: { model: string; id: string } | undefined;
   private preparing = false;
   private turn: string | null = null;
   private turnTimer?: NodeJS.Timeout;
@@ -136,7 +155,18 @@ export class CodexSession extends EventEmitter {
     if (!saved || saved.account_key !== await connectedKey()) throw new Error('Connect the original Codex account or start a new conversation.');
     return { saved, child: await rpc() };
   }
-  private announceModels() { this.event('models', { options: this.models, currentId: this.model }); }
+  private effortFor(model: Model): string | null {
+    const choice = this.selectedEffort;
+    return choice?.model === model.id && model.efforts.some(level => level.id === choice.id) ? choice.id : model.defaultEffort;
+  }
+  private announceModels() {
+    const selected = this.models.find(model => model.id === this.model);
+    this.event('models', {
+      options: this.models.map(({ id, name, isDefault }) => ({ id, name, isDefault })),
+      currentId: this.model,
+      ...(selected?.efforts.length ? { reasoning: { options: selected.efforts, currentId: this.effortFor(selected) } } : {}),
+    });
+  }
 
   async prepare() {
     if (this.preparing || this.stopping) return;
@@ -156,12 +186,25 @@ export class CodexSession extends EventEmitter {
       this.event('model_error', { message: 'Choose a listed Codex model between turns.' }); return;
     }
     getDb().prepare('UPDATE codex_sessions SET model_id = ? WHERE session_id = ?').run(id, this.id);
+    if (this.model !== id) this.selectedEffort = undefined;
     this.model = id;
     this.announceModels();
   }
 
-  async sendPrompt(text: string) {
-    if (!text.trim() || this.stopping) return;
+  async setReasoning(id: string) {
+    const selected = this.models.find(model => model.id === this.model);
+    if (active === this || this.preparing || this.stopping || !selected?.efforts.some(level => level.id === id)) {
+      this.event('model_error', { message: 'Choose a listed Codex reasoning level between turns.' }); return;
+    }
+    this.selectedEffort = { model: selected.id, id };
+    this.announceModels();
+  }
+
+  setExecutionMode(_mode: ExecutionMode) { /* Codex runs strictly read-only */ }
+
+  async sendPrompt(text: string, attachments: PromptAttachment[] = []) {
+    const trimmed = text.trim();
+    if ((!trimmed && attachments.length === 0) || this.stopping) return;
     if (active || changing || login) { this.event('error', { message: 'Another Codex operation is running.' }); return; }
     active = this;
     this.turn = null; this.cancelRequested = false; this.response.clear(); this.emittedBytes = 0;
@@ -170,8 +213,10 @@ export class CodexSession extends EventEmitter {
     try {
       const { saved, child } = await this.context();
       if (!this.models.length) this.models = await listModels(child);
-      const model = this.models.find(m => m.id === (this.model ?? saved.model_id))?.id ?? this.models.find(m => m.isDefault)?.id ?? this.models[0]?.id;
-      if (!model || (saved.model_id && saved.model_id !== model)) throw new Error('Model is unavailable');
+      const selected = this.models.find(m => m.id === (this.model ?? saved.model_id)) ?? this.models.find(m => m.isDefault) ?? this.models[0];
+      if (!selected || (saved.model_id && saved.model_id !== selected.id)) throw new Error('Model is unavailable');
+      const model = selected.id;
+      const effort = this.effortFor(selected);
       if (active !== this || this.cancelRequested) { this.finish(false); return; }
       const cwd = assertPathInAllowedRoots(this.root);
       if (!this.thread) {
@@ -183,10 +228,27 @@ export class CodexSession extends EventEmitter {
         getDb().prepare('UPDATE codex_sessions SET thread_id = ? WHERE session_id = ?').run(id, this.id);
       }
       if (this.cancelRequested) { this.finish(false); return; }
-      this.save('user', text);
+      this.save('user', trimmed, attachments.length
+        ? attachments.map(({ name, mimeType, kind, size }) => ({ name, mimeType, kind, size }))
+        : undefined);
       this.model = model;
       this.announceModels();
-      const started = await child.call('turn/start', { threadId: this.thread, cwd, model, approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false }, input: [{ type: 'text', text, text_elements: [] }] });
+      const textParts = [
+        trimmed,
+        ...attachments
+          .filter((a) => a.kind === 'text')
+          .map((a) => `\n\n--- Attached file: ${a.name} ---\n${a.data}`),
+        ...attachments
+          .filter((a) => a.kind === 'audio' || a.kind === 'file')
+          .map((a) => `\n\n[Attached ${a.kind}: ${a.name} (${a.mimeType})]`),
+      ].filter(Boolean).join('');
+      const input: RpcObject[] = [
+        { type: 'text', text: textParts || 'Please inspect the attached image.', text_elements: [] },
+        ...attachments
+          .filter((a) => a.kind === 'image')
+          .map((a) => ({ type: 'image', image_url: `data:${a.mimeType};base64,${a.data}` })),
+      ];
+      const started = await child.call('turn/start', { threadId: this.thread, cwd, model, ...(effort ? { effort } : {}), approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false }, input });
       if (active === this && !this.turn) this.turn = typeof object(started.turn).id === 'string' ? String(object(started.turn).id) : null;
       if (this.cancelRequested && active === this) this.cancel();
     } catch {
@@ -237,8 +299,9 @@ export class CodexSession extends EventEmitter {
   }
   sendPermissionResponse() { /* Never accept approvals for this provider. */ }
   stop() { this.stopping = true; if (active === this) stopCodex(); }
-  private save(role: string, text: string) {
-    getDb().prepare('INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at) VALUES (?, ?, ?, ?, ?)').run(crypto.randomUUID(), this.id, role, JSON.stringify({ text }), Date.now());
+  private save(role: string, text: string, attachments?: Array<Pick<PromptAttachment, 'name' | 'mimeType' | 'kind' | 'size'>>) {
+    const content = attachments?.length ? { text, attachments } : { text };
+    getDb().prepare('INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at) VALUES (?, ?, ?, ?, ?)').run(crypto.randomUUID(), this.id, role, JSON.stringify(content), Date.now());
   }
 }
 

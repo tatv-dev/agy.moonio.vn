@@ -5,6 +5,7 @@ import type { AllowedRoot, AuthUser, OpenTab, Project, SystemStatus } from '../l
 import { ProjectSidebar } from '../components/ProjectSidebar';
 import { SidebarSplitter, clamp } from '../components/SidebarSplitter';
 import { AgyChatPanel } from '../components/AgyChatPanel';
+import type { AgyQuotaUsage } from '../components/AgyQuota';
 import type { CodexAccountState } from '../components/CodexAccount';
 import { WorkspaceSettings, type SettingsTab } from '../components/WorkspaceSettings';
 import { WorkspaceConfirm, type ConfirmAction } from '../components/WorkspaceConfirm';
@@ -32,6 +33,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [projectId, setProjectId] = useState(() => localStorage.getItem('agy-project') ?? '');
   const [roots, setRoots] = useState<AllowedRoot[]>([]);
   const [codex, setCodex] = useState<CodexAccountState>();
+  const [quotaUsage, setQuotaUsage] = useState<AgyQuotaUsage>();
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -252,7 +254,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
       <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked)} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
-          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
+          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}

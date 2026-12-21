@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { requireAdmin } from '../auth/session.js';
-import { accountState, cancelLogin, disconnect, startLogin } from './provider.js';
+import { accountState, cancelLogin, disconnect, listCodexModels, startLogin } from './provider.js';
 
 export function registerCodexRoutes(app: FastifyInstance) {
   const options = { preHandler: requireAdmin, config: { rateLimit: { max: 40, timeWindow: '1 minute' } } };
@@ -23,5 +23,10 @@ export function registerCodexRoutes(app: FastifyInstance) {
     reply.header('Cache-Control', 'no-store');
     try { await disconnect(); return { ok: true }; }
     catch { return reply.code(409).send({ error: 'Could not disconnect Codex. Stop any active turn or sign-in first.' }); }
+  });
+  app.get('/api/codex/models', options, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    try { return await listCodexModels(); }
+    catch { return { connected: false, models: [] }; }
   });
 }

@@ -5,12 +5,13 @@ type Props = {
   className?: string;
   disabled?: boolean;
   trigger: ReactNode;
+  onOpenChange?: (open: boolean) => void;
   children: (close: () => void) => ReactNode;
 };
 
 // The browser's top layer keeps the panel above both docked and full-width chat.
 // Native auto popovers handle outside clicks, Escape, and dismissing a sibling.
-export function ComposerPopover({ label, className, disabled, trigger, children }: Props) {
+export function ComposerPopover({ label, className, disabled, trigger, onOpenChange, children }: Props) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -72,6 +73,7 @@ export function ComposerPopover({ label, className, disabled, trigger, children 
     <div id={id} ref={panel} popover="auto" role="group" aria-label={label} className={`composer-popover${className ? ` ${className}` : ''}`} onToggle={event => {
       const visible = event.currentTarget.matches(':popover-open');
       setOpen(visible);
+      onOpenChange?.(visible);
       if (visible) place();
     }}>
       {open && children(close)}

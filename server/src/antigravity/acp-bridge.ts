@@ -8,12 +8,21 @@ import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { parseModels, type ModelState } from './acp-models.js';
 
 export type AgentMode = 'acp' | 'headless';
+export type ExecutionMode = 'review' | 'turbo';
+export interface PromptAttachment {
+  name: string;
+  mimeType: string;
+  kind: 'image' | 'audio' | 'text' | 'file';
+  data: string;
+  size: number;
+}
 
 export interface AcpEvent {
   type:
     | 'status'
     | 'models'
     | 'model_error'
+    | 'execution_mode'
     | 'message_chunk'
     | 'thought_chunk'
     | 'tool_call'
@@ -42,7 +51,8 @@ class AcpSessionRuntime extends EventEmitter {
   private initialized = false;
   private starting: Promise<void> | null = null;
   private turnActive = false;
-  private modelChanging = false;
+  private selectionChanging = false;
+  private executionMode: ExecutionMode = 'review';
   private models: ModelState = { options: [], currentId: null };
   private disposed = false;
   private status: 'idle' | 'running' | 'stopped' = 'idle';
@@ -91,7 +101,7 @@ class AcpSessionRuntime extends EventEmitter {
     this.emit('event', { type, sessionId: this.sessionId, payload } satisfies AcpEvent);
   }
 
-  private sendRpcRequest(method: string, params: Record<string, unknown>): Promise<unknown> {
+  private sendRpcRequest(method: string, params: Record<string, unknown>, onResult?: (value: unknown) => void): Promise<unknown> {
     if (!this.proc || this.proc.killed) {
       return Promise.reject(new Error('ACP process is not running'));
     }
@@ -105,7 +115,17 @@ class AcpSessionRuntime extends EventEmitter {
       }, method === 'session/prompt' ? 30 * 60_000 : 20_000);
       timer.unref();
       const fail = (err: Error) => { clearTimeout(timer); reject(err); };
-      this.pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: fail });
+      this.pending.set(id, {
+        resolve: value => {
+          clearTimeout(timer);
+          try {
+            // Apply state-bearing replies in wire order relative to notifications.
+            onResult?.(value);
+            resolve(value);
+          } catch (err) { reject(err); }
+        },
+        reject: fail,
+      });
       proc.stdin.write(msg, 'utf8', err => {
         if (err && this.pending.delete(id)) fail(err);
       });
@@ -128,7 +148,12 @@ class AcpSessionRuntime extends EventEmitter {
   }
 
   private emitModels() {
-    this.emitEvent('models', { options: this.models.options, currentId: this.models.currentId });
+    const { options, currentId, reasoning } = this.models;
+    this.emitEvent('models', {
+      options,
+      currentId,
+      ...(reasoning ? { reasoning: { options: reasoning.options, currentId: reasoning.currentId } } : {}),
+    });
   }
 
   async prepare(): Promise<void> {
@@ -141,27 +166,54 @@ class AcpSessionRuntime extends EventEmitter {
   }
 
   async setModel(modelId: string): Promise<void> {
-    if (this.turnActive || this.modelChanging) {
-      this.emitEvent('model_error', { message: 'Wait for the current agent action before changing models.' });
+    await this.changeSelection('model', modelId);
+  }
+
+  async setReasoning(id: string): Promise<void> {
+    await this.changeSelection('reasoning level', id);
+  }
+
+  setExecutionMode(mode: ExecutionMode): void {
+    this.executionMode = mode;
+    this.emitEvent('execution_mode', { mode });
+  }
+
+  private async changeSelection(kind: 'model' | 'reasoning level', id: string): Promise<void> {
+    if (this.turnActive || this.selectionChanging) {
+      this.emitEvent('model_error', { message: `Wait for the current agent action before changing the ${kind}.` });
       return;
     }
-    this.modelChanging = true;
+    this.selectionChanging = true;
     try {
-      if (this.mode !== 'acp') throw new Error('Headless mode uses the CLI default model.');
+      if (this.mode !== 'acp') throw new Error(kind === 'model'
+        ? 'Headless mode uses the CLI default model.'
+        : 'Headless mode does not expose reasoning levels.');
       await this.ensureAcpStarted();
-      if (!this.models.options.some(model => model.id === modelId)) throw new Error('This model is not available for the current session.');
+      const selection = kind === 'model' ? this.models : this.models.reasoning;
+      if (!selection) throw new Error('This session does not expose reasoning levels.');
+      if (!selection.options.some(choice => choice.id === id)) throw new Error(`This ${kind} is not available for the current session.`);
       const sessionId = this.acpSessionId;
-      if (this.models.configId) {
-        const result = await this.sendRpcRequest('session/set_config_option', { sessionId, configId: this.models.configId, value: modelId });
-        this.models = parseModels(result);
+      if (selection.configId) {
+        await this.sendRpcRequest('session/set_config_option', { sessionId, configId: selection.configId, value: id }, result => {
+          if (!this.applyConfigOptions(result)) throw new Error('Antigravity did not return updated session options.');
+        });
       } else {
-        await this.sendRpcRequest('session/set_model', { sessionId, modelId });
-        this.models = { ...this.models, currentId: modelId };
+        await this.sendRpcRequest('session/set_model', { sessionId, modelId: id }, () => {
+          if (this.models.configId) return;
+          this.models = { ...this.models, currentId: id };
+          this.emitModels();
+        });
       }
-      this.emitModels();
     } catch (err) {
-      this.emitEvent('model_error', { message: err instanceof Error ? err.message : 'Could not change model.' });
-    } finally { this.modelChanging = false; }
+      this.emitEvent('model_error', { message: err instanceof Error ? err.message : `Could not change ${kind}.` });
+    } finally { this.selectionChanging = false; }
+  }
+
+  private applyConfigOptions(payload: unknown): boolean {
+    if (!Array.isArray((payload as { configOptions?: unknown } | null)?.configOptions)) return false;
+    this.models = parseModels(payload, this.models);
+    this.emitModels();
+    return true;
   }
 
   private async ensureAcpStarted(): Promise<void> {
@@ -203,7 +255,7 @@ class AcpSessionRuntime extends EventEmitter {
     const rl = readline.createInterface({ input: proc.stdout });
     rl.on('line', (line) => {
       const trimmed = line.trim();
-      if (!trimmed) return;
+      if (!trimmed || this.proc !== proc) return;
       try {
         const msg = JSON.parse(trimmed) as {
           id?: number | string;
@@ -231,14 +283,16 @@ class AcpSessionRuntime extends EventEmitter {
         fs: { readTextFile: false, writeTextFile: false },
       },
     });
-    const sessionRes = (await this.sendRpcRequest('session/new', {
+    await this.sendRpcRequest('session/new', {
       cwd: validRoot,
       mcpServers: [],
-    })) as { sessionId?: string } | undefined;
-    if (!sessionRes?.sessionId || this.disposed || this.proc !== proc) throw new Error('AGY CLI did not open an ACP session.');
-    this.acpSessionId = sessionRes.sessionId;
-    this.initialized = true;
-    this.models = parseModels(sessionRes);
+    }, value => {
+      const sessionRes = value as { sessionId?: string } | undefined;
+      if (!sessionRes?.sessionId || this.disposed || this.proc !== proc) throw new Error('AGY CLI did not open an ACP session.');
+      this.acpSessionId = sessionRes.sessionId;
+      this.initialized = true;
+      this.models = parseModels(sessionRes);
+    });
     this.updateDbStatus(this.turnActive ? 'running' : 'idle', this.acpSessionId);
     this.emitModels();
   }
@@ -272,8 +326,9 @@ class AcpSessionRuntime extends EventEmitter {
       const content = update.content as { text?: string } | undefined;
 
       if (kind === 'config_option_update') {
-        this.models = parseModels(update);
-        this.emitModels();
+        if (msg.params.sessionId === undefined || msg.params.sessionId === this.acpSessionId) {
+          this.applyConfigOptions(update);
+        }
       } else if (kind === 'agent_message_chunk' || kind === 'agent_message') {
         const text = String(content?.text ?? update.text ?? '');
         if (text) {
@@ -297,6 +352,20 @@ class AcpSessionRuntime extends EventEmitter {
 
     // Reverse request from agent asking user permission
     if (msg.method === 'session/request_permission' && msg.id !== undefined) {
+      if (this.executionMode === 'turbo') {
+        const options = Array.isArray(msg.params?.options)
+          ? (msg.params.options as Array<{ optionId?: unknown; kind?: unknown }>)
+          : [];
+        const chosen =
+          options.find((opt) => opt.kind === 'allow_always' && typeof opt.optionId === 'string') ??
+          options.find((opt) => opt.kind === 'allow_once' && typeof opt.optionId === 'string') ??
+          options.find((opt) => typeof opt.kind === 'string' && opt.kind.startsWith('allow') && typeof opt.optionId === 'string') ??
+          options.find((opt) => typeof opt.optionId === 'string');
+        if (chosen && typeof chosen.optionId === 'string') {
+          this.sendPermissionResponse(msg.id, chosen.optionId);
+          return;
+        }
+      }
       this.emitEvent('permission_request', {
         rpcId: msg.id,
         ...(msg.params ?? {}),
@@ -304,16 +373,16 @@ class AcpSessionRuntime extends EventEmitter {
     }
   }
 
-  async sendPrompt(text: string): Promise<void> {
+  async sendPrompt(text: string, attachments: PromptAttachment[] = []): Promise<void> {
     const trimmed = text.trim();
-    if (!trimmed || this.disposed) return;
-    if (this.turnActive || this.modelChanging) {
+    if ((!trimmed && attachments.length === 0) || this.disposed) return;
+    if (this.turnActive || this.selectionChanging) {
       this.emitEvent('error', { message: 'Wait for the current action before sending another message.' });
       return;
     }
     this.turnActive = true;
     try {
-      await this.runPrompt(trimmed);
+      await this.runPrompt(trimmed, attachments);
     } catch (err) {
       if (!this.disposed) {
         this.updateDbStatus('idle');
@@ -322,22 +391,67 @@ class AcpSessionRuntime extends EventEmitter {
     } finally { this.turnActive = false; }
   }
 
-  private async runPrompt(trimmed: string): Promise<void> {
-    this.persistMessage('user', { text: trimmed });
+  private async runPrompt(trimmed: string, attachments: PromptAttachment[]): Promise<void> {
+    this.persistMessage('user', {
+      text: trimmed,
+      ...(attachments.length
+        ? { attachments: attachments.map(({ name, mimeType, kind, size }) => ({ name, mimeType, kind, size })) }
+        : {}),
+    });
     this.activeAssistantText = '';
     this.activeThoughtText = '';
 
     if (this.mode === 'headless') {
-      await this.runHeadlessPrompt(trimmed);
+      const headlessText = [
+        trimmed,
+        ...attachments
+          .filter((att) => att.kind === 'text')
+          .map((att) => `\n\n--- Attached file: ${att.name} ---\n${att.data}`),
+        ...attachments
+          .filter((att) => att.kind !== 'text')
+          .map((att) => `\n\n[Attached ${att.kind}: ${att.name} (${att.mimeType})]`),
+      ]
+        .filter(Boolean)
+        .join('')
+        .trim();
+      await this.runHeadlessPrompt(headlessText || 'Please inspect the attached files.');
       return;
     }
 
     this.updateDbStatus('running');
     try {
       await this.ensureAcpStarted();
+      const promptBlocks: Record<string, unknown>[] = [];
+      let hasText = false;
+      if (trimmed) {
+        promptBlocks.push({ type: 'text', text: trimmed });
+        hasText = true;
+      }
+      for (const att of attachments) {
+        if (att.kind === 'image') {
+          promptBlocks.push({ type: 'image', mimeType: att.mimeType, data: att.data });
+        } else if (att.kind === 'audio') {
+          promptBlocks.push({ type: 'audio', mimeType: att.mimeType, data: att.data });
+        } else if (att.kind === 'text') {
+          promptBlocks.push({ type: 'text', text: `\n\n--- Attached file: ${att.name} ---\n${att.data}` });
+          hasText = true;
+        } else {
+          promptBlocks.push({
+            type: 'resource',
+            resource: {
+              uri: `attachment://${encodeURIComponent(att.name)}`,
+              mimeType: att.mimeType,
+              blob: att.data,
+            },
+          });
+        }
+      }
+      if (!hasText) {
+        promptBlocks.unshift({ type: 'text', text: 'Please inspect the attached files.' });
+      }
       const result = await this.sendRpcRequest('session/prompt', {
         sessionId: this.acpSessionId,
-        prompt: [{ type: 'text', text: trimmed }],
+        prompt: promptBlocks,
       });
       if (this.activeAssistantText || this.activeThoughtText) {
         this.persistMessage('assistant', {

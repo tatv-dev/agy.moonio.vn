@@ -33,13 +33,13 @@ line.on('line', raw => {
     return;
   }
   if (method === 'account/logout') { fs.rmSync(auth,{force:true}); return reply({}); }
-  if (method === 'model/list') return reply({data:[{id:'catalog-default',model:'fast-code',displayName:'Fast',isDefault:true},{id:'catalog-review',model:'review-code',displayName:'Review'},{id:'hidden',hidden:true}],nextCursor:null});
+  if (method === 'model/list') return reply({data:[{id:'catalog-default',model:'fast-code',displayName:'Fast',isDefault:true,defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'medium'},{reasoningEffort:'xhigh',description:'Extra depth'}]},{id:'catalog-review',model:'review-code',displayName:'Review'},{id:'hidden',hidden:true}],nextCursor:null});
   if (method === 'thread/start' && params.approvalPolicy === 'never' && params.sandbox === 'read-only') return reply({thread:{id:'one-thread'}});
-  if (method === 'turn/start' && params.threadId === 'one-thread' && params.sandboxPolicy.type === 'readOnly' && !params.sandboxPolicy.networkAccess) {
+  if (method === 'turn/start' && params.threadId === 'one-thread' && params.sandboxPolicy.type === 'readOnly' && !params.sandboxPolicy.networkAccess && (params.model === 'fast-code' ? params.effort === 'xhigh' : params.effort === undefined)) {
     const turn = {id:'turn-'+(++count),status:'completed'};
     reply({turn}); note('turn/started',{threadId:params.threadId,turn});
     note('item/agentMessage/delta',{threadId:'other-thread',turnId:turn.id,itemId:'other',delta:'not ours'});
-    note('item/agentMessage/delta',{threadId:params.threadId,turnId:turn.id,itemId:'output',delta:'Using '+params.model});
+    note('item/agentMessage/delta',{threadId:params.threadId,turnId:turn.id,itemId:'output',delta:'Using '+params.model+(params.input.some(i=>i.type==='image'&&i.image_url==='data:image/png;base64,AAAA')?'+img':'')});
     return note('turn/completed',{threadId:params.threadId,turn});
   }
   send({id,error:{code:-1,message:'Unexpected test fixture request'}});
@@ -90,6 +90,10 @@ line.on('line', raw => {
       connected=(await inject('GET','/api/codex/account')).json().connected;
     }
     assert.equal(connected,true);
+    const catalog = (await inject('GET','/api/codex/models')).json();
+    assert.equal(catalog.connected, true);
+    assert.deepEqual(catalog.models.map(m => m.id), ['fast-code', 'review-code']);
+    assert.equal(catalog.models[0].efforts.length, 2);
     const create = await inject('POST','/api/projects/p/sessions',undefined,{mode:'codex'});
     assert.equal(create.statusCode,200,create.body);
     id = create.json().session.id;
@@ -104,12 +108,20 @@ line.on('line', raw => {
     assert.equal(events.at(-1).type,'model_error');
     for (const model of ['fast-code','review-code']) {
       await session.setModel(model);
+      if (model === 'fast-code') {
+        assert.equal(events.at(-1).payload.reasoning.currentId, 'medium');
+        assert.deepEqual(events.at(-1).payload.reasoning.options.map(level => level.id), ['medium', 'xhigh']);
+        await session.setReasoning('low');
+        assert.equal(events.at(-1).type, 'model_error');
+        await session.setReasoning('xhigh');
+        assert.equal(events.at(-1).payload.reasoning.currentId, 'xhigh');
+      } else assert.equal(events.at(-1).payload.reasoning, undefined);
       const done=once(session,'fixtureTurnComplete',{signal:AbortSignal.timeout(2000)});
-      await session.sendPrompt('Review');
+      await session.sendPrompt('Review', model === 'fast-code' ? [{ name: 'shot.png', mimeType: 'image/png', kind: 'image', data: 'AAAA', size: 4 }] : []);
       await done;
-      assert.equal(events.filter(e=>e.type==='message_chunk').at(-1).payload.text,'Using '+model);
+      assert.equal(events.filter(e=>e.type==='message_chunk').at(-1).payload.text,'Using '+model+(model === 'fast-code' ? '+img' : ''));
     }
-    assert.deepEqual((await inject('GET',`/api/sessions/${id}/messages`)).json().messages.map(m=>m.content.text),['Review','Using fast-code','Review','Using review-code']);
+    assert.deepEqual((await inject('GET',`/api/sessions/${id}/messages`)).json().messages.map(m=>m.content.text),['Review','Using fast-code+img','Review','Using review-code']);
     assert.equal((await inject('DELETE','/api/codex/account')).statusCode,200);
     await session.prepare();
     assert.equal(events.at(-1).type,'model_error');

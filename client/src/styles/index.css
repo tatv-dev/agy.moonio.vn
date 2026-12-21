@@ -176,6 +176,10 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .quota-heading h2 svg { color: var(--accent); }
 .quota-heading p, .quota-meta, .quota-footnote { font-size: 12px; }
 .quota-refresh { flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .quota-refresh[data-refreshing="true"] svg { animation: quota-spin .9s linear infinite; }
+}
+@keyframes quota-spin { to { transform: rotate(360deg); } }
 .quota-group { min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); overflow: hidden; }
 .quota-group h3 { padding: 8px 11px; background: var(--surface-2); color: var(--text); font-weight: 650; overflow-wrap: anywhere; }
 .quota-group li { display: grid; gap: 5px; padding: 9px 11px; }
@@ -394,3 +398,35 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
   .workspace-app:not([data-mobile-view="git"]) .workspace-git-pane { display: none; }
   .explorer-field input { font-size: 16px; }
 }
+
+/* Unified model + usage popover, mode toggle, and multimodal attachments. */
+.composer-unified-popover { width: min(332px, calc(100vw - 16px)); }
+.composer-menu-header { display: flex; align-items: center; gap: 6px; padding: 6px 8px 4px; }
+.composer-menu-header strong { flex: 1; min-width: 0; font-size: 13px; color: var(--text); }
+.composer-menu-icon { width: 28px; min-height: 28px; padding: 0; border-radius: 6px; }
+.composer-model-row { display: flex; align-items: stretch; gap: 2px; }
+.composer-model-main { flex: 1; min-width: 0; }
+.composer-model-text { display: flex !important; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.composer-model-sub, .composer-trigger-sub { color: var(--muted); font-weight: 450; font-size: 11px; }
+.composer-menu-subbtn { flex: none; width: 30px; min-height: 36px; padding: 0; border-radius: 7px; }
+.composer-provider-icon.gemini { color: var(--accent); }
+.composer-provider-icon.codex { color: var(--success); }
+.composer-menu-footer { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border); }
+.composer-menu-footer .composer-option { width: 100%; }
+.composer-attach { padding-inline: 8px; }
+.chat-composer[data-dragging="true"] { border-color: var(--accent); background: var(--hover); }
+.composer-attachments, .chat-msg-attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 4px 6px; }
+.composer-attachment-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 210px; padding: 4px 7px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 12px; color: var(--text); }
+.composer-attachment-thumb { width: 24px; height: 24px; object-fit: cover; border-radius: 4px; flex: none; }
+.composer-attachment-remove { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--muted); cursor: pointer; flex: none; }
+.composer-attachment-remove:hover { background: var(--hover); color: var(--text); }
+.quota-embedded { padding: 8px 10px 10px; gap: 8px; }
+.quota-compact-group { display: grid; gap: 6px; }
+.quota-compact-group h3 { font-size: 12px; font-weight: 650; color: var(--text); }
+.quota-compact-group ul { display: grid; gap: 6px; }
+.quota-compact-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 0; }
+.quota-compact-info { display: grid; gap: 1px; min-width: 0; }
+.quota-compact-info span { color: var(--text); font-size: 12px; }
+.quota-compact-info small { color: var(--muted); font-size: 11px; }
+.quota-compact-value { display: flex; align-items: center; gap: 8px; flex: none; }
+.quota-compact-value strong { color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }

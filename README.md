@@ -163,6 +163,10 @@ sudo systemctl restart agy-web
 - The editor supports file tabs, save, find/replace, undo/redo, word wrap, and inline or side-by-side diff. The diff does not change the working copy.
 - Opening folders and using local Git does not require a GitHub connection. Pull/push, when used, rely on the Git remote and credentials configured for the server service account. Explorer no longer offers GitHub Connect or Clone, and the GitHub clone API has been removed.
 
+### Model and reasoning controls
+
+In the chat composer, choose **Choose model** to load the provider's options. When the current session reports a separate **Reasoning** selector, use it between turns. Only levels reported by the CLI for that model are shown. If the provider lists effort variants as separate models, choose the variant from the model list.
+
 ## Optional ChatGPT / Codex (single trusted admin)
 
 Install a current [Codex CLI](https://developers.openai.com/codex/cli) with App Server device-code support on the VPS. Confirm `agyweb` can execute the binary. Set the following in the server `.env`, then restart `agy-web`:
