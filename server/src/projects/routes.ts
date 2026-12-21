@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { browseProjectFolders } from './project-browser.js';
+import { browseProjectFolders, requireProjectParent } from './project-browser.js';
 import { logAudit, requireAuth } from '../auth/session.js';
 import {
   assertPathInAllowedRoots,
@@ -26,12 +26,18 @@ import {
   stageFiles,
   unstageFiles,
 } from './git.js';
+import { getGitCommitDetails, getGitCommitFileDiff, GitHistoryError } from './git-history.js';
 
 const CreateProjectSchema = z.object({
   name: z.string().trim().min(1).max(80),
   rootPath: z.string().trim().min(1).max(512),
   description: z.string().max(256).optional().default(''),
 });
+
+const NewProjectFolderSchema = z.object({
+  parentPath: z.string().min(1).max(1024),
+  name: z.string().trim().min(1).max(80),
+}).strict();
 
 const WriteFileSchema = z.object({
   path: z.string().trim().min(1).max(1024),
@@ -132,6 +138,47 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
       )
       .all() as Array<{ root_path: string }>;
     return { projects: projects.filter(project => isAllowedProject(project.root_path)) };
+  });
+
+  app.post('/api/projects/new-folder', { preHandler: requireAuth }, async (req, reply) => {
+    const parsed = NewProjectFolderSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Choose a parent folder and enter a project name.' });
+    const { name, parentPath } = parsed.data;
+    // Only one portable directory name, never a path or a hidden system folder.
+    if (/^[.]|[.]$|[<>:"/\\|?*\x00-\x1f\x7f]/u.test(name) || /^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:\s*\.|$)/iu.test(name)) {
+      return reply.code(400).send({ error: 'Enter a single folder name without slashes, reserved names, or leading/trailing dots.' });
+    }
+    let parent: string;
+    try { parent = requireProjectParent(parentPath); }
+    catch (err) { return handlePathError(err, reply); }
+    const root = path.join(parent, name);
+    const db = getDb();
+    if (db.prepare('SELECT 1 FROM projects WHERE root_path = ?').get(root)) {
+      return reply.code(409).send({ error: 'That project folder is already registered.' });
+    }
+    try {
+      fs.mkdirSync(root, { mode: 0o700 });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') return reply.code(409).send({ error: 'That name already exists here. Choose another name or use Open a folder.' });
+      if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return reply.code(403).send({ error: 'The service cannot write to the selected parent folder.' });
+      return reply.code(500).send({ error: 'Could not create the project folder.' });
+    }
+    try {
+      const verifiedRoot = requireProjectParent(root);
+      const project = db.transaction(() => {
+        const id = crypto.randomUUID();
+        const now = Date.now();
+        db.prepare('INSERT INTO projects (id, name, root_path, last_opened_at, created_at) VALUES (?, ?, ?, ?, ?)').run(id, name, verifiedRoot, now, now);
+        logAudit(req.authUser!.id, 'projects.create', verifiedRoot, req.ip);
+        return db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
+      })();
+      return reply.code(201).send({ project });
+    } catch (err) {
+      req.log.error({ err }, 'Could not register new project folder');
+      // Keep the folder; automatic deletion could remove data added by another process.
+      return reply.code(500).send({ error: 'The folder was created but could not be registered. Use Open a folder to retry.' });
+    }
   });
 
   app.post('/api/projects', { preHandler: requireAuth }, async (req, reply) => {
@@ -482,6 +529,31 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
       const root = assertPathInAllowedRoots(project.root_path);
       return await getGitDiff(root, relPath, staged === 'true');
     } catch (err) {
+      return handlePathError(err, reply);
+    }
+  });
+
+  app.get('/api/projects/:id/git/commits/:hash', { preHandler: requireAuth }, async (req, reply) => {
+    const { id, hash } = req.params as { id: string; hash: string };
+    const project = getProjectById(id);
+    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    try {
+      return await getGitCommitDetails(assertPathInAllowedRoots(project.root_path), hash);
+    } catch (err) {
+      if (err instanceof GitHistoryError) return reply.code(err.statusCode).send({ error: err.message });
+      return handlePathError(err, reply);
+    }
+  });
+
+  app.get('/api/projects/:id/git/commits/:hash/diff', { preHandler: requireAuth }, async (req, reply) => {
+    const { id, hash } = req.params as { id: string; hash: string };
+    const { path: filePath } = req.query as { path?: string };
+    const project = getProjectById(id);
+    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    try {
+      return await getGitCommitFileDiff(assertPathInAllowedRoots(project.root_path), hash, filePath);
+    } catch (err) {
+      if (err instanceof GitHistoryError) return reply.code(err.statusCode).send({ error: err.message });
       return handlePathError(err, reply);
     }
   });

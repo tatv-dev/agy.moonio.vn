@@ -46,6 +46,6 @@ console.error('internal diagnostic');
     await app.close();
     closeDb();
     process.chdir(cwd);
-    fs.rmSync(tmp, { recursive: true, force: true });
+    await fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

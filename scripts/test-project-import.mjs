@@ -77,6 +77,31 @@ try {
     assert.ok(db.prepare('SELECT id FROM projects WHERE id = ?').get('legacy-project'));
   });
 
+  await test('creates and registers only a new child directory under an allowed real parent', async t => {
+    const app = Fastify();
+    t.after(() => app.close());
+    await app.register(cookie);
+    await registerProjectRoutes(app);
+    const url = '/api/projects/new-folder';
+    const headers = { cookie: 'agy_session=roots-admin-session-test' };
+    const post = (parentPath, name) => app.inject({ method: 'POST', url, headers, payload: { parentPath, name } });
+    assert.equal((await app.inject({ method: 'POST', url, payload: { parentPath: root, name: 'Anonymous' } })).statusCode, 401);
+    for (const parent of [other, alias, unavailable]) assert.equal((await post(parent, 'Forbidden')).statusCode, 403);
+    for (const invalid of ['../escape', 'nested/folder', 'nested\\folder', '.git', 'NUL.txt']) assert.equal((await post(root, invalid)).statusCode, 400);
+    assert.equal((await post(root, 'example')).statusCode, 409);
+    const created = await post(root, 'Dự án mới');
+    assert.equal(created.statusCode, 201, created.body);
+    const { project: added } = created.json();
+    assert.equal(added.name, 'Dự án mới');
+    assert.equal(added.root_path, path.join(root, 'Dự án mới'));
+    assert.deepEqual(fs.readdirSync(added.root_path), []);
+    assert.equal((await post(root, 'Dự án mới')).statusCode, 409);
+    const listed = await app.inject({ url: '/api/projects', headers });
+    assert.ok(listed.json().projects.some(entry => entry.id === added.id));
+    const tree = await app.inject({ url: `/api/projects/${added.id}/tree`, headers });
+    assert.deepEqual(tree.json().entries, []);
+  });
+
   await test('empty allowlist grants no folders; invalid paths stop startup', () => {
     const source = `import { getAllowedRoots } from './server/dist/projects/fs-safe.js'; console.log(JSON.stringify(getAllowedRoots()));`;
     const run = value => spawnSync(process.execPath, ['--input-type=module', '-e', source], {
@@ -130,6 +155,7 @@ try {
     assert.equal((await request(finish, token)).headers.location, '/?github=error');
     assert.deepEqual((await request('/api/github/repos', token)).json().repos, [{ id: 2, fullName: 'team/project', name: 'project', private: true }]);
     assert.equal((await request('/api/github/repos', 'other-admin-session')).statusCode, 409);
+    assert.equal((await request('/api/github/clone', token, 'POST')).statusCode, 404);
     await request('/api/github/connection', token, 'DELETE');
     assert.equal((await request('/api/github/repos', token)).statusCode, 409);
   });

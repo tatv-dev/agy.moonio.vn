@@ -18,9 +18,6 @@ import type { FileEntry, Project } from '../lib/types';
 
 interface ProjectSidebarProps {
   projectsRequest: number;
-  admin: boolean;
-  githubReturn: string | null;
-  onDismissGithubReturn: () => void;
   projects: Project[];
   activeProject: Project | null;
   onSelectProject: (project: Project) => void;
@@ -32,9 +29,6 @@ interface ProjectSidebarProps {
 
 export function ProjectSidebar({
   projectsRequest,
-  admin,
-  githubReturn,
-  onDismissGithubReturn,
   projects,
   activeProject,
   onSelectProject,
@@ -43,7 +37,8 @@ export function ProjectSidebar({
   activeFilePath,
   requestConfirm,
 }: ProjectSidebarProps) {
-  const [tab, setTab] = useState<'files' | 'projects'>(!githubReturn && activeProject ? 'files' : 'projects');
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const [treeCache, setTreeCache] = useState<Record<string, FileEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [treeError, setTreeError] = useState('');
@@ -54,20 +49,18 @@ export function ProjectSidebar({
   const activeProjectId = useRef(activeProject?.id);
   activeProjectId.current = activeProject?.id;
 
-  const [showAddProject, setShowAddProject] = useState(Boolean(githubReturn));
+  const [addMode, setAddMode] = useState<'open' | 'new' | null>(null);
 
-  useEffect(() => { if (projectsRequest) setTab('projects'); }, [projectsRequest]);
+  useEffect(() => { if (projectsRequest) setProjectsOpen(true); }, [projectsRequest]);
 
   useEffect(() => {
     setCreation(null);
     setCreating(false);
     setActionError('');
-    if (activeProject) {
-      if (!githubReturn || !showAddProject) setTab('files');
-      setTreeCache({});
-      setExpandedDirs({});
-      loadDir('');
-    }
+    setTreeError('');
+    setTreeCache({});
+    setExpandedDirs({});
+    if (activeProject) void loadDir('');
   }, [activeProject?.id]);
 
   async function loadDir(dirPath: string) {
@@ -141,9 +134,9 @@ export function ProjectSidebar({
       return (
         <div key={entry.path}>
           <div
-            className="group flex items-center justify-between pr-2 py-1 text-xs cursor-pointer select-none"
+            className="explorer-node group"
             style={{
-              paddingLeft: `${8 + depth * 12}px`,
+              paddingLeft: `${Math.min(10 + depth * 14, 132)}px`,
               backgroundColor: isSelected ? 'var(--surface-2)' : 'transparent',
               color: isSelected ? 'var(--text)' : 'var(--muted)',
             }}
@@ -167,7 +160,7 @@ export function ProjectSidebar({
                   <File size={13} className="shrink-0" />
                 </>
               )}
-              <span className="truncate font-mono text-[12px]" style={{ color: isSelected ? 'var(--text)' : undefined }}>
+              <span className="truncate" style={{ color: isSelected ? 'var(--text)' : undefined }}>
                 {entry.name}
               </span>
             </button>
@@ -179,7 +172,7 @@ export function ProjectSidebar({
               }}
               className="file-delete-action p-0.5 cursor-pointer"
               style={{ color: 'var(--danger)' }}
-              title="Delete"
+              aria-label={`Delete ${entry.name}`} title="Delete"
             >
               <Trash2 size={12} />
             </button>
@@ -190,173 +183,47 @@ export function ProjectSidebar({
     });
   }
 
-  return (
-    <aside
-      className="project-sidebar h-full flex flex-col" aria-label="Files and projects"
-      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-    >
-      <div className="flex items-center border-b" style={{ borderColor: 'var(--border)' }}>
-        <button
-          type="button"
-          onClick={() => setTab('files')}
-          aria-pressed={tab === 'files'}
-          className="flex-1 py-2 text-xs font-medium border-b-2 cursor-pointer"
-          style={{
-            borderColor: tab === 'files' ? 'var(--accent)' : 'transparent',
-            color: tab === 'files' ? 'var(--text)' : 'var(--muted)',
-          }}
-        >
-          Files
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('projects')}
-          aria-pressed={tab === 'projects'}
-          className="flex-1 py-2 text-xs font-medium border-b-2 cursor-pointer"
-          style={{
-            borderColor: tab === 'projects' ? 'var(--accent)' : 'transparent',
-            color: tab === 'projects' ? 'var(--text)' : 'var(--muted)',
-          }}
-        >
-          Projects ({projects.length})
-        </button>
-      </div>
-
+  const matching = projects.filter(project => `${project.name} ${project.root_path}`.toLowerCase().includes(query.trim().toLowerCase()));
+  return <section className="project-sidebar explorer-sidebar" aria-label="Projects and files">
+    <div className="explorer-context">
+      <button type="button" className="explorer-switch" aria-label="Browse projects" aria-expanded={projectsOpen} onClick={() => { setProjectsOpen(value => !value); setQuery(''); }}>
+        <span className="explorer-project-icon"><FolderOpen size={16} /></span><span className="explorer-context-text"><small>Project</small><strong>{activeProject?.name ?? 'Choose a project'}</strong></span><ChevronDown size={14} />
+      </button>
+      {activeProject && <p className="explorer-root" title={activeProject.root_path}>{activeProject.root_path}</p>}
+    </div>
+    <div className="explorer-body">
       {actionError && <p className="ide-inline-error" role="alert">{actionError}</p>}
-
-      {tab === 'files' && (
-        <div className="flex-1 flex flex-col min-h-0">
-          <div
-            className="px-2.5 py-1.5 border-b flex items-center justify-between"
-            style={{ borderColor: 'var(--border)' }}
-          >
-            <span className="text-[11px] font-mono truncate" style={{ color: 'var(--muted)' }}>
-              {activeProject ? activeProject.name : 'No project'}
-            </span>
-            {activeProject && (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => showCreation('file')} disabled={creating}
-                  className="p-1 cursor-pointer"
-                  style={{ color: 'var(--muted)' }}
-                  title="New file"
-                >
-                  <FilePlus size={13} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => showCreation('dir')} disabled={creating}
-                  className="p-1 cursor-pointer"
-                  style={{ color: 'var(--muted)' }}
-                  title="New folder"
-                >
-                  <FolderPlus size={13} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => loadDir('')}
-                  className="p-1 cursor-pointer"
-                  style={{ color: 'var(--muted)' }}
-                  title="Refresh"
-                >
-                  <RefreshCw size={13} />
-                </button>
-              </div>
-            )}
-          </div>
-          {creation && <form className="ide-create-entry" onSubmit={handleCreateEntry} onKeyDown={event => {
-            if (event.key === 'Escape' && !creating) setCreation(null);
-          }}>
-            <label htmlFor="new-project-entry">New {creation === 'file' ? 'file' : 'folder'}</label>
-            <input id="new-project-entry" key={creation} autoFocus value={entryPath} onChange={e => setEntryPath(e.target.value)} placeholder="Path relative to project" required maxLength={1024} disabled={creating} />
-            <div><button className="ui-button" type="button" disabled={creating} onClick={() => setCreation(null)}>Cancel</button><button className="ui-button" type="submit" disabled={!entryPath.trim() || creating}>{creating ? 'Creating…' : 'Create'}</button></div>
-          </form>}
-          <div className="flex-1 overflow-y-auto py-1">
-            {treeError && (
-              <div className="px-3 py-2 text-xs" style={{ color: 'var(--danger)' }}>
-                {treeError}
-              </div>
-            )}
-            {activeProject ? (
-              renderTree('', 0)
-            ) : (
-              <div className="p-3 text-xs" style={{ color: 'var(--muted)' }}>
-                Select or add a project in the Projects tab.
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {tab === 'projects' && (
-        <div className="flex-1 flex flex-col min-h-0 overflow-y-auto p-2.5 space-y-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setShowAddProject((v) => !v);
-              if (showAddProject) onDismissGithubReturn();
-            }}
-            className="w-full py-1.5 px-2.5 border text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-            style={{
-              backgroundColor: 'var(--surface-2)',
-              borderColor: 'var(--border)',
-              color: 'var(--text)',
-            }}
-          >
-            <Plus size={14} />
-            <span>Add Project Folder</span>
-          </button>
-
-          {showAddProject && (
-            <ProjectImport admin={admin} initialGithub={githubReturn} onAdded={(project) => {
-              setShowAddProject(false);
-              onDismissGithubReturn();
-              setTab('files');
-              onSelectProject(project);
-              onProjectsChanged();
-            }} />
-          )}
-
-          <div className="space-y-1.5">
-            {projects.map((p) => {
-              const active = activeProject?.id === p.id;
-              return (
-                <div
-                  key={p.id}
-                  onClick={() => {
-                    onSelectProject(p);
-                  }}
-                  className="p-2 border cursor-pointer flex items-start justify-between gap-2"
-                  style={{
-                    backgroundColor: active ? 'var(--surface-2)' : 'var(--bg)',
-                    borderColor: active ? 'var(--accent)' : 'var(--border)',
-                  }}
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium truncate">{p.name}</div>
-                    <div className="text-[11px] font-mono truncate" style={{ color: 'var(--muted)' }}>
-                      {p.root_path}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      requestConfirm({ message: `Remove ${p.name} from the workspace? Files on disk will be kept.`, label: 'Remove project', run: () => void handleDeleteProject(p) });
-                    }}
-                    className="p-1 cursor-pointer shrink-0"
-                    style={{ color: 'var(--muted)' }}
-                    title="Remove project"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </aside>
-  );
+      {(projectsOpen || !activeProject) && <section className="explorer-projects" aria-label="Project picker">
+        {addMode ? <ProjectImport mode={addMode} onCancel={() => setAddMode(null)} onAdded={project => {
+          setAddMode(null); setProjectsOpen(false); setQuery(''); onSelectProject(project); onProjectsChanged();
+        }} /> : <>
+          <button type="button" className="explorer-add" onClick={() => setAddMode('new')}><Plus size={16} /> New project</button>
+          <button type="button" className="explorer-add" onClick={() => setAddMode('open')}><FolderOpen size={16} /> Open a folder</button>
+          {projects.length > 4 && <label className="explorer-field"><span className="sr-only">Search projects</span><input type="search" placeholder="Search projects…" value={query} onChange={event => setQuery(event.target.value)} /></label>}
+          <p className="explorer-label">Your projects</p>
+          {!matching.length && <p className="explorer-empty">{projects.length ? 'No matching projects.' : 'Open an existing folder on this server to get started.'}</p>}
+          {matching.map(project => <div className="explorer-project-row" key={project.id}>
+            <button type="button" className="explorer-project-entry" aria-current={activeProject?.id === project.id || undefined} title={project.root_path} onClick={() => { setProjectsOpen(false); setQuery(''); onSelectProject(project); }}><Folder size={15} /><span><strong>{project.name}</strong><small>{project.root_path}</small></span></button>
+            <button className="ui-button explorer-remove" type="button" aria-label={`Remove ${project.name} from workspace`} title="Remove from workspace" onClick={() => requestConfirm({ message: `Remove ${project.name} from the workspace? Files on disk will be kept.`, label: 'Remove project', run: () => void handleDeleteProject(project) })}><Trash2 size={13} /></button>
+          </div>)}
+        </>}
+      </section>}
+      {activeProject && !((projectsOpen || !activeProject) && addMode) && <section className="explorer-files" aria-label="Project files">
+        <header className="explorer-files-bar"><strong className="explorer-label">Files</strong><div>
+          <button className="ui-button" type="button" aria-label="New file" title="New file" disabled={creating} onClick={() => showCreation('file')}><FilePlus size={15} /></button>
+          <button className="ui-button" type="button" aria-label="New folder" title="New folder" disabled={creating} onClick={() => showCreation('dir')}><FolderPlus size={15} /></button>
+          <button className="ui-button" type="button" aria-label="Refresh files" title="Refresh files" onClick={() => { void loadDir(''); for (const dir of Object.keys(expandedDirs).filter(path => expandedDirs[path])) void loadDir(dir); }}><RefreshCw size={15} /></button>
+        </div></header>
+        {creation && <form className="ide-create-entry" onSubmit={handleCreateEntry} onKeyDown={event => { if (event.key === 'Escape' && !creating) setCreation(null); }}>
+          <label htmlFor="new-project-entry">New {creation === 'file' ? 'file' : 'folder'}</label>
+          <input id="new-project-entry" key={creation} autoFocus value={entryPath} onChange={event => setEntryPath(event.target.value)} placeholder="Path relative to project" required maxLength={1024} disabled={creating} />
+          <div><button className="ui-button" type="button" disabled={creating} onClick={() => setCreation(null)}>Cancel</button><button className="ui-button" type="submit" disabled={!entryPath.trim() || creating}>{creating ? 'Creating…' : 'Create'}</button></div>
+        </form>}
+        {treeError && <p className="ide-inline-error" role="alert">{treeError}</p>}
+        {!treeCache[''] && !treeError && <p className="explorer-empty" role="status">Loading files…</p>}
+        {treeCache['']?.length === 0 && <p className="explorer-empty">This folder is empty.</p>}
+        {renderTree('', 0)}
+      </section>}
+    </div>
+  </section>;
 }

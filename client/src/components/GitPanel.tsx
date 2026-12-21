@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronRight,
+  FileDiff,
+  Folder,
   GitBranch,
   GitCommitHorizontal,
   Minus,
@@ -13,10 +16,11 @@ import {
 import { api, ApiError } from '../lib/api';
 import type { GitCommit, GitStatusResult, Project } from '../lib/types';
 import type { RequestConfirm } from './WorkspaceConfirm';
+import './git-history.css';
 
 interface GitPanelProps {
   project: Project | null;
-  onOpenDiff: (path: string, original: string, modified: string) => void;
+  onOpenDiff: (path: string, original: string, modified: string, context?: string) => void;
   requestConfirm: RequestConfirm;
 }
 
@@ -24,6 +28,7 @@ export function GitPanel({ project, onOpenDiff, requestConfirm }: GitPanelProps)
   const [status, setStatus] = useState<GitStatusResult | null>(null);
   const [branches, setBranches] = useState<string[]>([]);
   const [commits, setCommits] = useState<GitCommit[]>([]);
+  const [view, setView] = useState<'changes' | 'history'>('changes');
   const [commitMsg, setCommitMsg] = useState('');
   const [newBranch, setNewBranch] = useState('');
   const [showNewBranch, setShowNewBranch] = useState(false);
@@ -114,7 +119,13 @@ export function GitPanel({ project, onOpenDiff, requestConfirm }: GitPanelProps)
   const unstagedFiles = status?.files.filter((f) => f.unstaged) ?? [];
 
   return (
-    <div className="h-full flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--surface)' }}>
+    <div className="h-full min-h-0 overflow-y-auto" style={{ backgroundColor: 'var(--surface)' }}>
+      <div className="git-history-switch" role="group" aria-label="Source control view">
+        <button type="button" aria-pressed={view === 'changes'} onClick={() => setView('changes')}>Changes</button>
+        <button type="button" aria-pressed={view === 'history'} onClick={() => setView('history')}>History</button>
+      </div>
+
+      <div hidden={view !== 'changes'}>
       {/* Header Controls */}
       <div className="p-2.5 border-b space-y-2 shrink-0" style={{ borderColor: 'var(--border)' }}>
         <div className="flex items-center justify-between gap-2">
@@ -306,8 +317,8 @@ export function GitPanel({ project, onOpenDiff, requestConfirm }: GitPanelProps)
         )}
       </div>
 
-      {/* Changed Files & History */}
-      <div className="flex-1 overflow-y-auto divide-y" style={{ borderColor: 'var(--border)' }}>
+      {/* Changed Files */}
+      <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
         <div className="p-2.5 space-y-1">
           <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
             Staged ({stagedFiles.length})
@@ -406,22 +417,214 @@ export function GitPanel({ project, onOpenDiff, requestConfirm }: GitPanelProps)
           ))}
         </div>
 
+      </div>
+      </div>
+
+      {view === 'history' && (
         <div className="p-2.5 space-y-1.5">
           <div className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--muted)' }}>
             <GitCommitHorizontal size={12} />
             <span>Recent Commits</span>
           </div>
-          {commits.map((c) => (
-            <div key={c.hash} className="py-1 text-xs border-b last:border-b-0" style={{ borderColor: 'var(--border)' }}>
-              <div className="truncate font-medium">{c.subject}</div>
-              <div className="text-[11px] font-mono flex justify-between" style={{ color: 'var(--muted)' }}>
-                <span>{c.shortHash} - {c.author}</span>
-                <span>{c.date}</span>
-              </div>
-            </div>
-          ))}
+          {!commits.length && <p className="git-history-note text-xs">No recent commits.</p>}
+          <GitHistory key={project.id} projectId={project.id} commits={commits} onOpenDiff={onOpenDiff} />
         </div>
-      </div>
+      )}
     </div>
+  );
+}
+
+interface HistoryFile {
+  path: string;
+  previousPath?: string;
+  status: string;
+  oldMode: string;
+  newMode: string;
+}
+
+interface CommitDetails {
+  parent: string | null;
+  files: HistoryFile[];
+  omitted: boolean;
+  truncated: boolean;
+}
+
+interface HistoricalDiff {
+  original: string;
+  modified: string;
+  binary: boolean;
+  tooLarge: boolean;
+}
+
+interface HistoryTreeNode {
+  folders: Map<string, HistoryTreeNode>;
+  files: HistoryFile[];
+}
+
+function historyTree(files: HistoryFile[]) {
+  const root: HistoryTreeNode = { folders: new Map(), files: [] };
+  for (const file of files) {
+    let node = root;
+    for (const directory of file.path.split('/').slice(0, -1)) {
+      let child = node.folders.get(directory);
+      if (!child) {
+        child = { folders: new Map(), files: [] };
+        node.folders.set(directory, child);
+      }
+      node = child;
+    }
+    node.files.push(file);
+  }
+  return root;
+}
+
+const changeLabels: Record<string, string> = { A: 'Added', D: 'Deleted', M: 'Modified', R: 'Renamed', C: 'Copied', T: 'Type changed' };
+
+function HistoryTree({ node, busyPath, onOpen }: {
+  node: HistoryTreeNode;
+  busyPath: string | null;
+  onOpen: (file: HistoryFile) => void;
+}) {
+  return (
+    <ul className="git-history-tree">
+      {[...node.folders].map(([name, child]) => (
+        <li key={`dir:${name}`}>
+          <details>
+            <summary className="git-history-folder" title={name}>
+              <ChevronRight data-chevron size={12} /> <Folder size={13} />
+              <span className="git-history-name">{name}</span>
+            </summary>
+            <HistoryTree node={child} busyPath={busyPath} onOpen={onOpen} />
+          </details>
+        </li>
+      ))}
+      {node.files.map(file => {
+        const label = `${changeLabels[file.status] ?? file.status}: ${file.previousPath ? `${file.previousPath} → ` : ''}${file.path}`;
+        return (
+          <li key={`file:${file.path}`}>
+            <button type="button" className="git-history-file" title={label} aria-label={label}
+              aria-busy={file.path === busyPath} disabled={file.path === busyPath} onClick={() => onOpen(file)}>
+              <FileDiff size={13} />
+              <span className="git-history-name">{file.path.split('/').at(-1)}</span>
+              <span className="git-history-file-status" data-status={file.status} aria-hidden="true">{file.status}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function GitHistory({ projectId, commits, onOpenDiff }: {
+  projectId: string;
+  commits: GitCommit[];
+  onOpenDiff: GitPanelProps['onOpenDiff'];
+}) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [details, setDetails] = useState<CommitDetails | null>(null);
+  const [error, setError] = useState('');
+  const [busyPath, setBusyPath] = useState<string | null>(null);
+  const historyRequest = useRef<AbortController | null>(null);
+  const diffRequest = useRef<AbortController | null>(null);
+  const activeDiffHandler = useRef(onOpenDiff);
+  const detailsId = useId();
+  const rootUrl = `/api/projects/${projectId}/git/commits`;
+
+  useEffect(() => { activeDiffHandler.current = onOpenDiff; }, [onOpenDiff]);
+  useEffect(() => () => {
+    historyRequest.current?.abort();
+    diffRequest.current?.abort();
+  }, []);
+  useEffect(() => {
+    if (selected && !commits.some(commit => commit.hash === selected)) {
+      historyRequest.current?.abort();
+      diffRequest.current?.abort();
+      setSelected(null);
+      setDetails(null);
+      setError('');
+      setBusyPath(null);
+    }
+  }, [commits, selected]);
+
+  async function selectCommit(commit: GitCommit) {
+    historyRequest.current?.abort();
+    diffRequest.current?.abort();
+    setBusyPath(null);
+    setDetails(null);
+    setError('');
+    if (commit.hash === selected) {
+      setSelected(null);
+      return;
+    }
+    setSelected(commit.hash);
+    const request = new AbortController();
+    historyRequest.current = request;
+    try {
+      const result = await api<CommitDetails>(`${rootUrl}/${commit.hash}`, { signal: request.signal });
+      if (!request.signal.aborted) setDetails(result);
+    } catch (err) {
+      if (!request.signal.aborted) setError(err instanceof ApiError ? err.message : 'Cannot load commit changes');
+    }
+  }
+
+  async function viewDiff(commit: GitCommit, file: HistoryFile) {
+    diffRequest.current?.abort();
+    const request = new AbortController();
+    diffRequest.current = request;
+    setBusyPath(file.path);
+    setError('');
+    try {
+      const query = new URLSearchParams({ path: file.path });
+      const result = await api<HistoricalDiff>(`${rootUrl}/${commit.hash}/diff?${query}`, { signal: request.signal });
+      if (request.signal.aborted) return;
+      const comparison = details?.parent ? `${details.parent.slice(0, 7)} → ${commit.shortHash}` : `Root commit ${commit.shortHash}`;
+      const context = [
+        comparison,
+        file.previousPath ? `from ${file.previousPath}` : changeLabels[file.status],
+        file.oldMode !== '000000' && file.newMode !== '000000' && file.oldMode !== file.newMode
+          ? `mode ${file.oldMode} → ${file.newMode}` : null,
+        result.binary ? 'Binary content; text diff unavailable' : null,
+        result.tooLarge ? 'File exceeds the text preview limit' : null,
+        !result.binary && !result.tooLarge && result.original === result.modified ? 'No text changes' : null,
+      ].filter(Boolean).join(' · ');
+      activeDiffHandler.current(file.path, result.original, result.modified, context);
+    } catch (err) {
+      if (!request.signal.aborted) setError(err instanceof ApiError ? err.message : 'Cannot load commit file diff');
+    } finally {
+      if (!request.signal.aborted) setBusyPath(null);
+    }
+  }
+
+  return (
+    <ul className="git-history-list text-xs">
+      {commits.map(commit => {
+        const expanded = selected === commit.hash;
+        return (
+          <li key={commit.hash}>
+            <button type="button" className="git-history-commit" title={commit.subject}
+              aria-controls={expanded ? detailsId : undefined} aria-expanded={expanded} onClick={() => void selectCommit(commit)}>
+              <span className="git-history-subject font-medium">{commit.subject || '(no subject)'}</span>
+              <span className="git-history-meta font-mono"><span>{commit.shortHash} · {commit.author}</span><span>{commit.date}</span></span>
+            </button>
+            {expanded && (
+              <div id={detailsId} className="git-history-details">
+                {error && <p className="git-history-note" data-error="true" role="alert">{error}</p>}
+                {!details && !error && <p className="git-history-note" role="status">Loading commit changes…</p>}
+                {details && (
+                  <>
+                    <p className="git-history-note">{details.parent ? `Compared with first parent ${details.parent.slice(0, 7)}` : 'Root commit'}</p>
+                    {details.omitted && <p className="git-history-note">Some Git paths could not be displayed.</p>}
+                    {details.truncated && <p className="git-history-note">Only the first {details.files.length} changed files are listed.</p>}
+                    {details.files.length > 0
+                      ? <HistoryTree node={historyTree(details.files)} busyPath={busyPath} onOpen={file => void viewDiff(commit, file)} />
+                      : <p className="git-history-note">No changed files to display.</p>}
+                  </>
+                )}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }

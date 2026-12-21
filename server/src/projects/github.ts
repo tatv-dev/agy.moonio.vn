@@ -1,22 +1,12 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { requireAdmin, logAudit } from '../auth/session.js';
-import { getDb } from '../db/index.js';
-import { PathAccessError } from './fs-safe.js';
-import { requireProjectParent } from './project-browser.js';
+import { requireAdmin } from '../auth/session.js';
 
-const exec = promisify(execFile);
 const prefix = '/api/github';
 const callbackPath = `${prefix}/callback`;
 const callbackQuery = z.object({ code: z.string().min(1).max(512), state: z.string().length(43) });
-const cloneBody = z.object({ repoId: z.number().int().positive().safe(), parentPath: z.string().min(1).max(1024) });
 const id = z.number().int().positive().safe();
 const repoSchema = z.object({ id, full_name: z.string().regex(/^[\w-]+\/[\w.-]+$/), private: z.boolean() });
 const tokenSchema = z.object({ access_token: z.string().regex(/^[A-Za-z0-9_]+$/).max(1024), expires_in: z.number().positive().optional() });
@@ -72,30 +62,12 @@ async function listRepos(token: string) {
     .sort((a, b) => a.fullName.localeCompare(b.fullName));
 }
 
-async function cloneRepo(parent: string, destination: string, fullName: string, token: string) {
-  // Use a narrow environment so Git does not inherit application secrets or Git overrides.
-  const env: NodeJS.ProcessEnv = {};
-  for (const key of ['PATH', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'TMP', 'TEMP', 'TMPDIR']) {
-    if (process.env[key]) env[key] = process.env[key];
-  }
-  Object.assign(env, {
-    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'https',
-    GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraHeader',
-    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
-    GIT_CONFIG_KEY_1: 'http.followRedirects', GIT_CONFIG_VALUE_1: 'false',
-  });
-  await exec('git', ['clone', '--template=', '--', `https://github.com/${fullName}.git`, destination], {
-    cwd: parent, env, timeout: 120_000, maxBuffer: 1024 * 1024, windowsHide: true,
-  });
-}
-
 export async function registerGithubRoutes(app: FastifyInstance) {
   const { clientId, clientSecret, slug } = config.github;
   const redirectUri = callbackUrl();
   const configured = Boolean(clientId && clientSecret && redirectUri);
   const connections = new Map<string, Connection>();
   const pending = new Map<string, Pending>();
-  let cloning = false;
   function prune() {
     for (const map of [connections, pending] as const) {
       for (const [key, value] of map) if (value.expires <= Date.now()) map.delete(key);
@@ -160,39 +132,5 @@ export async function registerGithubRoutes(app: FastifyInstance) {
     try { return { repos: await listRepos(c.token) }; } catch {
       return reply.code(502).send({ error: 'Unable to load repositories. Check GitHub access or reconnect.' });
     }
-  });
-  app.post(`${prefix}/clone`, admin, async (req, reply) => {
-    const body = cloneBody.safeParse(req.body);
-    if (!body.success) return reply.code(400).send({ error: 'Select a repository and a folder.' });
-    prune();
-    const key = req.authUser!.sessionId;
-    const c = connections.get(key);
-    if (!c) return reply.code(409).send({ error: 'Connect GitHub first.' });
-    if (cloning) return reply.code(409).send({ error: 'Another clone is in progress.' });
-    cloning = true;
-    try {
-      const repo = (await listRepos(c.token)).find(item => item.id === body.data.repoId);
-      if (!repo || connections.get(key) !== c) return reply.code(403).send({ error: 'Repository is not available to this connection.' });
-      if (!/^[\w-][\w.-]*$/.test(repo.name) || repo.name.endsWith('.')) return reply.code(400).send({ error: 'Unsupported repository folder name.' });
-      const parent = requireProjectParent(body.data.parentPath);
-      const destination = path.join(parent, repo.name);
-      try { fs.mkdirSync(destination, { mode: 0o700 }); } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'EEXIST') return reply.code(409).send({ error: 'The destination already exists. Use Open existing project instead.' });
-        return reply.code(403).send({ error: 'The service cannot write to the selected folder.' });
-      }
-      try { await cloneRepo(parent, destination, repo.fullName, c.token); } catch {
-        try { fs.rmdirSync(destination); } catch { /* Never remove nonempty data. */ }
-        return reply.code(502).send({ error: 'Clone failed. Check GitHub Contents access, network and disk space.' });
-      }
-      const db = getDb();
-      const projectId = crypto.randomUUID();
-      const now = Date.now();
-      db.prepare('INSERT INTO projects (id, name, root_path, last_opened_at, created_at) VALUES (?, ?, ?, ?, ?)').run(projectId, repo.name, destination, now, now);
-      logAudit(req.authUser!.id, 'github.clone', repo.fullName, req.ip);
-      return { project: db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId) };
-    } catch (err) {
-      if (err instanceof PathAccessError) return reply.code(err.statusCode).send({ error: err.message });
-      return reply.code(502).send({ error: 'Could not import the repository. If clone finished, use Open existing project.' });
-    } finally { cloning = false; }
   });
 }

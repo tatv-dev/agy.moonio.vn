@@ -154,23 +154,14 @@ sudo systemctl daemon-reload
 sudo systemctl restart agy-web
 ```
 
-**Security → Allowed Partitions** displays the configured folders read-only. **Projects → Add Project Folder** starts at the list of available roots; choose **Open existing** to register a folder or **Clone from GitHub** to create a new folder without overwriting an existing one. The allowlist is shared by all users of an instance; it does not isolate different users' projects.
+**Settings → Folders** shows the configured roots. In **Explorer**, choose the project selector to switch projects or **Open a folder** to register an existing server folder. **New project** creates an empty directory under a selected allowed parent where the service can write, then opens it. Existing directories are never overwritten. The allowlist is shared by all users of an instance; it does not isolate different users' projects.
 
-### Enable GitHub repository listing and cloning
+### Explorer, Source Control, and Editor
 
-1. [Register a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) with `https://agy.moonio.vn/api/github/callback` as its **Callback URL**. Disable webhooks if not used. Set repository **Contents: Read-only** (Metadata is automatically read-only), then install the app on the repositories you want AGY Control to access.
-2. Set these values in the server `.env` file and restart `agy-web`. The **Client ID** is not the numeric App ID. Keep the Client Secret on the server only. Configure the reverse proxy not to log the OAuth callback query string (it contains a one-time authorization code).
-
-   ```dotenv
-   GITHUB_APP_CLIENT_ID=
-   GITHUB_APP_CLIENT_SECRET=
-   GITHUB_APP_CALLBACK_URL=https://agy.moonio.vn/api/github/callback
-   GITHUB_APP_SLUG=
-   ```
-
-3. Sign in to AGY Control as admin and choose **Projects → Add Project Folder → Clone from GitHub → Connect GitHub**. Authorize the app, select a repository and a parent folder, then choose **Clone repository**.
-
-GitHub authorization is kept in server memory for the current web session; reconnect after expiration, logout or a server restart. The clone stores a clean HTTPS remote without a token. For subsequent private-repo pull/push in the Git tab, configure separate Git credentials (for example a repo-specific SSH deploy key, then switch the remote to SSH) for `agyweb`. Push requires write permission. Local Git actions continue to work without GitHub sign-in.
+- On desktop, Explorer and Source Control stack in the left sidebar. Drag the horizontal divider to change the split, or the right edge to resize the sidebar. The separators also support arrow keys. The Git button in Explorer hides or restores Source Control. On mobile, use the **Files** and **Git** views.
+- Source Control operates on the active local project. Select a commit and then a changed file to open a read-only, per-file comparison in the editor. Merge commits compare against their first parent. Binary and oversized files are listed but do not have a text preview.
+- The editor supports file tabs, save, find/replace, undo/redo, word wrap, and inline or side-by-side diff. The diff does not change the working copy.
+- Opening folders and using local Git does not require a GitHub connection. Pull/push, when used, rely on the Git remote and credentials configured for the server service account. Explorer no longer offers GitHub Connect or Clone, and the GitHub clone API has been removed.
 
 ## Optional ChatGPT / Codex (single trusted admin)
 

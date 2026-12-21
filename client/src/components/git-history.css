@@ -1,0 +1,55 @@
+.git-history-list, .git-history-tree { margin: 0; padding: 0; list-style: none; }
+.git-history-list > li + li { border-top: 1px solid var(--border); }
+.git-history-commit, .git-history-file, .git-history-folder {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 1.65rem;
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .25rem .35rem;
+  text-align: left;
+  cursor: pointer;
+}
+.git-history-commit { align-items: stretch; flex-direction: column; gap: 0; }
+.git-history-commit:hover, .git-history-file:hover, .git-history-folder:hover { background: var(--bg); }
+.git-history-commit[aria-expanded='true'] { color: var(--accent); }
+.git-history-commit:focus-visible, .git-history-file:focus-visible, .git-history-folder:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.git-history-subject, .git-history-name, .git-history-meta > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-history-meta { display: flex; gap: .35rem; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.git-history-meta > span:last-child { flex-shrink: 0; }
+.git-history-details { border-inline-start: 1px solid var(--border); margin: .1rem .25rem .4rem; padding-inline-start: .25rem; }
+.git-history-note { color: var(--muted); padding: .15rem .35rem; overflow-wrap: anywhere; }
+.git-history-note[data-error='true'] { color: var(--danger); }
+.git-history-tree .git-history-tree { margin-inline-start: .65rem; border-inline-start: 1px solid var(--border); padding-inline-start: .2rem; }
+.git-history-folder { list-style: none; }
+.git-history-folder::-webkit-details-marker { display: none; }
+.git-history-folder > svg, .git-history-file > svg { flex-shrink: 0; }
+.git-history-folder [data-chevron] { transform: rotate(0); }
+.git-history-tree details[open] > .git-history-folder [data-chevron] { transform: rotate(90deg); }
+.git-history-file:disabled { cursor: wait; }
+.git-history-file-status { color: var(--muted); font-size: 10px; font-weight: 600; margin-inline-start: auto; }
+.git-history-file-status[data-status='A'] { color: var(--accent); }
+.git-history-file-status[data-status='D'] { color: var(--danger); }
+
+.git-history-switch {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  padding: .2rem .6rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.git-history-switch > button {
+  flex: 1;
+  min-height: 1.75rem;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: .75rem;
+}
+.git-history-switch > button:hover { background: var(--bg); }
+.git-history-switch > button[aria-pressed='true'] { border-color: var(--accent); color: var(--text); }
+.git-history-switch > button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
