@@ -28,6 +28,7 @@ export interface AcpEvent {
     | 'tool_call'
     | 'tool_call_update'
     | 'permission_request'
+    | 'turn_snapshot'
     | 'turn_complete'
     | 'error'
     | 'stderr';
@@ -58,6 +59,8 @@ class AcpSessionRuntime extends EventEmitter {
   private status: 'idle' | 'running' | 'stopped' = 'idle';
   private activeAssistantText = '';
   private activeThoughtText = '';
+  private activeTools = new Map<string, Record<string, unknown>>();
+  private pendingPermissions = new Map<number | string, Record<string, unknown>>();
 
   constructor(sessionId: string, projectRoot: string, mode: AgentMode) {
     super();
@@ -68,6 +71,30 @@ class AcpSessionRuntime extends EventEmitter {
 
   getStatus(): string {
     return this.status;
+  }
+
+  getSnapshot(): {
+    stream: string;
+    thought: string;
+    tools: Record<string, Record<string, unknown>>;
+    permissions: Array<Record<string, unknown>>;
+    executionMode: ExecutionMode;
+  } | null {
+    if (this.status !== 'running' && this.pendingPermissions.size === 0) return null;
+    return {
+      stream: this.activeAssistantText,
+      thought: this.activeThoughtText,
+      tools: Object.fromEntries(this.activeTools.entries()),
+      permissions: [...this.pendingPermissions.values()],
+      executionMode: this.executionMode,
+    };
+  }
+
+  private clearActiveTurn(): void {
+    this.activeAssistantText = '';
+    this.activeThoughtText = '';
+    this.activeTools.clear();
+    this.pendingPermissions.clear();
   }
 
   private updateDbStatus(status: 'idle' | 'running' | 'stopped', acpSessionId?: string | null): void {
@@ -139,6 +166,7 @@ class AcpSessionRuntime extends EventEmitter {
   }
 
   sendPermissionResponse(rpcId: number | string, optionId: string | null): void {
+    this.pendingPermissions.delete(rpcId);
     if (!this.proc || this.proc.killed) return;
     const result = optionId
       ? { outcome: { outcome: 'selected', optionId } }
@@ -342,9 +370,15 @@ class AcpSessionRuntime extends EventEmitter {
           this.emitEvent('thought_chunk', { text });
         }
       } else if (kind === 'tool_call') {
+        const toolId = String(update.toolCallId ?? update.id ?? `tool-${Date.now()}-${this.activeTools.size}`);
+        this.activeTools.set(toolId, { ...this.activeTools.get(toolId), ...update, toolCallId: update.toolCallId ?? toolId });
         this.emitEvent('tool_call', update);
         this.persistMessage('tool', { type: 'tool_call', ...update });
       } else if (kind === 'tool_call_update') {
+        const toolId = String(update.toolCallId ?? update.id ?? '');
+        if (toolId) {
+          this.activeTools.set(toolId, { ...this.activeTools.get(toolId), ...update, toolCallId: update.toolCallId ?? toolId });
+        }
         this.emitEvent('tool_call_update', update);
       }
       return;
@@ -366,10 +400,12 @@ class AcpSessionRuntime extends EventEmitter {
           return;
         }
       }
-      this.emitEvent('permission_request', {
+      const permissionPayload = {
         rpcId: msg.id,
         ...(msg.params ?? {}),
-      });
+      };
+      this.pendingPermissions.set(msg.id, permissionPayload);
+      this.emitEvent('permission_request', permissionPayload);
     }
   }
 
@@ -398,8 +434,7 @@ class AcpSessionRuntime extends EventEmitter {
         ? { attachments: attachments.map(({ name, mimeType, kind, size }) => ({ name, mimeType, kind, size })) }
         : {}),
     });
-    this.activeAssistantText = '';
-    this.activeThoughtText = '';
+    this.clearActiveTurn();
 
     if (this.mode === 'headless') {
       const headlessText = [
@@ -459,11 +494,13 @@ class AcpSessionRuntime extends EventEmitter {
           thought: this.activeThoughtText || undefined,
         });
       }
+      this.clearActiveTurn();
       this.updateDbStatus('idle');
       this.emitEvent('turn_complete', { result });
     } catch (err) {
       if (this.disposed) return;
       const message = err instanceof Error ? err.message : 'ACP prompt failed';
+      this.clearActiveTurn();
       this.persistMessage('system', { error: message });
       this.updateDbStatus('idle');
       this.emitEvent('error', { message });
@@ -528,6 +565,7 @@ class AcpSessionRuntime extends EventEmitter {
         if (this.activeAssistantText) {
           this.persistMessage('assistant', { text: this.activeAssistantText });
         }
+        this.clearActiveTurn();
         this.updateDbStatus('idle');
         this.emitEvent('turn_complete', {});
         resolve();

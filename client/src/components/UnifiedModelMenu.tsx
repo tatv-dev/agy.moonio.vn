@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ArrowLeft, Bot, Check, ChevronRight, Cpu, Gauge, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Bot, Check, ChevronRight, Cpu, Gauge, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { AgyQuota, type AgyQuotaUsage } from './AgyQuota';
 
 export type ChoiceOption = { id: string; name: string; description?: string };
@@ -13,8 +13,11 @@ export type CodexCatalogModel = {
   defaultEffort?: string | null;
 };
 
+type Provider = 'acp' | 'codex';
+type ModelRow = ChoiceOption & { provider: Provider; selected: boolean; reasoning?: SelectionGroup };
+
 interface UnifiedModelMenuProps {
-  selectedProvider: 'acp' | 'codex';
+  selectedProvider: Provider;
   agyModels: AgyModelsState | undefined;
   codexModels: CodexCatalogModel[];
   activeCodexModelId: string | null;
@@ -25,279 +28,148 @@ interface UnifiedModelMenuProps {
   quotaRevision: number;
   quotaUsage: AgyQuotaUsage | undefined;
   onQuotaUsage: (usage: AgyQuotaUsage) => void;
-  onSelectModel: (provider: 'acp' | 'codex', modelId: string, reasoningId?: string) => void;
+  onSelectModel: (provider: Provider, modelId: string, reasoningId?: string) => void;
   onRefresh: () => void;
   onOpenAccounts?: () => void;
   onClose: () => void;
 }
 
-function ModelIcon({ provider, name }: { provider: 'acp' | 'codex'; name: string }) {
+function ModelIcon({ provider, name }: { provider: Provider; name: string }) {
   if (provider === 'codex') return <Bot size={15} className="composer-provider-icon codex" aria-hidden="true" />;
   if (/gemini|orchestrator/i.test(name)) return <Sparkles size={15} className="composer-provider-icon gemini" aria-hidden="true" />;
   return <Cpu size={15} className="composer-provider-icon" aria-hidden="true" />;
 }
 
 export function UnifiedModelMenu({
-  selectedProvider,
-  agyModels,
-  codexModels,
-  activeCodexModelId,
-  activeCodexReasoningId,
-  codexConnected,
-  loading,
-  canViewQuota,
-  quotaRevision,
-  quotaUsage,
-  onQuotaUsage,
-  onSelectModel,
-  onRefresh,
-  onOpenAccounts,
-  onClose,
+  selectedProvider, agyModels, codexModels, activeCodexModelId, activeCodexReasoningId,
+  codexConnected, loading, canViewQuota, quotaRevision, quotaUsage, onQuotaUsage,
+  onSelectModel, onRefresh, onOpenAccounts, onClose,
 }: UnifiedModelMenuProps) {
-  const [view, setView] = useState<'models' | 'reasoning' | 'usage'>('models');
   const [query, setQuery] = useState('');
-  const [reasoningTarget, setReasoningTarget] = useState<{
-    provider: 'acp' | 'codex';
-    modelId: string;
-    modelName: string;
-    options: ChoiceOption[];
-    currentId: string | null;
-  } | null>(null);
+  const [usageOpen, setUsageOpen] = useState(false);
+  const [reasoningKey, setReasoningKey] = useState<string>();
+  const reasoningId = useId();
+  const usageId = useId();
+  const reasoningTrigger = useRef<HTMLButtonElement>(null);
+  const reasoningPanel = useRef<HTMLElement>(null);
+  const usageTrigger = useRef<HTMLButtonElement>(null);
+  const usagePanel = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
 
-  if (view === 'usage') {
-    return (
-      <AgyQuota
-        embedded
-        revision={quotaRevision}
-        usage={quotaUsage}
-        onUsage={onUsage => onQuotaUsage(onUsage)}
-        onBack={() => setView('models')}
-        onClose={onClose}
-      />
-    );
-  }
-
-  if (view === 'reasoning' && reasoningTarget) {
-    return (
-      <div className="composer-picker">
-        <header className="composer-menu-header">
-          <button type="button" className="ui-button composer-menu-icon" aria-label="Back to models" onClick={() => setView('models')}>
-            <ArrowLeft size={15} />
-          </button>
-          <strong className="truncate">{reasoningTarget.modelName}</strong>
-        </header>
-        {reasoningTarget.options.map((level) => {
-          const active = level.id === reasoningTarget.currentId;
-          return (
-            <button
-              key={level.id}
-              type="button"
-              className="composer-option"
-              aria-pressed={active}
-              onClick={() => {
-                onSelectModel(reasoningTarget.provider, reasoningTarget.modelId, level.id);
-                onClose();
-              }}
-            >
-              <span>
-                <strong>{level.name}</strong>
-                {level.description && <small>{level.description}</small>}
-              </span>
-              {active && <Check size={15} />}
-            </button>
-          );
-        })}
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (usageOpen) usagePanel.current?.focus();
+  }, [usageOpen]);
 
   const agyOptions = agyModels?.options ?? [];
-  const totalCount = agyOptions.length + codexModels.length;
+  const models: ModelRow[] = [
+    ...agyOptions.map(model => ({
+      ...model, provider: 'acp' as const,
+      selected: selectedProvider === 'acp' && agyModels?.currentId === model.id,
+      // ACP advertises a session-level selector, not a separate catalog per model.
+      reasoning: agyModels?.reasoning && {
+        ...agyModels.reasoning,
+        currentId: agyModels.currentId === model.id ? agyModels.reasoning.currentId : null,
+      },
+    })),
+    ...codexModels.map(model => {
+      const selected = selectedProvider === 'codex' && activeCodexModelId === model.id;
+      return {
+        ...model, provider: 'codex' as const, selected,
+        reasoning: { options: model.efforts ?? [], currentId: (selected ? activeCodexReasoningId : null) ?? model.defaultEffort ?? null },
+      };
+    }),
+  ];
+  const keyOf = (model: ModelRow) => `${model.provider}-${model.id}`;
   const term = query.trim().toLowerCase();
-  const filteredAgy = term
-    ? agyOptions.filter(m => m.name.toLowerCase().includes(term) || m.description?.toLowerCase().includes(term))
-    : agyOptions;
-  const filteredCodex = term
-    ? codexModels.filter(m => m.name.toLowerCase().includes(term))
-    : codexModels;
+  const filtered = term ? models.filter(model => model.name.toLowerCase().includes(term) || model.description?.toLowerCase().includes(term)) : models;
+  const target = filtered.find(model => keyOf(model) === reasoningKey && model.reasoning?.options.length);
 
-  const activeAgyReasoning = agyModels?.reasoning?.options.find(r => r.id === agyModels.reasoning?.currentId)?.name;
+  function select(provider: Provider, id: string, level?: string) {
+    onSelectModel(provider, id, level);
+    onClose();
+  }
 
-  return (
-    <div className="composer-picker">
+  function closeReasoning(restoreFocus = false) {
+    setReasoningKey(undefined);
+    if (restoreFocus) reasoningTrigger.current?.focus();
+  }
+
+  function closeUsage() {
+    setUsageOpen(false);
+    // Restore focus after React removes inert from the underlying menu.
+    requestAnimationFrame(() => usageTrigger.current?.focus());
+  }
+
+  return <div className="composer-model-layers" onKeyDown={event => {
+    if (event.key !== 'Escape' || (!usageOpen && !target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (usageOpen) closeUsage();
+    else closeReasoning(Boolean(reasoningPanel.current?.contains(document.activeElement)));
+  }}>
+    <div className="composer-picker composer-model-picker" inert={canViewQuota && usageOpen}>
       <header className="composer-menu-header">
         <strong>Model</strong>
-        <button
-          type="button"
-          className="ui-button composer-menu-icon quota-refresh"
-          title="Refresh models"
-          aria-label="Refresh models"
-          disabled={loading}
-          data-refreshing={loading}
-          onClick={onRefresh}
-        >
+        <button type="button" className="ui-button composer-menu-icon quota-refresh" title="Refresh models" aria-label="Refresh models" disabled={loading} data-refreshing={loading} onClick={() => { closeReasoning(); onRefresh(); }}>
           <RefreshCw size={14} aria-hidden="true" />
         </button>
       </header>
-
-      {totalCount > 8 && (
-        <label className="composer-search">
-          <Search size={14} />
-          <input
-            type="search"
-            aria-label="Search models"
-            placeholder="Search models…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-      )}
-
-      {filteredAgy.length > 0 && filteredAgy.map((model) => {
-        const isSelected = selectedProvider === 'acp' && agyModels?.currentId === model.id;
-        const reasoningChoices = isSelected ? agyModels?.reasoning?.options : undefined;
-        const sub = isSelected && activeAgyReasoning ? activeAgyReasoning : undefined;
-        return (
-          <div className="composer-model-row" key={`acp-${model.id}`}>
-            <button
-              type="button"
-              className="composer-option composer-model-main"
-              aria-pressed={isSelected}
-              onClick={() => {
-                onSelectModel('acp', model.id);
-                onClose();
-              }}
-            >
-              <ModelIcon provider="acp" name={model.name} />
-              <span className="composer-model-text">
-                <strong>{model.name}</strong>
-                {sub && <small className="composer-model-sub">{sub}</small>}
-              </span>
-              {isSelected && <Check size={15} />}
+      {models.length > 5 && <label className="composer-search">
+        <Search size={14} aria-hidden="true" />
+        <input type="search" aria-label="Search models" placeholder="Search models…" value={query} onChange={event => {
+          closeReasoning(); setQuery(event.target.value);
+          if (list.current) list.current.scrollTop = 0;
+        }} />
+      </label>}
+      <div className="composer-model-list" ref={list} role="group" aria-label="Available models" onScroll={() => closeReasoning()}>
+        {filtered.map(model => {
+          const key = keyOf(model);
+          const level = model.reasoning?.options.find(option => option.id === model.reasoning?.currentId);
+          return <div className="composer-model-row" key={key}>
+            <button type="button" className="composer-option composer-model-main" aria-pressed={model.selected} title={model.name} onClick={() => select(model.provider, model.id)}>
+              <ModelIcon provider={model.provider} name={model.name} />
+              <span className="composer-model-text"><strong>{model.name}</strong>{level && <small className="composer-model-sub">{level.name}</small>}</span>
+              {model.selected && <Check size={15} aria-hidden="true" />}
             </button>
-            {reasoningChoices && reasoningChoices.length > 0 && (
-              <button
-                type="button"
-                className="ui-button composer-menu-subbtn"
-                title="Choose reasoning level"
-                aria-label={`Reasoning level for ${model.name}`}
-                onClick={() => {
-                  setReasoningTarget({
-                    provider: 'acp',
-                    modelId: model.id,
-                    modelName: model.name,
-                    options: reasoningChoices,
-                    currentId: agyModels?.reasoning?.currentId ?? null,
-                  });
-                  setView('reasoning');
-                }}
-              >
-                <ChevronRight size={14} />
-              </button>
-            )}
-          </div>
-        );
-      })}
-
-      {!agyOptions.length && !term && (
-        <button
-          type="button"
-          className="composer-option"
-          onClick={() => {
-            onSelectModel('acp', '');
-            onClose();
-          }}
-        >
-          <Sparkles size={15} className="composer-provider-icon gemini" />
-          <span>
-            <strong>Antigravity</strong>
-            <small>{loading ? 'Loading models…' : 'Load Antigravity models'}</small>
-          </span>
-          {selectedProvider === 'acp' && <Check size={15} />}
-        </button>
-      )}
-
-      {filteredCodex.length > 0 && filteredCodex.map((model) => {
-        const isSelected = selectedProvider === 'codex' && activeCodexModelId === model.id;
-        const efforts = model.efforts ?? [];
-        const currentEffortId = isSelected ? (activeCodexReasoningId ?? model.defaultEffort ?? null) : (model.defaultEffort ?? null);
-        const effortName = efforts.find(e => e.id === currentEffortId)?.name;
-        return (
-          <div className="composer-model-row" key={`codex-${model.id}`}>
-            <button
-              type="button"
-              className="composer-option composer-model-main"
-              aria-pressed={isSelected}
-              onClick={() => {
-                onSelectModel('codex', model.id);
-                onClose();
+            {!!model.reasoning?.options.length && <button type="button" className="ui-button composer-menu-subbtn" title="Choose reasoning level" aria-label={`Reasoning level for ${model.name}`} aria-expanded={target === model} aria-controls={target === model ? reasoningId : undefined}
+              onPointerEnter={event => {
+                if (event.pointerType !== 'mouse') return;
+                reasoningTrigger.current = event.currentTarget;
+                setReasoningKey(key);
               }}
-            >
-              <ModelIcon provider="codex" name={model.name} />
-              <span className="composer-model-text">
-                <strong>{model.name}</strong>
-                {effortName && <small className="composer-model-sub">{effortName}</small>}
-              </span>
-              {isSelected && <Check size={15} />}
-            </button>
-            {efforts.length > 0 && (
-              <button
-                type="button"
-                className="ui-button composer-menu-subbtn"
-                title="Choose reasoning level"
-                aria-label={`Reasoning level for ${model.name}`}
-                onClick={() => {
-                  setReasoningTarget({
-                    provider: 'codex',
-                    modelId: model.id,
-                    modelName: model.name,
-                    options: efforts,
-                    currentId: currentEffortId,
-                  });
-                  setView('reasoning');
-                }}
-              >
-                <ChevronRight size={14} />
-              </button>
-            )}
-          </div>
-        );
-      })}
-
-      {!codexConnected && onOpenAccounts && !term && (
-        <button
-          type="button"
-          className="composer-option"
-          onClick={() => {
-            onClose();
-            onOpenAccounts();
-          }}
-        >
-          <Bot size={15} className="composer-provider-icon codex" />
-          <span>
-            <strong>ChatGPT · Codex</strong>
-            <small>Connect account to list GPT models</small>
-          </span>
+              onClick={event => {
+                reasoningTrigger.current = event.currentTarget;
+                setReasoningKey(key);
+                requestAnimationFrame(() => reasoningPanel.current?.querySelector<HTMLButtonElement>('.composer-option')?.focus());
+              }}><ChevronRight size={14} aria-hidden="true" /></button>}
+          </div>;
+        })}
+        {!agyOptions.length && !term && <button type="button" className="composer-option composer-model-main composer-model-fallback" onClick={() => select('acp', '')}>
+          <Sparkles size={15} className="composer-provider-icon gemini" aria-hidden="true" /><span><strong>Antigravity</strong><small>{loading ? 'Loading models…' : 'Load Antigravity models'}</small></span>
+          {selectedProvider === 'acp' && <Check size={15} aria-hidden="true" />}
+        </button>}
+        {term && !filtered.length && <p className="composer-popover-heading" role="status">No matching models.</p>}
+      </div>
+      {!codexConnected && onOpenAccounts && !term && <button type="button" className="composer-option" onClick={() => { onClose(); onOpenAccounts(); }}>
+        <Bot size={15} className="composer-provider-icon codex" aria-hidden="true" /><span><strong>ChatGPT · Codex</strong><small>Connect account to list GPT models</small></span>
+      </button>}
+      {canViewQuota && <div className="composer-menu-footer">
+        <button ref={usageTrigger} type="button" className="composer-option" aria-haspopup="dialog" aria-expanded={usageOpen} aria-controls={usageOpen ? usageId : undefined} onClick={() => { closeReasoning(); setUsageOpen(true); }}>
+          <Gauge size={15} aria-hidden="true" /><span><strong>View Usage</strong></span><ChevronRight size={14} aria-hidden="true" />
         </button>
-      )}
-
-      {term && !filteredAgy.length && !filteredCodex.length && (
-        <p className="composer-popover-heading" role="status">No matching models.</p>
-      )}
-
-      {canViewQuota && (
-        <div className="composer-menu-footer">
-          <button
-            type="button"
-            className="composer-option"
-            onClick={() => setView('usage')}
-          >
-            <Gauge size={15} />
-            <span><strong>View Usage</strong></span>
-            <ChevronRight size={14} />
-          </button>
-        </div>
-      )}
+      </div>}
     </div>
-  );
+    {target?.reasoning && !usageOpen && <section ref={reasoningPanel} id={reasoningId} className="composer-reasoning-popup" aria-label={`Reasoning level for ${target.name}`}>
+      <header className="composer-menu-header"><strong className="truncate">{target.name}</strong><button type="button" className="ui-button composer-menu-icon" aria-label="Close reasoning levels" onClick={() => closeReasoning(true)}><X size={14} /></button></header>
+      {target.reasoning.options.map(level => <button key={level.id} type="button" className="composer-option" aria-pressed={level.id === target.reasoning?.currentId} onClick={() => select(target.provider, target.id, level.id)}>
+        <span><strong>{level.name}</strong>{level.description && <small>{level.description}</small>}</span>
+        {level.id === target.reasoning?.currentId && <Check size={15} aria-hidden="true" />}
+      </button>)}
+    </section>}
+    {canViewQuota && usageOpen && <div className="composer-usage-layer" onClick={event => { if (event.target === event.currentTarget) closeUsage(); }}>
+      <div id={usageId} ref={usagePanel} className="composer-usage-popup" role="dialog" aria-label="Usage" tabIndex={-1}>
+        <AgyQuota embedded revision={quotaRevision} usage={quotaUsage} onUsage={onQuotaUsage} onClose={closeUsage} />
+      </div>
+    </div>}
+  </div>;
 }

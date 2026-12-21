@@ -60,6 +60,16 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { session };
   });
 
+  app.get('/api/sessions/:sessionId', { preHandler: requireAuth }, async (req, reply) => {
+    const { sessionId } = req.params as { sessionId: string };
+    const db = getDb();
+    const session = db
+      .prepare('SELECT * FROM agent_sessions WHERE id = ? AND user_id = ?')
+      .get(sessionId, req.authUser!.id);
+    if (!session) return reply.code(404).send({ error: 'Session not found' });
+    return { session };
+  });
+
   app.delete('/api/sessions/:sessionId', { preHandler: requireAuth }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();

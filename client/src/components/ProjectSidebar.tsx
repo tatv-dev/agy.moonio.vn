@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  Eye,
+  EyeOff,
   File,
   FilePlus,
   Folder,
@@ -24,7 +26,18 @@ interface ProjectSidebarProps {
   onProjectsChanged: () => void;
   onOpenFile: (filePath: string) => void;
   activeFilePath: string | null;
+  refreshTrigger?: number;
   requestConfirm: RequestConfirm;
+}
+
+function entriesEqual(a: FileEntry[] | undefined, b: FileEntry[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].path !== b[i].path || a[i].name !== b[i].name || a[i].isDir !== b[i].isDir || a[i].size !== b[i].size) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function ProjectSidebar({
@@ -35,12 +48,14 @@ export function ProjectSidebar({
   onProjectsChanged,
   onOpenFile,
   activeFilePath,
+  refreshTrigger = 0,
   requestConfirm,
 }: ProjectSidebarProps) {
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [treeCache, setTreeCache] = useState<Record<string, FileEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
+  const [showHidden, setShowHidden] = useState(false);
   const [treeError, setTreeError] = useState('');
   const [actionError, setActionError] = useState('');
   const [creation, setCreation] = useState<'file' | 'dir' | null>(null);
@@ -48,10 +63,66 @@ export function ProjectSidebar({
   const [creating, setCreating] = useState(false);
   const activeProjectId = useRef(activeProject?.id);
   activeProjectId.current = activeProject?.id;
+  const expandedDirsRef = useRef(expandedDirs);
+  expandedDirsRef.current = expandedDirs;
+  const showHiddenRef = useRef(showHidden);
+  showHiddenRef.current = showHidden;
+  const refreshingRef = useRef(false);
 
   const [addMode, setAddMode] = useState<'open' | 'new' | null>(null);
 
   useEffect(() => { if (projectsRequest) setProjectsOpen(true); }, [projectsRequest]);
+
+  const loadDir = useCallback(async (dirPath: string, silent = false) => {
+    const id = activeProjectId.current;
+    if (!id) return;
+    const includeHidden = showHiddenRef.current;
+    if (!silent) setTreeError('');
+    try {
+      const res = await api<{ entries: FileEntry[] }>(
+        `/api/projects/${id}/tree?path=${encodeURIComponent(dirPath)}&showHidden=${includeHidden ? 'true' : 'false'}`,
+        { cache: 'no-store' },
+      );
+      if (activeProjectId.current !== id || showHiddenRef.current !== includeHidden) return;
+      setTreeCache((prev) => (entriesEqual(prev[dirPath], res.entries) ? prev : { ...prev, [dirPath]: res.entries }));
+    } catch (err) {
+      if (activeProjectId.current !== id || showHiddenRef.current !== includeHidden) return;
+      if (silent && dirPath && err instanceof ApiError && err.status === 404) {
+        setExpandedDirs((prev) => {
+          if (!prev[dirPath]) return prev;
+          const next = { ...prev };
+          delete next[dirPath];
+          return next;
+        });
+        setTreeCache((prev) => {
+          if (!(dirPath in prev)) return prev;
+          const next = { ...prev };
+          delete next[dirPath];
+          return next;
+        });
+        return;
+      }
+      if (!silent) setTreeError(err instanceof ApiError ? err.message : 'Failed to load files');
+    }
+  }, []);
+
+  const refreshExpanded = useCallback(async (silent = false, force = false) => {
+    if (!activeProjectId.current || (refreshingRef.current && !force)) return;
+    refreshingRef.current = true;
+    try {
+      const dirs = ['', ...Object.keys(expandedDirsRef.current).filter((path) => expandedDirsRef.current[path])];
+      await Promise.all(dirs.map((dir) => loadDir(dir, silent)));
+    } finally {
+      refreshingRef.current = false;
+    }
+  }, [loadDir]);
+
+  function toggleShowHidden() {
+    const next = !showHiddenRef.current;
+    showHiddenRef.current = next;
+    setShowHidden(next);
+    void refreshExpanded(false, true);
+  }
 
   useEffect(() => {
     setCreation(null);
@@ -61,26 +132,32 @@ export function ProjectSidebar({
     setTreeCache({});
     setExpandedDirs({});
     if (activeProject) void loadDir('');
-  }, [activeProject?.id]);
+  }, [activeProject?.id, loadDir]);
 
-  async function loadDir(dirPath: string) {
+  useEffect(() => {
+    if (!activeProject || !refreshTrigger) return;
+    void refreshExpanded(true);
+  }, [activeProject?.id, refreshTrigger, refreshExpanded]);
+
+  useEffect(() => {
     if (!activeProject) return;
-    const id = activeProject.id;
-    setTreeError('');
-    try {
-      const res = await api<{ entries: FileEntry[] }>(
-        `/api/projects/${id}/tree?path=${encodeURIComponent(dirPath)}`,
-      );
-      if (activeProjectId.current === id) setTreeCache((prev) => ({ ...prev, [dirPath]: res.entries }));
-    } catch (err) {
-      if (activeProjectId.current === id) setTreeError(err instanceof ApiError ? err.message : 'Failed to load files');
-    }
-  }
+    const poll = () => {
+      if (document.visibilityState === 'visible') void refreshExpanded(true);
+    };
+    const timer = window.setInterval(poll, 4000);
+    window.addEventListener('focus', poll);
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', poll);
+      document.removeEventListener('visibilitychange', poll);
+    };
+  }, [activeProject?.id, refreshExpanded]);
 
   async function toggleDir(dirPath: string) {
     const next = !expandedDirs[dirPath];
     setExpandedDirs((prev) => ({ ...prev, [dirPath]: next }));
-    if (next && !treeCache[dirPath]) {
+    if (next) {
       await loadDir(dirPath);
     }
   }
@@ -212,7 +289,8 @@ export function ProjectSidebar({
         <header className="explorer-files-bar"><strong className="explorer-label">Files</strong><div>
           <button className="ui-button" type="button" aria-label="New file" title="New file" disabled={creating} onClick={() => showCreation('file')}><FilePlus size={15} /></button>
           <button className="ui-button" type="button" aria-label="New folder" title="New folder" disabled={creating} onClick={() => showCreation('dir')}><FolderPlus size={15} /></button>
-          <button className="ui-button" type="button" aria-label="Refresh files" title="Refresh files" onClick={() => { void loadDir(''); for (const dir of Object.keys(expandedDirs).filter(path => expandedDirs[path])) void loadDir(dir); }}><RefreshCw size={15} /></button>
+          <button className="ui-button" type="button" aria-label={showHidden ? 'Hide hidden files' : 'Show hidden files'} title={showHidden ? 'Hide hidden files' : 'Show hidden files'} aria-pressed={showHidden} onClick={toggleShowHidden}>{showHidden ? <Eye size={15} /> : <EyeOff size={15} />}</button>
+          <button className="ui-button" type="button" aria-label="Refresh files" title="Refresh files" onClick={() => void refreshExpanded(false, true)}><RefreshCw size={15} /></button>
         </div></header>
         {creation && <form className="ide-create-entry" onSubmit={handleCreateEntry} onKeyDown={event => { if (event.key === 'Escape' && !creating) setCreation(null); }}>
           <label htmlFor="new-project-entry">New {creation === 'file' ? 'file' : 'folder'}</label>

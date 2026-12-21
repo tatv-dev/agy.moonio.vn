@@ -18,8 +18,8 @@ const compactViews = [
   { id: 'chat', label: 'Chat', Icon: Bot }, { id: 'editor', label: 'Editor', Icon: FileCode2 },
   { id: 'terminal', label: 'Terminal', Icon: Terminal },
 ] as const;
-type View = typeof compactViews[number]['id'] | 'inspector';
-type RightPane = 'chat' | 'settings' | null;
+type View = typeof compactViews[number]['id'] | 'inspector' | 'history';
+type RightPane = 'chat' | 'settings' | 'history' | null;
 type Diff = { path: string; original: string; modified: string; context?: string };
 const minSidebarWidth = 244;
 const maxSidebarWidth = () => Math.max(minSidebarWidth, Math.min(560, Math.floor(window.innerWidth * 0.43)));
@@ -28,9 +28,29 @@ function preference(key: string, fallback: number, min: number, max: number) {
   return clamp(Number.isFinite(stored) ? Math.round(stored) : fallback, min, max);
 }
 
+function readUrlSelection() {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    project: params.get('project')?.trim() || '',
+    session: params.get('session')?.trim() || '',
+  };
+}
+
+function writeUrlSelection(project: string, session: string) {
+  const url = new URL(window.location.href);
+  if (project) url.searchParams.set('project', project);
+  else url.searchParams.delete('project');
+  if (project && session) url.searchParams.set('session', session);
+  else url.searchParams.delete('session');
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (next !== current) window.history.replaceState(null, '', next);
+}
+
 export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: AuthUser; theme: 'dark' | 'light'; onToggleTheme: () => void; onLogout: () => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [projectId, setProjectId] = useState(() => localStorage.getItem('agy-project') ?? '');
+  const [projectId, setProjectId] = useState(() => readUrlSelection().project || localStorage.getItem('agy-project') || '');
+  const [sessionId, setSessionId] = useState(() => readUrlSelection().session);
   const [roots, setRoots] = useState<AllowedRoot[]>([]);
   const [codex, setCodex] = useState<CodexAccountState>();
   const [quotaUsage, setQuotaUsage] = useState<AgyQuotaUsage>();
@@ -44,8 +64,10 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [fileShare, setFileShare] = useState(() => preference('agy-sidebar-split', 52, 25, 75));
   const sidebarStack = useRef<HTMLDivElement>(null);
   const [sidebarRequest, requestSidebar] = useState(0);
+  const [filesRevision, setFilesRevision] = useState(0);
   const [center, setCenter] = useState<'chat' | 'editor'>('chat');
   const [right, setRight] = useState<RightPane>(null);
+  const [historyTarget, setHistoryTarget] = useState<HTMLElement | null>(null);
   const [compactView, setCompactView] = useState<View>('chat');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('accounts');
   const [terminalOpen, setTerminalOpen] = useState(false);
@@ -61,6 +83,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const scope = useRef(projectId);
   const admin = user.role === 'admin';
   const inspector = right === 'settings';
+  const historyOpen = right === 'history' && Boolean(activeProject);
   const chatDocked = center === 'editor' && right === 'chat';
 
   useEffect(() => {
@@ -76,7 +99,11 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     try {
       const { projects: values } = await api<{ projects: Project[] }>('/api/projects');
       setProjects(values);
-      setProjectId(prev => values.some(item => item.id === prev) ? prev : (values[0]?.id ?? ''));
+      setProjectId(prev => {
+        if (values.some(item => item.id === prev)) return prev;
+        setSessionId('');
+        return values[0]?.id ?? '';
+      });
     } catch (err) { setError(message(err)); }
     finally { setLoading(false); }
   }
@@ -92,14 +119,28 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   }, []);
 
   useEffect(() => {
+    writeUrlSelection(projectId, sessionId);
+  }, [projectId, sessionId]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = readUrlSelection();
+      if (next.project) setProjectId(next.project);
+      setSessionId(next.session);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
     scope.current = projectId;
     if (projectId) localStorage.setItem('agy-project', projectId);
     setCenter('chat');
-    setRight(prev => prev === 'chat' ? null : prev);
+    setRight(prev => prev === 'chat' || prev === 'history' ? null : prev);
     setTerminalOpen(false); setTerminalProject(null); setTabs([]); setActiveTab(null); setDiff(null);
     setConfirmation(null);
     saving.current = null; setSavingPath(undefined);
-    setCompactView(prev => prev === 'editor' || prev === 'terminal' ? 'chat' : prev === 'git' && !projectId ? 'explorer' : prev);
+    setCompactView(prev => prev === 'editor' || prev === 'terminal' || prev === 'history' ? 'chat' : prev === 'git' && !projectId ? 'explorer' : prev);
   }, [projectId]);
 
   function requestConfirm(action: ConfirmAction) {
@@ -124,6 +165,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     const select = () => {
       scope.current = project.id;
       setProjects(prev => prev.some(item => item.id === project.id) ? prev : [project, ...prev]);
+      if (project.id !== projectId) setSessionId('');
       setProjectId(project.id);
       setCompactView('chat');
     };
@@ -140,7 +182,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
 
   function openChat() {
     setCenter('chat');
-    setRight(prev => prev === 'chat' ? null : prev);
+    setRight(prev => prev === 'chat' || prev === 'history' ? null : prev);
     setCompactView('chat');
   }
 
@@ -152,6 +194,16 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   function closeTerminal() {
     setTerminalOpen(false);
     setCompactView(prev => prev === 'terminal' ? center : prev);
+  }
+
+  function closeHistory() {
+    setRight(center === 'editor' ? 'chat' : null);
+    setCompactView(prev => prev === 'history' ? 'chat' : prev);
+  }
+
+  function toggleHistory() {
+    if (historyOpen) closeHistory();
+    else { setRight('history'); setCompactView('history'); }
   }
 
   function showSettings(tab?: SettingsTab) {
@@ -240,7 +292,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
         <div className="workspace-sidebar-stack" ref={sidebarStack} data-git={showGit && Boolean(activeProject)} style={{ '--explorer-share': `${fileShare}fr`, '--git-share': `${100 - fileShare}fr` } as CSSProperties}>
           <section id="workspace-explorer" className="workspace-sidebar-pane workspace-files-pane" aria-label="Explorer">
             <header className="ide-pane-bar"><strong>Explorer</strong>{activeProject && <button className="ui-button" type="button" aria-label={showGit ? 'Hide source control' : 'Show source control'} title={showGit ? 'Hide source control' : 'Show source control'} aria-pressed={showGit} onClick={toggleGit}><GitBranch size={15} /><span>Git</span></button>}</header>
-            <ProjectSidebar projects={projects} activeProject={activeProject} onSelectProject={selectProject} onProjectsChanged={loadProjects} onOpenFile={path => void openFile(path)} activeFilePath={diff ? diff.path : activeTab} projectsRequest={sidebarRequest} requestConfirm={requestConfirm} />
+            <ProjectSidebar projects={projects} activeProject={activeProject} onSelectProject={selectProject} onProjectsChanged={loadProjects} onOpenFile={path => void openFile(path)} activeFilePath={diff ? diff.path : activeTab} projectsRequest={sidebarRequest} refreshTrigger={filesRevision} requestConfirm={requestConfirm} />
           </section>
           {showGit && activeProject && <>
             <SidebarSplitter axis="y" controls="workspace-explorer" label="Resize Explorer and Git panes" min={25} max={75} step={5} value={fileShare} scale={() => 100 / Math.max(1, (sidebarStack.current?.clientHeight ?? 0) - 7)} onChange={setFileShare} />
@@ -252,13 +304,14 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
         </div>
       </aside>
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
-      <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked)} data-terminal={terminalOpen}>
+      <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
-          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
+          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={next => setSessionId(next ?? '')} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={toggleHistory} onCloseHistory={closeHistory} onFilesChanged={() => setFilesRevision(v => v + 1)} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
         </section>}
+        {historyOpen && <aside id="conversation-history" className="ide-right ide-history" aria-label="Conversation history" ref={setHistoryTarget} />}
         {inspector && <aside className="ide-right" aria-label="Workspace inspector">
           <header className="ide-pane-bar ide-inspector-bar"><strong>Settings</strong><button type="button" className="ui-button" aria-label="Close inspector" onClick={closeInspector}><X size={16} /></button></header>
           <div className="ide-fill ide-inspector-content">

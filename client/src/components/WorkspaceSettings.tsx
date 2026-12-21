@@ -1,14 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink, FolderLock, KeyRound, ScrollText, Server, Terminal, UserRound } from 'lucide-react';
+import { ExternalLink, FolderLock, ScrollText, Server, Terminal, UserRound } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
-import { AuditSettings, PasswordSettings } from './SecuritySettings';
+import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
 import { ServerSettings } from './ServerSettings';
 import type { AllowedRoot, AuthUser } from '../lib/types';
 
 const sections = [
   { id: 'accounts', label: 'Accounts', description: 'Your workspace profile and the provider accounts used by this server.', icon: UserRound, admin: false },
-  { id: 'password', label: 'Password', description: 'Manage access to your AGY Control account.', icon: KeyRound, admin: false },
   { id: 'server', label: 'Server', description: 'Check provider readiness and manage temporary server caches.', icon: Server, admin: true },
   { id: 'partitions', label: 'Folders', description: 'Server folders available for project operations.', icon: FolderLock, admin: false },
   { id: 'audit', label: 'Audit', description: 'Review activity recorded by AGY Control.', icon: ScrollText, admin: true },
@@ -100,11 +99,10 @@ export function WorkspaceSettings({ user, roots, initialTab = 'accounts', onCode
         <section className="settings-card" aria-labelledby="profile-heading">
           <header className="settings-card-heading"><UserRound size={17} /><h3 id="profile-heading">Workspace account</h3></header>
           <dl className="settings-profile"><div><dt>Signed in as</dt><dd>{user.username}</dd></div><div><dt>Role</dt><dd>{admin ? 'Administrator' : 'Viewer'}</dd></div></dl>
-          <div className="settings-actions"><button type="button" className="ui-button settings-secondary" onClick={() => setTab('password')}><KeyRound size={14} /> Change password</button></div>
+          <PasswordDisclosure user={user} />
         </section>
         {admin && <><AgyAccount /><CodexAccount onChange={onCodexChange} /></>}
       </>}
-      {active.id === 'password' && <PasswordSettings user={user} />}
       {active.id === 'server' && admin && <ServerSettings onOpenAccounts={() => setTab('accounts')} />}
       {active.id === 'audit' && admin && <AuditSettings />}
       {active.id === 'partitions' && <section className="settings-card" aria-labelledby="folders-heading">

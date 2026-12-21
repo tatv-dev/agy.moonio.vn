@@ -148,6 +148,15 @@ export class CodexSession extends EventEmitter {
 
   constructor(private id: string, private root: string) { super(); }
   getStatus() { return active === this ? 'running' : 'idle'; }
+  getSnapshot() {
+    if (active !== this) return null;
+    return {
+      stream: [...this.response.values()].join('\n\n'),
+      thought: '',
+      tools: {},
+      permissions: [],
+    };
+  }
   private event(type: string, payload: RpcObject) { if (!this.stopping) this.emit('event', { type, sessionId: this.id, payload }); }
   private get saved() { return getDb().prepare('SELECT thread_id, model_id, account_key FROM codex_sessions WHERE session_id = ?').get(this.id) as Stored | undefined; }
   private async context() {

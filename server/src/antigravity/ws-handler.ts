@@ -121,6 +121,17 @@ function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
     }),
   );
 
+  const snapshot = runtime.getSnapshot();
+  if (snapshot) {
+    ws.send(
+      JSON.stringify({
+        type: 'turn_snapshot',
+        sessionId,
+        payload: snapshot,
+      }),
+    );
+  }
+
   const onEvent = (ev: AcpEvent) => {
     if (ws.readyState === ws.OPEN) {
       ws.send(JSON.stringify(ev));

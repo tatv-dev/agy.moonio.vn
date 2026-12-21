@@ -1,15 +1,34 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { KeyRound, RefreshCw, ScrollText, Search, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AuditLog, AuthUser } from '../lib/types';
 
-export function PasswordSettings({ user }: { user: AuthUser }) {
+export function PasswordDisclosure({ user }: { user: AuthUser }) {
+  const panelId = useId();
+  const lengthId = `${panelId}-length`;
+  const [open, setOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+
+  function clearPasswords() {
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmation('');
+  }
+
+  function toggle() {
+    if (busy) return;
+    if (open) {
+      clearPasswords();
+      setError('');
+      setSaved(false);
+    }
+    setOpen(!open);
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -20,28 +39,34 @@ export function PasswordSettings({ user }: { user: AuthUser }) {
     setBusy(true);
     try {
       await api('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
-      setCurrentPassword(''); setNewPassword(''); setConfirmation('');
+      clearPasswords();
       setSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update the password.');
     } finally { setBusy(false); }
   }
 
-  return <section className="settings-card" aria-labelledby="password-heading">
-    <header className="settings-card-heading"><KeyRound size={17} /><h3 id="password-heading">Change workspace password</h3></header>
-    <p>Update the password for <strong>{user.username}</strong>. This does not change your Google or OpenAI password.</p>
-    <form className="settings-form" onSubmit={save}>
-      <input type="hidden" name="username" autoComplete="username" value={user.username} />
-      <label>Current password<input name="current-password" type="password" required autoComplete="current-password" disabled={busy} value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} /></label>
-      <label>New password<input name="new-password" type="password" required minLength={8} autoComplete="new-password" aria-describedby="password-length" disabled={busy} value={newPassword} onChange={e => setNewPassword(e.target.value)} /></label>
-      <p id="password-length">Use at least 8 characters.</p>
-      <label>Confirm new password<input name="confirm-password" type="password" required autoComplete="new-password" disabled={busy} value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
-      <p className="settings-note"><ShieldCheck size={15} /> Other workspace sessions will be signed out.</p>
-      {error && <p className="chat-error" role="alert">{error}</p>}
-      {saved && <p className="settings-positive" role="status">Password updated. Other workspace sessions were signed out.</p>}
-      <button className="ui-button work-primary" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button>
-    </form>
-  </section>;
+  return <>
+    <div className="settings-actions">
+      <button type="button" className="ui-button settings-secondary" aria-expanded={open} aria-controls={panelId} disabled={busy} onClick={toggle}>
+        <KeyRound size={14} /> Change password
+      </button>
+    </div>
+    <div id={panelId} hidden={!open}>
+      {open && <form className="settings-form settings-password-form" onSubmit={save}>
+        <p>This does not change your Google or OpenAI password.</p>
+        <input type="hidden" name="username" autoComplete="username" value={user.username} />
+        <label>Current password<input name="current-password" type="password" required autoComplete="current-password" disabled={busy} value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} /></label>
+        <label>New password<input name="new-password" type="password" required minLength={8} autoComplete="new-password" aria-describedby={lengthId} disabled={busy} value={newPassword} onChange={e => setNewPassword(e.target.value)} /></label>
+        <p id={lengthId}>Use at least 8 characters.</p>
+        <label>Confirm new password<input name="confirm-password" type="password" required autoComplete="new-password" disabled={busy} value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
+        <p className="settings-note"><ShieldCheck size={15} /> Other workspace sessions will be signed out.</p>
+        {error && <p className="chat-error" role="alert">{error}</p>}
+        {saved && <p className="settings-positive" role="status">Password updated. Other workspace sessions were signed out.</p>}
+        <button type="submit" className="ui-button work-primary" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button>
+      </form>}
+    </div>
+  </>;
 }
 
 export function AuditSettings() {
