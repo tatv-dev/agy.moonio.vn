@@ -1,13 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink, FolderLock, ScrollText, Server, Terminal, UserRound } from 'lucide-react';
+import { ExternalLink, FolderLock, ScrollText, Server, Sparkles, Terminal, UserRound } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
 import { ServerSettings } from './ServerSettings';
+import { SkillsSettings } from './SkillsSettings';
 import type { AllowedRoot, AuthUser } from '../lib/types';
 
 const sections = [
   { id: 'accounts', label: 'Accounts', description: 'Your workspace profile and the provider accounts used by this server.', icon: UserRound, admin: false },
+  { id: 'skills', label: 'Skills', description: 'Reusable instructions you can call in chat with / or @.', icon: Sparkles, admin: false },
   { id: 'server', label: 'Server', description: 'Check provider readiness and manage temporary server caches.', icon: Server, admin: true },
   { id: 'partitions', label: 'Folders', description: 'Server folders available for project operations.', icon: FolderLock, admin: false },
   { id: 'audit', label: 'Audit', description: 'Review activity recorded by AGY Control.', icon: ScrollText, admin: true },
@@ -82,8 +84,8 @@ function AgyAccount() {
   </section>;
 }
 
-export function WorkspaceSettings({ user, roots, initialTab = 'accounts', onCodexChange }: {
-  user: AuthUser; roots: AllowedRoot[]; initialTab?: SettingsTab; onCodexChange: (state: CodexAccountState) => void;
+export function WorkspaceSettings({ user, roots, initialTab = 'accounts', onCodexChange, onSkillsChanged }: {
+  user: AuthUser; roots: AllowedRoot[]; initialTab?: SettingsTab; onCodexChange: (state: CodexAccountState) => void; onSkillsChanged?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const admin = user.role === 'admin';
@@ -103,6 +105,7 @@ export function WorkspaceSettings({ user, roots, initialTab = 'accounts', onCode
         </section>
         {admin && <><AgyAccount /><CodexAccount onChange={onCodexChange} /></>}
       </>}
+      {active.id === 'skills' && <SkillsSettings onChanged={onSkillsChanged} />}
       {active.id === 'server' && admin && <ServerSettings onOpenAccounts={() => setTab('accounts')} />}
       {active.id === 'audit' && admin && <AuditSettings />}
       {active.id === 'partitions' && <section className="settings-card" aria-labelledby="folders-heading">

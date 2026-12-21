@@ -66,6 +66,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const sidebarStack = useRef<HTMLDivElement>(null);
   const [sidebarRequest, requestSidebar] = useState(0);
   const [filesRevision, setFilesRevision] = useState(0);
+  const [skillsRevision, setSkillsRevision] = useState(0);
   const [center, setCenter] = useState<'chat' | 'editor'>('chat');
   const [right, setRight] = useState<RightPane>(null);
   const [historyTarget, setHistoryTarget] = useState<HTMLElement | null>(null);
@@ -318,7 +319,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
       <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
-          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={next => setSessionId(next ?? '')} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={toggleHistory} onCloseHistory={closeHistory} onFilesChanged={() => setFilesRevision(v => v + 1)} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
+          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={next => setSessionId(next ?? '')} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={toggleHistory} onCloseHistory={closeHistory} onFilesChanged={() => setFilesRevision(v => v + 1)} skillsRevision={skillsRevision} onOpenSkills={() => showSettings('skills')} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
@@ -333,7 +334,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
         {inspector && <aside className="ide-right" aria-label="Workspace inspector">
           <header className="ide-pane-bar ide-inspector-bar"><strong>Settings</strong><button type="button" className="ui-button" aria-label="Close inspector" onClick={closeInspector}><X size={16} /></button></header>
           <div className="ide-fill ide-inspector-content">
-            <WorkspaceSettings key={settingsTab} user={user} roots={roots} initialTab={settingsTab} onCodexChange={setCodex} />
+            <WorkspaceSettings key={settingsTab} user={user} roots={roots} initialTab={settingsTab} onCodexChange={setCodex} onSkillsChanged={() => setSkillsRevision(v => v + 1)} />
           </div>
         </aside>}
         {activeProject && terminalProject === activeProject.id && <section className="ide-bottom" data-open={terminalOpen} aria-label="Terminal dock">

@@ -11,6 +11,8 @@ import { getProjectById } from '../projects/routes.js';
 import { acpManager, type AcpEvent, type PromptAttachment } from './acp-bridge.js';
 import { PtySession } from './pty-manager.js';
 import { findCodexSession } from '../codex/provider.js';
+import { getDb } from '../db/index.js';
+import { resolveSkillAttachments } from '../skills/routes.js';
 
 function checkWsOrigin(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
@@ -113,6 +115,11 @@ function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
     return;
   }
 
+  const projectRow = getDb()
+    .prepare('SELECT p.root_path FROM agent_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ?')
+    .get(sessionId) as { root_path: string } | undefined;
+  const projectRoot = projectRow?.root_path;
+
   ws.send(
     JSON.stringify({
       type: 'status',
@@ -163,7 +170,13 @@ function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
       } else if (msg.type === 'prompt' && ((typeof msg.text === 'string' && msg.text.length <= 16000) || Array.isArray(msg.attachments))) {
         const attachments = parseAttachments(msg.attachments);
         const text = typeof msg.text === 'string' ? msg.text : '';
-        await runtime.sendPrompt(text, attachments);
+        const skillAttachments = resolveSkillAttachments(text, projectRoot);
+        const existingNames = new Set(attachments.map((a) => a.name));
+        const mergedAttachments = [
+          ...attachments,
+          ...skillAttachments.filter((s) => !existingNames.has(s.name)),
+        ];
+        await runtime.sendPrompt(text, mergedAttachments);
       } else if (msg.type === 'queue_edit' && typeof msg.id === 'string' && typeof msg.text === 'string' && msg.text.length <= 16000) {
         runtime.editQueuedPrompt(msg.id, msg.text);
       } else if (msg.type === 'queue_delete' && typeof msg.id === 'string') {

@@ -13,6 +13,7 @@ import { registerProjectRoutes } from './projects/routes.js';
 import { registerGithubRoutes } from './projects/github.js';
 import { registerAgentRoutes } from './antigravity/agent-routes.js';
 import { registerSystemRoutes } from './system/routes.js';
+import { registerSkillRoutes } from './skills/routes.js';
 import { registerAgyAuthRoutes, stopAgyAuthProcess } from './antigravity/auth-helper.js';
 import { attachWebSocketServer } from './antigravity/ws-handler.js';
 import { registerCodexRoutes } from './codex/routes.js';
@@ -46,6 +47,7 @@ async function main() {
   await registerAgentRoutes(app);
   await registerAgyAuthRoutes(app);
   await registerSystemRoutes(app);
+  await registerSkillRoutes(app);
   registerCodexRoutes(app);
 
   // Health endpoint (public minimal)

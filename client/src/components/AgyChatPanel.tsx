@@ -8,6 +8,8 @@ import Markdown from 'react-markdown';
 import { api, buildWsUrl } from '../lib/api';
 import { type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
+import { FilePreviewModal } from './FilePreviewModal';
+import { type WorkspaceSkill } from './SkillsSettings';
 import { UnifiedModelMenu, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
 import type { RequestConfirm } from './WorkspaceConfirm';
 import type { AgentMessage, AgentSession, PermissionRequest, Project } from '../lib/types';
@@ -88,7 +90,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage, onQuotaUsage, onOpenAccounts, codexConnected, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged }: {
+export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage, onQuotaUsage, onOpenAccounts, codexConnected, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills }: {
   project: Project;
   onOpenProjects: () => void;
   canViewQuota: boolean;
@@ -104,6 +106,8 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   onToggleHistory: () => void;
   onCloseHistory: () => void;
   onFilesChanged?: () => void;
+  skillsRevision?: number;
+  onOpenSkills?: () => void;
 }) {
   const [quotaRevision, setQuotaRevision] = useState(0);
   const [sessions, setSessions] = useState<AgentSession[]>([]);
@@ -119,6 +123,10 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
   const [editingQueueText, setEditingQueueText] = useState('');
+  const [previewFile, setPreviewFile] = useState<{ path: string; title?: string } | null>(null);
+  const [skills, setSkills] = useState<WorkspaceSkill[]>([]);
+  const [skillTrigger, setSkillTrigger] = useState<{ char: '/' | '@'; query: string; start: number; end: number } | null>(null);
+  const [skillIndex, setSkillIndex] = useState(0);
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [prompt, setPrompt] = useState('');
@@ -201,6 +209,20 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   useEffect(() => {
     localStorage.setItem('agy-exec-mode', executionMode);
   }, [executionMode]);
+
+  useEffect(() => {
+    setPreviewFile(null);
+  }, [project.id]);
+
+  useEffect(() => {
+    let active = true;
+    api<{ skills: WorkspaceSkill[] }>(`/api/skills?projectId=${encodeURIComponent(project.id)}`, { cache: 'no-store' })
+      .then((data) => {
+        if (active) setSkills(data.skills);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [project.id, skillsRevision]);
 
   useEffect(() => {
     let active = true;
@@ -616,6 +638,41 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
     : (effectiveAgyModels?.options.find(m => m.id === activeModelId)?.name ?? 'Antigravity');
   const activeReasoningName = models?.reasoning?.options.find(r => r.id === models.reasoning?.currentId)?.name;
 
+  const matchingSkills = skillTrigger
+    ? skills.filter((s) => {
+        const q = skillTrigger.query.toLowerCase();
+        return !q || s.slug.toLowerCase().includes(q) || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q);
+      })
+    : [];
+
+  function detectSkillTrigger(text: string, caret: number | null) {
+    const pos = caret ?? text.length;
+    const before = text.slice(0, pos);
+    const match = before.match(/(^|\s)([/@])([a-zA-Z0-9_-]*)$/);
+    if (!match) {
+      setSkillTrigger(null);
+      return;
+    }
+    const triggerChar = match[2] as '/' | '@';
+    const query = match[3] ?? '';
+    const start = pos - query.length - 1;
+    setSkillTrigger({ char: triggerChar, query, start, end: pos });
+    setSkillIndex(0);
+  }
+
+  function insertSkill(skill: WorkspaceSkill) {
+    if (!skillTrigger) return;
+    const token = `${skillTrigger.char}${skill.slug} `;
+    const next = `${prompt.slice(0, skillTrigger.start)}${token}${prompt.slice(skillTrigger.end)}`;
+    setPrompt(next);
+    setSkillTrigger(null);
+    const nextCaret = skillTrigger.start + token.length;
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(nextCaret, nextCaret);
+    });
+  }
+
   const liveToolIds = new Set(Object.keys(tools));
   const visibleMessages = liveToolIds.size
     ? messages.filter(item => {
@@ -650,10 +707,10 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
         {isEmpty && <div className="chat-welcome"><div className="chat-mark"><Bot size={26} /></div><h1>What are we building?</h1><p>Ask about your code, review changes, or plan your next step in <strong>{project.name}</strong>.</p><div className="chat-suggestions">{suggestions.map(text => <button type="button" key={text} onClick={() => { setPrompt(text); input.current?.focus(); }}>{text}</button>)}</div></div>}
         {groupedMessages.map(entry => entry.kind === 'tools'
           ? <ToolCallGroup key={entry.key} items={entry.items} />
-          : <Message key={entry.message.id} message={entry.message} providerName={isCodex ? 'Codex' : 'Antigravity'} />)}
+          : <Message key={entry.message.id} message={entry.message} providerName={isCodex ? 'Codex' : 'Antigravity'} projectId={project.id} onPreviewFile={(path, title) => setPreviewFile({ path, title })} />)}
         {activity && <details className="chat-detail"><summary><ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" /><CircleHelp size={14} aria-hidden="true" /><span className="chat-detail-title">Agent activity</span></summary><pre>{activity}</pre></details>}
         {liveTools.length > 0 && <ToolCallGroup items={liveTools} live />}
-        {stream && <Message providerName={isCodex ? 'Codex' : 'Antigravity'} message={{ id: 'stream', role: 'assistant', content: { text: stream }, createdAt: 0 }} />}
+        {stream && <Message providerName={isCodex ? 'Codex' : 'Antigravity'} message={{ id: 'stream', role: 'assistant', content: { text: stream }, createdAt: 0 }} projectId={project.id} onPreviewFile={(path, title) => setPreviewFile({ path, title })} />}
         {running && !stream && <p className="chat-working" role="status">Agent is working…</p>}
         {permissions.map(item => <div key={item.rpcId} className="chat-permission"><strong><ShieldAlert size={16} /> Permission required</strong><p>{item.toolCall?.title ?? item.toolCall?.kind ?? 'The agent requested permission to use a tool.'}</p><div className="chat-permission-actions">{(item.options ?? []).map(option => <button type="button" key={option.optionId} className="ui-button" onClick={() => respond(item, option.optionId)}>{option.name}</button>)}<button type="button" className="ui-button" onClick={() => respond(item, null)}>Deny</button></div></div>)}
       </div>
@@ -746,6 +803,39 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
       >
+        {skillTrigger && (
+          <div className="composer-skill-menu" role="listbox" aria-label="Workspace skills">
+            <header className="composer-skill-header">
+              <span>Skills ({skillTrigger.char})</span>
+              {onOpenSkills && (
+                <button type="button" className="ui-button" onClick={() => { setSkillTrigger(null); onOpenSkills(); }}>
+                  Manage skills
+                </button>
+              )}
+            </header>
+            {matchingSkills.length === 0 ? (
+              <p className="composer-skill-empty">No matching skills. Create one in Settings → Skills.</p>
+            ) : (
+              <div className="composer-skill-list">
+                {matchingSkills.slice(0, 8).map((skill, idx) => (
+                  <button
+                    key={skill.id}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === skillIndex}
+                    className="composer-skill-item"
+                    onMouseDown={(e) => { e.preventDefault(); insertSkill(skill); }}
+                  >
+                    <code>{skillTrigger.char}{skill.slug}</code>
+                    <span className="composer-skill-name">{skill.name}</span>
+                    {skill.description && <small className="composer-skill-desc">{skill.description}</small>}
+                    {skill.source === 'project' && <span className="composer-skill-badge">project</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {attachments.length > 0 && (
           <div className="composer-attachments" aria-label="Attached files">
             {attachments.map(att => (
@@ -771,13 +861,41 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
         <textarea
           aria-label={isCodex ? 'Message Codex' : 'Message Antigravity'}
           ref={input}
-          placeholder={running ? 'Queue next message…' : (isCodex ? 'Message Codex…' : 'Message Antigravity…')}
+          placeholder={running ? 'Queue next message…' : (isCodex ? 'Message Codex…' : 'Message Antigravity… (type / or @ for skills)')}
           rows={2}
           value={prompt}
           maxLength={16000}
           onPaste={handlePaste}
-          onChange={e => setPrompt(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) { e.preventDefault(); submit(e); } }}
+          onChange={e => {
+            setPrompt(e.target.value);
+            detectSkillTrigger(e.target.value, e.target.selectionStart);
+          }}
+          onKeyUp={e => detectSkillTrigger(e.currentTarget.value, e.currentTarget.selectionStart)}
+          onKeyDown={e => {
+            if (skillTrigger && matchingSkills.length > 0) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setSkillIndex((i) => (i + 1) % matchingSkills.length);
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setSkillIndex((i) => (i - 1 + matchingSkills.length) % matchingSkills.length);
+                return;
+              }
+              if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                insertSkill(matchingSkills[Math.min(skillIndex, matchingSkills.length - 1)]);
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setSkillTrigger(null);
+                return;
+              }
+            }
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) { e.preventDefault(); submit(e); }
+          }}
         />
         <div className="composer-bar">
           <div className="composer-controls">
@@ -887,7 +1005,7 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
           </div>
           <div className="composer-submit-actions">
             {running && (
-              <button type="button" className="chat-stop" aria-label="Stop agent" title="Stop current run" onClick={() => send({ type: 'cancel' })}><Square size={15} /></button>
+              <button type="button" className="chat-stop" aria-label="Stop agent" title="Stop current run" onClick={() => send({ type: 'cancel' })}><Square size={12} fill="currentColor" /></button>
             )}
             <button
               type="submit"
@@ -903,6 +1021,14 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
       </form>
       <div className="composer-caption"><button type="button" onClick={onOpenProjects}>Project: {project.name}</button><span>{changing ? 'Applying settings…' : 'Shift + Enter for a new line'}</span></div>
     </footer>
+    {previewFile && (
+      <FilePreviewModal
+        projectId={project.id}
+        filePath={previewFile.path}
+        title={previewFile.title}
+        onClose={() => setPreviewFile(null)}
+      />
+    )}
   </section>;
 
   function respond(item: PermissionRequest, optionId: string | null) {
@@ -986,7 +1112,32 @@ function ToolCallGroup({ items, live = false }: { items: ToolItem[]; live?: bool
   </details>;
 }
 
-function Message({ message, providerName = 'Antigravity' }: { message: AgentMessage; providerName?: string }) {
+function safeUrlTransform(url: string): string {
+  const trimmed = url.trim();
+  if (/^(https?:|mailto:|file:|#|\/|\.\.?\/)/i.test(trimmed)) return trimmed;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return '';
+  return trimmed;
+}
+
+function isLocalPreviewHref(href: string | undefined): href is string {
+  if (!href) return false;
+  const trimmed = href.trim();
+  if (!trimmed || trimmed.startsWith('#')) return false;
+  if (/^(https?:|mailto:)/i.test(trimmed)) return false;
+  return /^file:\/\//i.test(trimmed) || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+}
+
+function Message({
+  message,
+  providerName = 'Antigravity',
+  projectId,
+  onPreviewFile,
+}: {
+  message: AgentMessage;
+  providerName?: string;
+  projectId?: string;
+  onPreviewFile?: (path: string, title?: string) => void;
+}) {
   if (message.role === 'tool') return <ToolCallRow item={{ id: message.id, content: message.content }} />;
   if (message.role === 'system') return <p className="chat-error">{String(message.content.error ?? message.content.text ?? 'Agent notice')}</p>;
   const text = String(message.content.text ?? '');
@@ -1014,7 +1165,49 @@ function Message({ message, providerName = 'Antigravity' }: { message: AgentMess
         {text && <div className="chat-user-text">{text}</div>}
       </>
     ) : (
-      <div className="chat-markdown"><Markdown skipHtml components={{ img: () => null }}>{text}</Markdown></div>
+      <div className="chat-markdown">
+        <Markdown
+          skipHtml
+          urlTransform={safeUrlTransform}
+          components={{
+            a: ({ href, children }) => {
+              if (isLocalPreviewHref(href) && onPreviewFile) {
+                const title = typeof children === 'string' ? children : undefined;
+                return (
+                  <button
+                    type="button"
+                    className="chat-file-link"
+                    onClick={() => onPreviewFile(href, title)}
+                  >
+                    {children}
+                  </button>
+                );
+              }
+              return (
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  {children}
+                </a>
+              );
+            },
+            img: ({ src, alt }) => {
+              if (!src || !projectId || !isLocalPreviewHref(src)) return null;
+              const rawUrl = `/api/projects/${encodeURIComponent(projectId)}/preview?path=${encodeURIComponent(src)}&raw=1`;
+              return (
+                <button
+                  type="button"
+                  className="chat-inline-image-btn"
+                  title={alt || src}
+                  onClick={() => onPreviewFile?.(src, alt)}
+                >
+                  <img src={rawUrl} alt={alt || 'Preview'} loading="lazy" />
+                </button>
+              );
+            },
+          }}
+        >
+          {text}
+        </Markdown>
+      </div>
     )}
     {typeof message.content.thought === 'string' && message.content.thought && <details className="chat-detail"><summary><ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" /><CircleHelp size={13} aria-hidden="true" /><span className="chat-detail-title">Agent activity</span></summary><pre>{message.content.thought}</pre></details>}
   </article>;

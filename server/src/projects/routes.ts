@@ -1,8 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { browseProjectFolders, requireProjectParent } from './project-browser.js';
 import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
@@ -11,6 +14,7 @@ import {
   assertPathInAllowedRoots,
   assertPathInProject,
   getAllowedRoots,
+  isWithinBase,
   PathAccessError,
   toProjectRelative,
 } from './fs-safe.js';
@@ -39,6 +43,91 @@ const NewProjectFolderSchema = z.object({
   parentPath: z.string().min(1).max(1024),
   name: z.string().trim().min(1).max(80),
 }).strict();
+
+const PREVIEW_IMAGE_MIMES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.avif': 'image/avif',
+};
+
+const PREVIEW_SAFE_TMP_EXTS = new Set([
+  ...Object.keys(PREVIEW_IMAGE_MIMES),
+  '.md', '.markdown', '.txt', '.json', '.csv', '.log', '.pdf', '.html',
+]);
+
+function resolvePreviewFile(projectRoot: string, rawInput: string): string {
+  const realProjectRoot = assertPathInAllowedRoots(projectRoot);
+  const withoutHash = rawInput.split('#')[0]?.trim() ?? '';
+  if (!withoutHash || withoutHash.includes('\0')) {
+    throw new PathAccessError('Invalid file path', 400);
+  }
+
+  let candidate = withoutHash;
+  if (/^file:\/\//i.test(withoutHash)) {
+    try {
+      candidate = fileURLToPath(withoutHash);
+    } catch {
+      candidate = decodeURIComponent(withoutHash.replace(/^file:\/\//i, ''));
+      if (/^\/[A-Za-z]:/.test(candidate)) candidate = candidate.slice(1);
+    }
+  }
+
+  const absCandidate = path.isAbsolute(candidate)
+    ? path.resolve(candidate)
+    : path.resolve(realProjectRoot, candidate);
+
+  let resolved: string;
+  try {
+    resolved = fs.realpathSync(absCandidate);
+  } catch {
+    throw new PathAccessError('File not found', 404);
+  }
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+    throw new PathAccessError('File not found', 404);
+  }
+
+  if (isWithinBase(resolved, realProjectRoot)) {
+    return resolved;
+  }
+
+  const artifactRoots = new Set<string>();
+  for (const base of [
+    path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
+    path.resolve(path.dirname(config.dbPath), '..', '.gemini', 'antigravity', 'brain'),
+    process.env.HOME ? path.join(process.env.HOME, '.gemini', 'antigravity', 'brain') : '',
+  ]) {
+    if (!base) continue;
+    try {
+      if (fs.existsSync(base)) artifactRoots.add(fs.realpathSync(base));
+    } catch {
+      // Ignore inaccessible artifact root
+    }
+  }
+
+  for (const root of artifactRoots) {
+    if (isWithinBase(resolved, root)) {
+      return resolved;
+    }
+  }
+
+  try {
+    const realTmp = fs.realpathSync(os.tmpdir());
+    const name = path.basename(resolved);
+    const ext = path.extname(name).toLowerCase();
+    if (isWithinBase(resolved, realTmp) && !name.startsWith('.') && PREVIEW_SAFE_TMP_EXTS.has(ext)) {
+      return resolved;
+    }
+  } catch {
+    // Ignore tmpdir resolution error
+  }
+
+  throw new PathAccessError('Access denied: file is outside previewable locations', 403);
+}
 
 const WriteFileSchema = z.object({
   path: z.string().trim().min(1).max(1024),
@@ -301,6 +390,64 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
         content: buf.toString('utf8'),
         size: stat.size,
       };
+    } catch (err) {
+      return handlePathError(err, reply);
+    }
+  });
+
+  app.get('/api/projects/:id/preview', { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { path: filePath, raw } = req.query as { path?: string; raw?: string };
+    if (!filePath) return reply.code(400).send({ error: 'File path is required' });
+
+    const project = getProjectById(id);
+    if (!project) return reply.code(404).send({ error: 'Project not found' });
+
+    try {
+      const resolved = resolvePreviewFile(project.root_path, filePath);
+      const stat = fs.statSync(resolved);
+      const name = path.basename(resolved);
+      const ext = path.extname(name).toLowerCase();
+      const imageMime = PREVIEW_IMAGE_MIMES[ext];
+      const isMarkdown = ext === '.md' || ext === '.markdown';
+      const rawUrl = `/api/projects/${encodeURIComponent(id)}/preview?path=${encodeURIComponent(filePath)}&raw=1`;
+
+      if (raw === '1') {
+        if (stat.size > 15 * 1024 * 1024) {
+          return reply.code(413).send({ error: 'File exceeds 15MB preview limit' });
+        }
+        const mimeType = imageMime ?? (ext === '.pdf' ? 'application/pdf' : 'text/plain; charset=utf-8');
+        reply.header('Content-Type', mimeType);
+        reply.header('Content-Disposition', 'inline');
+        reply.header('X-Content-Type-Options', 'nosniff');
+        reply.header('Cache-Control', 'private, max-age=60');
+        if (ext === '.svg') {
+          reply.header('Content-Security-Policy', 'sandbox');
+        }
+        return reply.send(fs.readFileSync(resolved));
+      }
+
+      if (imageMime) {
+        return { name, path: resolved, kind: 'image', mimeType: imageMime, size: stat.size, rawUrl };
+      }
+
+      if (stat.size <= 512 * 1024) {
+        const buf = fs.readFileSync(resolved);
+        const sample = buf.subarray(0, Math.min(buf.length, 4096));
+        if (!sample.includes(0)) {
+          return {
+            name,
+            path: resolved,
+            kind: isMarkdown ? 'markdown' : 'text',
+            mimeType: isMarkdown ? 'text/markdown' : 'text/plain',
+            size: stat.size,
+            content: buf.toString('utf8'),
+            rawUrl,
+          };
+        }
+      }
+
+      return { name, path: resolved, kind: 'unsupported', mimeType: 'application/octet-stream', size: stat.size, rawUrl };
     } catch (err) {
       return handlePathError(err, reply);
     }
