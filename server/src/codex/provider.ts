@@ -4,7 +4,7 @@ import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { CodexRpc, object, type RpcObject } from './rpc.js';
-import type { ExecutionMode, PromptAttachment } from '../antigravity/acp-bridge.js';
+import type { ExecutionMode, PromptAttachment, QueueItemView, QueuedPrompt } from '../antigravity/acp-bridge.js';
 
 const enabled = () => Boolean(config.codex.bin && config.codex.owner);
 type Profile = { account_key: string; identity: string };
@@ -145,16 +145,42 @@ export class CodexSession extends EventEmitter {
   private emittedBytes = 0;
   private stopping = false;
   private cancelRequested = false;
+  private activePrompt: QueuedPrompt | null = null;
+  private queue: QueuedPrompt[] = [];
 
   constructor(private id: string, private root: string) { super(); }
   getStatus() { return active === this ? 'running' : 'idle'; }
+  getQueueView(): QueueItemView[] {
+    const items: QueueItemView[] = [];
+    if (this.activePrompt) {
+      items.push({
+        id: this.activePrompt.id,
+        text: this.activePrompt.text,
+        attachmentNames: this.activePrompt.attachments.map((a) => a.name),
+        status: 'running',
+        createdAt: this.activePrompt.createdAt,
+      });
+    }
+    for (const item of this.queue) {
+      items.push({
+        id: item.id,
+        text: item.text,
+        attachmentNames: item.attachments.map((a) => a.name),
+        status: 'pending',
+        createdAt: item.createdAt,
+      });
+    }
+    return items;
+  }
+  private emitQueueUpdate() { this.event('queue_update', { items: this.getQueueView() }); }
   getSnapshot() {
-    if (active !== this) return null;
+    if (active !== this && !this.activePrompt && this.queue.length === 0) return null;
     return {
       stream: [...this.response.values()].join('\n\n'),
       thought: '',
       tools: {},
       permissions: [],
+      queue: this.getQueueView(),
     };
   }
   private event(type: string, payload: RpcObject) { if (!this.stopping) this.emit('event', { type, sessionId: this.id, payload }); }
@@ -214,9 +240,59 @@ export class CodexSession extends EventEmitter {
   async sendPrompt(text: string, attachments: PromptAttachment[] = []) {
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0) || this.stopping) return;
+    if (active === this) {
+      if (this.queue.length >= 20) { this.event('error', { message: 'Queue limit reached (20 messages).' }); return; }
+      this.queue.push({ id: crypto.randomUUID(), text: trimmed, attachments, createdAt: Date.now() });
+      this.emitQueueUpdate();
+      return;
+    }
     if (active || changing || login) { this.event('error', { message: 'Another Codex operation is running.' }); return; }
+    await this.startTurn({ id: crypto.randomUUID(), text: trimmed, attachments, createdAt: Date.now() }, false);
+  }
+
+  editQueuedPrompt(id: string, newText: string) {
+    const trimmed = newText.trim();
+    if (this.stopping) return;
+    const pending = this.queue.find((item) => item.id === id);
+    if (pending) {
+      if (!trimmed && pending.attachments.length === 0) return;
+      pending.text = trimmed;
+      this.emitQueueUpdate();
+      return;
+    }
+    if (this.activePrompt && this.activePrompt.id === id) {
+      if (!trimmed && this.activePrompt.attachments.length === 0) return;
+      this.queue.unshift({
+        id: crypto.randomUUID(),
+        text: trimmed,
+        attachments: this.activePrompt.attachments,
+        createdAt: Date.now(),
+      });
+      this.emitQueueUpdate();
+      this.cancel();
+    }
+  }
+
+  deleteQueuedPrompt(id: string) {
+    if (this.stopping) return;
+    const idx = this.queue.findIndex((item) => item.id === id);
+    if (idx !== -1) {
+      this.queue.splice(idx, 1);
+      this.emitQueueUpdate();
+      return;
+    }
+    if (this.activePrompt && this.activePrompt.id === id) {
+      this.cancel();
+    }
+  }
+
+  private async startTurn(entry: QueuedPrompt, fromQueue: boolean) {
+    const { text: trimmed, attachments } = entry;
     active = this;
+    this.activePrompt = entry;
     this.turn = null; this.cancelRequested = false; this.response.clear(); this.emittedBytes = 0;
+    this.emitQueueUpdate();
+    if (fromQueue) this.event('status', { status: 'running', mode: this.mode, fromQueue: true });
     this.turnTimer = setTimeout(() => { if (active === this) { this.event('error', { message: 'Codex turn timed out.' }); stopCodex(); } }, 8 * 60_000);
     this.turnTimer.unref();
     try {
@@ -296,9 +372,19 @@ export class CodexSession extends EventEmitter {
     clearTimeout(this.turnTimer);
     active = undefined;
     this.turn = null;
+    this.activePrompt = null;
     if (save && !this.stopping && this.response.size) this.save('assistant', [...this.response.values()].join('\n\n'));
     this.response.clear();
+    this.emitQueueUpdate();
     this.event('turn_complete', {});
+    if (!this.stopping && this.queue.length > 0 && !changing && !login) {
+      const next = this.queue.shift()!;
+      setImmediate(() => {
+        if (!this.stopping && !active && !changing && !login) {
+          void this.startTurn(next, true);
+        }
+      });
+    }
   }
 
   cancel() {

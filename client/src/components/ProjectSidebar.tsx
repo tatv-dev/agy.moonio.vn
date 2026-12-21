@@ -10,7 +10,6 @@ import {
   FolderOpen,
   FolderPlus,
   Plus,
-  RefreshCw,
   Trash2,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
@@ -290,7 +289,6 @@ export function ProjectSidebar({
           <button className="ui-button" type="button" aria-label="New file" title="New file" disabled={creating} onClick={() => showCreation('file')}><FilePlus size={15} /></button>
           <button className="ui-button" type="button" aria-label="New folder" title="New folder" disabled={creating} onClick={() => showCreation('dir')}><FolderPlus size={15} /></button>
           <button className="ui-button" type="button" aria-label={showHidden ? 'Hide hidden files' : 'Show hidden files'} title={showHidden ? 'Hide hidden files' : 'Show hidden files'} aria-pressed={showHidden} onClick={toggleShowHidden}>{showHidden ? <Eye size={15} /> : <EyeOff size={15} />}</button>
-          <button className="ui-button" type="button" aria-label="Refresh files" title="Refresh files" onClick={() => void refreshExpanded(false, true)}><RefreshCw size={15} /></button>
         </div></header>
         {creation && <form className="ide-create-entry" onSubmit={handleCreateEntry} onKeyDown={event => { if (event.key === 'Escape' && !creating) setCreation(null); }}>
           <label htmlFor="new-project-entry">New {creation === 'file' ? 'file' : 'folder'}</label>

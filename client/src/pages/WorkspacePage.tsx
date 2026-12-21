@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Bot, ChevronDown, ChevronRight, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeft, PanelRight, Settings, Sun, Terminal, X } from 'lucide-react';
+import { Bot, ChevronDown, ChevronRight, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeft, PanelRight, Server, Settings, Sun, Terminal, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AllowedRoot, AuthUser, OpenTab, Project, SystemStatus } from '../lib/types';
 import { ProjectSidebar } from '../components/ProjectSidebar';
+import { ProjectServicesPanel } from '../components/ProjectServicesPanel';
 import { SidebarSplitter, clamp } from '../components/SidebarSplitter';
 import { AgyChatPanel } from '../components/AgyChatPanel';
 import type { AgyQuotaUsage } from '../components/AgyQuota';
@@ -18,8 +19,8 @@ const compactViews = [
   { id: 'chat', label: 'Chat', Icon: Bot }, { id: 'editor', label: 'Editor', Icon: FileCode2 },
   { id: 'terminal', label: 'Terminal', Icon: Terminal },
 ] as const;
-type View = typeof compactViews[number]['id'] | 'inspector' | 'history';
-type RightPane = 'chat' | 'settings' | 'history' | null;
+type View = typeof compactViews[number]['id'] | 'inspector' | 'history' | 'services';
+type RightPane = 'chat' | 'settings' | 'history' | 'services' | null;
 type Diff = { path: string; original: string; modified: string; context?: string };
 const minSidebarWidth = 244;
 const maxSidebarWidth = () => Math.max(minSidebarWidth, Math.min(560, Math.floor(window.innerWidth * 0.43)));
@@ -84,6 +85,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const admin = user.role === 'admin';
   const inspector = right === 'settings';
   const historyOpen = right === 'history' && Boolean(activeProject);
+  const servicesOpen = right === 'services' && Boolean(activeProject) && admin;
   const chatDocked = center === 'editor' && right === 'chat';
 
   useEffect(() => {
@@ -136,11 +138,11 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     scope.current = projectId;
     if (projectId) localStorage.setItem('agy-project', projectId);
     setCenter('chat');
-    setRight(prev => prev === 'chat' || prev === 'history' ? null : prev);
+    setRight(prev => prev === 'chat' || prev === 'history' || prev === 'services' ? null : prev);
     setTerminalOpen(false); setTerminalProject(null); setTabs([]); setActiveTab(null); setDiff(null);
     setConfirmation(null);
     saving.current = null; setSavingPath(undefined);
-    setCompactView(prev => prev === 'editor' || prev === 'terminal' || prev === 'history' ? 'chat' : prev === 'git' && !projectId ? 'explorer' : prev);
+    setCompactView(prev => prev === 'editor' || prev === 'terminal' || prev === 'history' || prev === 'services' ? 'chat' : prev === 'git' && !projectId ? 'explorer' : prev);
   }, [projectId]);
 
   function requestConfirm(action: ConfirmAction) {
@@ -204,6 +206,16 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   function toggleHistory() {
     if (historyOpen) closeHistory();
     else { setRight('history'); setCompactView('history'); }
+  }
+
+  function closeServices() {
+    setRight(center === 'editor' ? 'chat' : null);
+    setCompactView(prev => prev === 'services' ? center : prev);
+  }
+
+  function toggleServices() {
+    if (servicesOpen) closeServices();
+    else { setRight('services'); setCompactView('services'); }
   }
 
   function showSettings(tab?: SettingsTab) {
@@ -298,13 +310,13 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
             <SidebarSplitter axis="y" controls="workspace-explorer" label="Resize Explorer and Git panes" min={25} max={75} step={5} value={fileShare} scale={() => 100 / Math.max(1, (sidebarStack.current?.clientHeight ?? 0) - 7)} onChange={setFileShare} />
             <section className="workspace-sidebar-pane workspace-git-pane" aria-label="Source control">
               <header className="ide-pane-bar"><strong>Source Control</strong><button type="button" className="ui-button" aria-label="Hide source control" title="Hide source control" onClick={toggleGit}><ChevronDown size={15} /></button></header>
-              <div className="ide-fill"><Suspense fallback={<p className="work-loading">Loading source control…</p>}><GitPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenDiff={(path, original, modified, context) => { setDiff({ path, original, modified, context }); setCenter('editor'); setCompactView('editor'); }} /></Suspense></div>
+              <div className="ide-fill"><Suspense fallback={<p className="work-loading">Loading source control…</p>}><GitPanel key={activeProject.id} project={activeProject} refreshTrigger={filesRevision} requestConfirm={requestConfirm} onOpenDiff={(path, original, modified, context) => { setDiff({ path, original, modified, context }); setCenter('editor'); setCompactView('editor'); }} /></Suspense></div>
             </section>
           </>}
         </div>
       </aside>
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
-      <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
+      <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
           {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={next => setSessionId(next ?? '')} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={toggleHistory} onCloseHistory={closeHistory} onFilesChanged={() => setFilesRevision(v => v + 1)} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
@@ -312,6 +324,12 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
         </section>}
         {historyOpen && <aside id="conversation-history" className="ide-right ide-history" aria-label="Conversation history" ref={setHistoryTarget} />}
+        {servicesOpen && activeProject && <aside id="project-services" className="ide-right ide-services" aria-label="Project services">
+          <header className="ide-pane-bar"><strong>Services</strong><button type="button" className="ui-button" aria-label="Close services" onClick={closeServices}><X size={16} /></button></header>
+          <div className="ide-fill ide-inspector-content">
+            <ProjectServicesPanel project={activeProject} />
+          </div>
+        </aside>}
         {inspector && <aside className="ide-right" aria-label="Workspace inspector">
           <header className="ide-pane-bar ide-inspector-bar"><strong>Settings</strong><button type="button" className="ui-button" aria-label="Close inspector" onClick={closeInspector}><X size={16} /></button></header>
           <div className="ide-fill ide-inspector-content">
@@ -328,7 +346,10 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     <footer className="ide-status ide-desktop" aria-label="Workspace status">
       <span><FolderOpen size={12} /> {activeProject?.name ?? 'No open project'}</span>
       {tabs.some(tab => tab.content !== tab.savedContent) && <span className="ide-unsaved">Unsaved changes</span>}
-      <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={terminalOpen} onClick={() => terminalOpen ? closeTerminal() : openTerminal()}><Terminal size={13} /> {terminalOpen ? 'Hide terminal' : 'Show terminal'}</button>
+      <div className="ide-status-actions">
+        {admin && <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={servicesOpen} title="Inspect Nginx, Supervisor, and Systemd configs for this project" onClick={toggleServices}><Server size={13} /> Services</button>}
+        <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={terminalOpen} onClick={() => terminalOpen ? closeTerminal() : openTerminal()}><Terminal size={13} /> {terminalOpen ? 'Hide terminal' : 'Show terminal'}</button>
+      </div>
     </footer>
     <nav className="ide-compact-nav" aria-label="Workspace views">
       {compactViews.map(({ id, label, Icon }) => <button key={id} type="button" className="ui-button" aria-pressed={compactView === id} disabled={!activeProject && id !== 'explorer' && id !== 'chat'} onClick={() => navigate(id)}><Icon size={16} /><span>{label}</span></button>)}

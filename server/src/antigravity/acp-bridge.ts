@@ -17,6 +17,21 @@ export interface PromptAttachment {
   size: number;
 }
 
+export interface QueuedPrompt {
+  id: string;
+  text: string;
+  attachments: PromptAttachment[];
+  createdAt: number;
+}
+
+export interface QueueItemView {
+  id: string;
+  text: string;
+  attachmentNames: string[];
+  status: 'running' | 'pending';
+  createdAt: number;
+}
+
 export interface AcpEvent {
   type:
     | 'status'
@@ -29,6 +44,7 @@ export interface AcpEvent {
     | 'tool_call_update'
     | 'permission_request'
     | 'turn_snapshot'
+    | 'queue_update'
     | 'turn_complete'
     | 'error'
     | 'stderr';
@@ -61,6 +77,8 @@ class AcpSessionRuntime extends EventEmitter {
   private activeThoughtText = '';
   private activeTools = new Map<string, Record<string, unknown>>();
   private pendingPermissions = new Map<number | string, Record<string, unknown>>();
+  private activePrompt: QueuedPrompt | null = null;
+  private queue: QueuedPrompt[] = [];
 
   constructor(sessionId: string, projectRoot: string, mode: AgentMode) {
     super();
@@ -73,20 +91,51 @@ class AcpSessionRuntime extends EventEmitter {
     return this.status;
   }
 
+  getQueueView(): QueueItemView[] {
+    const items: QueueItemView[] = [];
+    if (this.activePrompt) {
+      items.push({
+        id: this.activePrompt.id,
+        text: this.activePrompt.text,
+        attachmentNames: this.activePrompt.attachments.map((a) => a.name),
+        status: 'running',
+        createdAt: this.activePrompt.createdAt,
+      });
+    }
+    for (const item of this.queue) {
+      items.push({
+        id: item.id,
+        text: item.text,
+        attachmentNames: item.attachments.map((a) => a.name),
+        status: 'pending',
+        createdAt: item.createdAt,
+      });
+    }
+    return items;
+  }
+
+  private emitQueueUpdate(): void {
+    this.emitEvent('queue_update', { items: this.getQueueView() });
+  }
+
   getSnapshot(): {
     stream: string;
     thought: string;
     tools: Record<string, Record<string, unknown>>;
     permissions: Array<Record<string, unknown>>;
     executionMode: ExecutionMode;
+    queue: QueueItemView[];
   } | null {
-    if (this.status !== 'running' && this.pendingPermissions.size === 0) return null;
+    if (this.status !== 'running' && this.pendingPermissions.size === 0 && !this.activePrompt && this.queue.length === 0) {
+      return null;
+    }
     return {
       stream: this.activeAssistantText,
       thought: this.activeThoughtText,
       tools: Object.fromEntries(this.activeTools.entries()),
       permissions: [...this.pendingPermissions.values()],
       executionMode: this.executionMode,
+      queue: this.getQueueView(),
     };
   }
 
@@ -412,22 +461,87 @@ class AcpSessionRuntime extends EventEmitter {
   async sendPrompt(text: string, attachments: PromptAttachment[] = []): Promise<void> {
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0) || this.disposed) return;
-    if (this.turnActive || this.selectionChanging) {
+    if (this.selectionChanging) {
       this.emitEvent('error', { message: 'Wait for the current action before sending another message.' });
       return;
     }
+    if (this.turnActive) {
+      if (this.queue.length >= 20) {
+        this.emitEvent('error', { message: 'Queue limit reached (20 messages).' });
+        return;
+      }
+      this.queue.push({ id: crypto.randomUUID(), text: trimmed, attachments, createdAt: Date.now() });
+      this.emitQueueUpdate();
+      return;
+    }
+    await this.executePrompt({ id: crypto.randomUUID(), text: trimmed, attachments, createdAt: Date.now() }, false);
+  }
+
+  editQueuedPrompt(id: string, newText: string): void {
+    const trimmed = newText.trim();
+    if (this.disposed) return;
+    const pending = this.queue.find((item) => item.id === id);
+    if (pending) {
+      if (!trimmed && pending.attachments.length === 0) return;
+      pending.text = trimmed;
+      this.emitQueueUpdate();
+      return;
+    }
+    if (this.activePrompt && this.activePrompt.id === id) {
+      if (!trimmed && this.activePrompt.attachments.length === 0) return;
+      this.queue.unshift({
+        id: crypto.randomUUID(),
+        text: trimmed,
+        attachments: this.activePrompt.attachments,
+        createdAt: Date.now(),
+      });
+      this.emitQueueUpdate();
+      this.cancel();
+    }
+  }
+
+  deleteQueuedPrompt(id: string): void {
+    if (this.disposed) return;
+    const idx = this.queue.findIndex((item) => item.id === id);
+    if (idx !== -1) {
+      this.queue.splice(idx, 1);
+      this.emitQueueUpdate();
+      return;
+    }
+    if (this.activePrompt && this.activePrompt.id === id) {
+      this.cancel();
+    }
+  }
+
+  private async executePrompt(entry: QueuedPrompt, fromQueue: boolean): Promise<void> {
     this.turnActive = true;
+    this.activePrompt = entry;
+    this.emitQueueUpdate();
     try {
-      await this.runPrompt(trimmed, attachments);
+      await this.runPrompt(entry.text, entry.attachments, fromQueue);
     } catch (err) {
       if (!this.disposed) {
         this.updateDbStatus('idle');
         this.emitEvent('error', { message: err instanceof Error ? err.message : 'Agent request failed.' });
       }
-    } finally { this.turnActive = false; }
+    } finally {
+      this.turnActive = false;
+      if (this.activePrompt) {
+        this.activePrompt = null;
+        this.emitQueueUpdate();
+      }
+      if (!this.disposed && this.queue.length > 0 && !this.selectionChanging) {
+        const next = this.queue.shift()!;
+        setImmediate(() => {
+          if (!this.disposed && !this.turnActive) {
+            void this.executePrompt(next, true);
+          }
+        });
+      }
+    }
   }
 
-  private async runPrompt(trimmed: string, attachments: PromptAttachment[]): Promise<void> {
+  private async runPrompt(trimmed: string, attachments: PromptAttachment[], fromQueue = false): Promise<void> {
     this.persistMessage('user', {
       text: trimmed,
       ...(attachments.length
@@ -435,6 +549,9 @@ class AcpSessionRuntime extends EventEmitter {
         : {}),
     });
     this.clearActiveTurn();
+    if (fromQueue) {
+      this.emitEvent('status', { status: 'running', mode: this.mode, fromQueue: true });
+    }
 
     if (this.mode === 'headless') {
       const headlessText = [
@@ -495,6 +612,8 @@ class AcpSessionRuntime extends EventEmitter {
         });
       }
       this.clearActiveTurn();
+      this.activePrompt = null;
+      this.emitQueueUpdate();
       this.updateDbStatus('idle');
       this.emitEvent('turn_complete', { result });
     } catch (err) {
@@ -566,6 +685,8 @@ class AcpSessionRuntime extends EventEmitter {
           this.persistMessage('assistant', { text: this.activeAssistantText });
         }
         this.clearActiveTurn();
+        this.activePrompt = null;
+        this.emitQueueUpdate();
         this.updateDbStatus('idle');
         this.emitEvent('turn_complete', {});
         resolve();

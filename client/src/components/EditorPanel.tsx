@@ -115,12 +115,13 @@ type FileEditorProps = {
   saving: boolean;
   saveBusy: boolean;
   wrap: boolean;
+  isNarrow: boolean;
   onToggleWrap: () => void;
   onChange: EditorPanelProps['onChangeContent'];
   onSave: () => void;
 };
 
-function FileEditor({ tab, tabs, theme, hidden, saving, saveBusy, wrap, onToggleWrap, onChange, onSave }: FileEditorProps) {
+function FileEditor({ tab, tabs, theme, hidden, saving, saveBusy, wrap, isNarrow, onToggleWrap, onChange, onSave }: FileEditorProps) {
   const [instance, setInstance] = useState<editor.IStandaloneCodeEditor | null>(null);
   const [info, setInfo] = useState(emptyEditorInfo);
   const modelScope = useId();
@@ -209,10 +210,16 @@ function FileEditor({ tab, tabs, theme, hidden, saving, saveBusy, wrap, onToggle
       </div>
     </div>
     <div className="agy-editor-monaco">
-      <Editor path={path} value={tab.content} language={language} theme={theme}
+      <Editor width="100%" height="100%" path={path} value={tab.content} language={language} theme={theme}
         keepCurrentModel saveViewState={false} beforeMount={definePanelThemes} onMount={setInstance}
         onChange={value => onChange(tab.path, value ?? '')}
-        options={{ ...editorOptions, wordWrap: wrap ? 'on' : 'off', tabSize: 2, ariaLabel: `Editor for ${tab.path}` }}
+        options={{
+          ...editorOptions,
+          ...(isNarrow ? { fontSize: 12, lineHeight: 19, glyphMargin: false, folding: false, lineDecorationsWidth: 4, lineNumbersMinChars: 2 } : {}),
+          wordWrap: wrap ? 'on' : 'off',
+          tabSize: 2,
+          ariaLabel: `Editor for ${tab.path}`,
+        }}
         loading={<span className="agy-editor-loading">Loading editor…</span>}
       />
     </div>
@@ -226,10 +233,10 @@ function FileEditor({ tab, tabs, theme, hidden, saving, saveBusy, wrap, onToggle
   </div>;
 }
 
-function FileDiff({ diff, theme, onClose }: { diff: Diff; theme: string; onClose: () => void }) {
+function FileDiff({ diff, theme, isNarrow, onClose }: { diff: Diff; theme: string; isNarrow: boolean; onClose: () => void }) {
   const [instance, setInstance] = useState<editor.IStandaloneDiffEditor | null>(null);
   const [stats, setStats] = useState<{ hunks: number; added: number; removed: number } | null>(null);
-  const [split, setSplit] = useState(true);
+  const [split, setSplit] = useState(() => !window.matchMedia('(max-width: 767px)').matches);
   const [collapse, setCollapse] = useState(false);
 
   useEffect(() => {
@@ -271,9 +278,11 @@ function FileDiff({ diff, theme, onClose }: { diff: Diff; theme: string; onClose
       <span className="agy-editor-readonly"><Lock size={12} aria-hidden="true" /> Read-only</span>
     </div>
     <div className="agy-editor-monaco">
-      <DiffEditor original={diff.original} modified={diff.modified} language={detectLanguage(diff.path)} theme={theme}
+      <DiffEditor width="100%" height="100%" original={diff.original} modified={diff.modified} language={detectLanguage(diff.path)} theme={theme}
         beforeMount={definePanelThemes} onMount={setInstance}
-        options={{ ...editorOptions, readOnly: true, originalEditable: false, renderSideBySide: split,
+        options={{ ...editorOptions,
+          ...(isNarrow ? { fontSize: 12, lineHeight: 19, glyphMargin: false, folding: false, lineDecorationsWidth: 4, lineNumbersMinChars: 2 } : {}),
+          readOnly: true, originalEditable: false, renderSideBySide: split,
           useInlineViewWhenSpaceIsLimited: true, renderIndicators: true, renderMarginRevertIcon: false,
           diffWordWrap: 'on', ignoreTrimWhitespace: false, hideUnchangedRegions: { enabled: collapse },
           originalAriaLabel: `Original ${diff.path}`, modifiedAriaLabel: `Modified ${diff.path}, read-only`,
@@ -290,6 +299,13 @@ export function EditorPanel({ theme, tabs, activeTabPath, diffView, savingPath, 
   const stripRef = useRef<HTMLDivElement>(null);
   const currentRef = useRef<HTMLDivElement>(null);
   const [wrap, setWrap] = useState(() => window.matchMedia('(max-width: 767px)').matches);
+  const [isNarrow, setIsNarrow] = useState(() => window.matchMedia('(max-width: 640px)').matches);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 640px)');
+    const onChange = () => setIsNarrow(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const activeTab = tabs.find(tab => tab.path === activeTabPath) ?? null;
   const dirty = Boolean(activeTab && activeTab.content !== activeTab.savedContent);
   const saveBusy = savingPath != null;
@@ -338,8 +354,8 @@ export function EditorPanel({ theme, tabs, activeTabPath, diffView, savingPath, 
       </div>}
     </div>}
     {activeTab && <FileEditor tab={activeTab} tabs={tabs} theme={monacoTheme} hidden={Boolean(diffView)} saving={saving} saveBusy={saveBusy}
-      wrap={wrap} onToggleWrap={() => setWrap(value => !value)} onChange={onChangeContent} onSave={() => onSaveTab(activeTab.path)} />}
-    {diffView ? <FileDiff key={JSON.stringify([diffView.path, diffView.context])} diff={diffView} theme={monacoTheme} onClose={onCloseDiff} /> : !activeTab &&
+      wrap={wrap} isNarrow={isNarrow} onToggleWrap={() => setWrap(value => !value)} onChange={onChangeContent} onSave={() => onSaveTab(activeTab.path)} />}
+    {diffView ? <FileDiff key={JSON.stringify([diffView.path, diffView.context])} diff={diffView} theme={monacoTheme} isNarrow={isNarrow} onClose={onCloseDiff} /> : !activeTab &&
       <div className="agy-editor-empty"><span><FileCode2 size={24} aria-hidden="true" /></span>
         <h2>No file open</h2><p>Choose a file from Files to start editing.</p></div>}
   </div>;

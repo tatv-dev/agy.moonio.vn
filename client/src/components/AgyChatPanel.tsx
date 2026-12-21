@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import {
   ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, FileText, History,
-  Paperclip, Plus, RefreshCw, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Wrench, X, Zap,
+  Paperclip, Pencil, Plus, RefreshCw, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Wrench, X, Zap,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import Markdown from 'react-markdown';
@@ -15,6 +15,13 @@ import type { AgentMessage, AgentSession, PermissionRequest, Project } from '../
 type LinkState = 'connecting' | 'ready' | 'offline';
 type Provider = 'acp' | 'codex';
 type ExecutionMode = 'review' | 'turbo';
+type QueueItem = {
+  id: string;
+  text: string;
+  attachmentNames: string[];
+  status: 'running' | 'pending';
+  createdAt: number;
+};
 type ClientAttachment = {
   id: string;
   name: string;
@@ -109,6 +116,9 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   const [stream, setStream] = useState('');
   const [activity, setActivity] = useState('');
   const [permissions, setPermissions] = useState<PermissionRequest[]>([]);
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
+  const [editingQueueText, setEditingQueueText] = useState('');
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [prompt, setPrompt] = useState('');
@@ -126,6 +136,9 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
 
   const socket = useRef<WebSocket | null>(null);
   const reconnectAttempts = useRef(0);
+  const lastActivity = useRef(Date.now());
+  const linkRef = useRef<LinkState>('offline');
+  linkRef.current = link;
   const onSessionChangeRef = useRef(onSessionChange);
   onSessionChangeRef.current = onSessionChange;
   const restoringSession = useRef(Boolean(initialSessionId));
@@ -162,6 +175,28 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   pendingConversation.current = { id: session?.id, running };
   const execModeRef = useRef(executionMode);
   execModeRef.current = executionMode;
+
+  useEffect(() => {
+    const touch = () => {
+      const now = Date.now();
+      const wasIdle = now - lastActivity.current >= 30 * 60 * 1000;
+      lastActivity.current = now;
+      if (document.visibilityState === 'visible' && linkRef.current === 'offline' && !wasIdle) {
+        reconnectAttempts.current = 0;
+        setReconnect(v => v + 1);
+      }
+    };
+    window.addEventListener('pointerdown', touch, { passive: true });
+    window.addEventListener('keydown', touch, { passive: true });
+    window.addEventListener('focus', touch);
+    document.addEventListener('visibilitychange', touch);
+    return () => {
+      window.removeEventListener('pointerdown', touch);
+      window.removeEventListener('keydown', touch);
+      window.removeEventListener('focus', touch);
+      document.removeEventListener('visibilitychange', touch);
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('agy-exec-mode', executionMode);
@@ -262,6 +297,9 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
     setActivity('');
     setTools({});
     setPermissions([]);
+    setQueue([]);
+    setEditingQueueId(null);
+    setEditingQueueText('');
     setModels(undefined);
     setChanging(false);
     setModelError('');
@@ -307,14 +345,19 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
     };
     ws.onclose = () => {
       if (!active) return;
-      setLink('offline'); setRunning(false); setChanging(false); sending.current = false;
+      setRunning(false); setChanging(false); sending.current = false;
       if (queued.current?.id === session.id) queued.current = null;
-      if (reconnectAttempts.current < 3 && document.visibilityState === 'visible') {
-        const delay = 2000 * (2 ** reconnectAttempts.current);
+      const idleMs = Date.now() - lastActivity.current;
+      const canAutoReconnect = document.visibilityState === 'visible' && idleMs < 30 * 60 * 1000;
+      if (canAutoReconnect) {
+        setLink('connecting');
+        const delay = Math.min(15_000, 1000 * (2 ** Math.min(reconnectAttempts.current, 4)));
         reconnectAttempts.current += 1;
         reconnectTimer = window.setTimeout(() => {
           if (active) setReconnect(v => v + 1);
         }, delay);
+      } else {
+        setLink('offline');
       }
     };
     ws.onmessage = event => {
@@ -322,7 +365,10 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
       try {
         const { type, payload: p = {} } = JSON.parse(event.data);
         switch (type) {
-          case 'status': setRunning(p.status === 'running'); break;
+          case 'status':
+            setRunning(p.status === 'running');
+            if (p.fromQueue) void refresh(true);
+            break;
           case 'models': {
             const nextModels: AgyModelsState = {
               options: Array.isArray(p.options) ? p.options : [],
@@ -369,7 +415,11 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
             setActivity(String(p.thought ?? '').slice(-16000));
             if (p.tools && typeof p.tools === 'object') setTools(p.tools as Record<string, Record<string, unknown>>);
             if (Array.isArray(p.permissions)) setPermissions(p.permissions as PermissionRequest[]);
+            if (Array.isArray(p.queue)) setQueue(p.queue as QueueItem[]);
             if (p.executionMode === 'review' || p.executionMode === 'turbo') setExecutionMode(p.executionMode);
+            break;
+          case 'queue_update':
+            if (Array.isArray(p.items)) setQueue(p.items as QueueItem[]);
             break;
           case 'message_chunk': setStream(prev => prev + String(p.text ?? '')); break;
           case 'thought_chunk': setActivity(prev => (prev + String(p.text ?? '')).slice(-16000)); break;
@@ -425,13 +475,41 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = prompt.trim();
-    if ((!text && attachments.length === 0) || running || busy || changing || sending.current || (selectedProvider === 'codex' && (!codexConnected || (session && !models?.options.length)))) return;
+    if ((!text && attachments.length === 0) || busy || changing || (selectedProvider === 'codex' && (!codexConnected || (session && !models?.options.length)))) return;
     setError('');
-    if (!session) { void create(text, attachments, selectedProvider); return; }
+    if (!session) {
+      if (running || sending.current) return;
+      void create(text, attachments, selectedProvider);
+      return;
+    }
     const ws = socket.current;
     if (ws?.readyState === WebSocket.OPEN) {
-      sending.current = true;
-      publish(text, attachments, ws);
+      if (running || sending.current) {
+        const wireAttachments = attachments.map(({ name, mimeType, kind, data, size }) => ({ name, mimeType, kind, data, size }));
+        ws.send(JSON.stringify({ type: 'prompt', text, attachments: wireAttachments }));
+        setPrompt(previous => previous.trim() === text ? '' : previous);
+        setAttachments([]);
+      } else {
+        sending.current = true;
+        publish(text, attachments, ws);
+      }
+    }
+  }
+
+  function saveQueueEdit(id: string) {
+    const trimmed = editingQueueText.trim();
+    const target = queue.find(item => item.id === id);
+    if (!target || (!trimmed && target.attachmentNames.length === 0)) return;
+    if (send({ type: 'queue_edit', id, text: trimmed })) {
+      setEditingQueueId(null);
+      setEditingQueueText('');
+    }
+  }
+
+  function deleteQueueItem(id: string) {
+    if (send({ type: 'queue_delete', id }) && editingQueueId === id) {
+      setEditingQueueId(null);
+      setEditingQueueText('');
     }
   }
 
@@ -584,6 +662,82 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
       {(error || modelError) && <div className="chat-error" role="alert">{error || modelError} <button type="button" onClick={() => { setError(''); setModelError(''); }}>Dismiss</button></div>}
       {session && link === 'offline' && <div className="chat-error" role="status">Disconnected. Your draft stays here. <button type="button" onClick={() => setReconnect(v => v + 1)}><RefreshCw size={13} /> Reconnect</button></div>}
       {providerNotice && <p className="composer-provider-note" role="status">{providerNotice}</p>}
+      {queue.length > 0 && (() => {
+        const pendingCount = queue.filter(item => item.status === 'pending').length;
+        const hasRunning = queue.some(item => item.status === 'running');
+        const summary = hasRunning
+          ? (pendingCount > 0 ? `1 running · ${pendingCount} queued` : 'Running')
+          : `${pendingCount} queued`;
+        return (
+          <section className="chat-queue" aria-label="Message queue">
+            <header className="chat-queue-header">
+              <strong>Queue</strong>
+              <span>{summary}</span>
+            </header>
+            <div className="chat-queue-list">
+              {queue.map((item, idx) => {
+                const isEditing = editingQueueId === item.id;
+                const pendingIndex = item.status === 'pending'
+                  ? queue.slice(0, idx + 1).filter(q => q.status === 'pending').length
+                  : 0;
+                const label = item.text || (item.attachmentNames.length ? `[${item.attachmentNames.join(', ')}]` : '(empty)');
+                return (
+                  <div className="chat-queue-item" key={item.id} data-status={item.status}>
+                    <span className="chat-queue-badge" data-status={item.status}>
+                      {item.status === 'running' ? 'Running' : `#${pendingIndex}`}
+                    </span>
+                    {isEditing ? (
+                      <div className="chat-queue-edit">
+                        <input
+                          type="text"
+                          value={editingQueueText}
+                          maxLength={16000}
+                          autoFocus
+                          aria-label="Edit queued message"
+                          onChange={e => setEditingQueueText(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') { e.preventDefault(); saveQueueEdit(item.id); }
+                            else if (e.key === 'Escape') { e.preventDefault(); setEditingQueueId(null); setEditingQueueText(''); }
+                          }}
+                        />
+                        <button type="button" className="ui-button" aria-label="Save queued message" title="Save" onClick={() => saveQueueEdit(item.id)}><Check size={13} /></button>
+                        <button type="button" className="ui-button" aria-label="Cancel editing" title="Cancel" onClick={() => { setEditingQueueId(null); setEditingQueueText(''); }}><X size={13} /></button>
+                      </div>
+                    ) : (
+                      <>
+                        <span className="chat-queue-text" title={label}>{label}</span>
+                        {item.attachmentNames.length > 0 && (
+                          <span className="chat-queue-att" title={item.attachmentNames.join(', ')}>+{item.attachmentNames.length} file</span>
+                        )}
+                        <div className="chat-queue-actions">
+                          <button
+                            type="button"
+                            className="ui-button"
+                            aria-label="Edit queued message"
+                            title={item.status === 'running' ? 'Edit & rerun' : 'Edit queued message'}
+                            onClick={() => { setEditingQueueId(item.id); setEditingQueueText(item.text); }}
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="ui-button"
+                            aria-label="Delete queued message"
+                            title={item.status === 'running' ? 'Cancel & remove' : 'Remove from queue'}
+                            onClick={() => deleteQueueItem(item.id)}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
       <form
         className="chat-composer"
         data-dragging={dragging}
@@ -617,7 +771,7 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
         <textarea
           aria-label={isCodex ? 'Message Codex' : 'Message Antigravity'}
           ref={input}
-          placeholder={isCodex ? 'Message Codex…' : 'Message Antigravity…'}
+          placeholder={running ? 'Queue next message…' : (isCodex ? 'Message Codex…' : 'Message Antigravity…')}
           rows={2}
           value={prompt}
           maxLength={16000}
@@ -643,7 +797,7 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
               className="composer-choice composer-attach"
               aria-label="Attach files or images"
               title="Attach files, images, or audio"
-              disabled={running || busy}
+              disabled={busy}
               onClick={() => fileInput.current?.click()}
             >
               <Paperclip size={15} />
@@ -731,18 +885,20 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
             )}
             {isHeadless && <span className="composer-model-status">CLI default</span>}
           </div>
-          {running ? (
-            <button type="button" className="chat-send" aria-label="Stop agent" onClick={() => send({ type: 'cancel' })}><Square size={16} /></button>
-          ) : (
+          <div className="composer-submit-actions">
+            {running && (
+              <button type="button" className="chat-stop" aria-label="Stop agent" title="Stop current run" onClick={() => send({ type: 'cancel' })}><Square size={15} /></button>
+            )}
             <button
               type="submit"
               className="chat-send"
-              aria-label="Send message"
+              aria-label={running ? 'Queue message' : 'Send message'}
+              title={running ? 'Add to queue' : 'Send message'}
               disabled={(!prompt.trim() && attachments.length === 0) || busy || changing || (isCodex && (!codexConnected || Boolean(session && !models?.options.length))) || Boolean(session && link !== 'ready')}
             >
               <ArrowUp size={19} />
             </button>
-          )}
+          </div>
         </div>
       </form>
       <div className="composer-caption"><button type="button" onClick={onOpenProjects}>Project: {project.name}</button><span>{changing ? 'Applying settings…' : 'Shift + Enter for a new line'}</span></div>

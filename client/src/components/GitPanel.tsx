@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -10,7 +10,6 @@ import {
   GitCommitHorizontal,
   Minus,
   Plus,
-  RefreshCw,
   Undo2,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
@@ -20,11 +19,12 @@ import './git-history.css';
 
 interface GitPanelProps {
   project: Project | null;
+  refreshTrigger?: number;
   onOpenDiff: (path: string, original: string, modified: string, context?: string) => void;
   requestConfirm: RequestConfirm;
 }
 
-export function GitPanel({ project, onOpenDiff, requestConfirm }: GitPanelProps) {
+export function GitPanel({ project, refreshTrigger = 0, onOpenDiff, requestConfirm }: GitPanelProps) {
   const [status, setStatus] = useState<GitStatusResult | null>(null);
   const [branches, setBranches] = useState<string[]>([]);
   const [commits, setCommits] = useState<GitCommit[]>([]);
@@ -35,32 +35,68 @@ export function GitPanel({ project, onOpenDiff, requestConfirm }: GitPanelProps)
   const [loading, setLoading] = useState(false);
   const [output, setOutput] = useState('');
   const [error, setError] = useState('');
+  const projectIdRef = useRef(project?.id);
+  projectIdRef.current = project?.id;
+  const inFlightRef = useRef(false);
 
-  async function refresh() {
-    if (!project) return;
-    setError('');
+  const refresh = useCallback(async (silent = false) => {
+    const id = projectIdRef.current;
+    if (!id || (silent && inFlightRef.current)) return;
+    inFlightRef.current = true;
+    if (!silent) setError('');
     try {
-      const s = await api<GitStatusResult>(`/api/projects/${project.id}/git/status`);
+      const s = await api<GitStatusResult>(`/api/projects/${id}/git/status`, { cache: 'no-store' });
+      if (projectIdRef.current !== id) return;
       setStatus(s);
       if (s.isRepo) {
         const [b, l] = await Promise.all([
-          api<{ branches: string[] }>(`/api/projects/${project.id}/git/branches`),
-          api<{ commits: GitCommit[] }>(`/api/projects/${project.id}/git/log?limit=15`),
+          api<{ branches: string[] }>(`/api/projects/${id}/git/branches`, { cache: 'no-store' }),
+          api<{ commits: GitCommit[] }>(`/api/projects/${id}/git/log?limit=15`, { cache: 'no-store' }),
         ]);
+        if (projectIdRef.current !== id) return;
         setBranches(b.branches);
         setCommits(l.commits);
+      } else {
+        setBranches([]);
+        setCommits([]);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load git status');
+      if (projectIdRef.current === id && !silent) {
+        setError(err instanceof ApiError ? err.message : 'Failed to load git status');
+      }
+    } finally {
+      inFlightRef.current = false;
     }
-  }
+  }, []);
 
   useEffect(() => {
     setStatus(null);
+    setBranches([]);
+    setCommits([]);
     setOutput('');
     setError('');
-    if (project) refresh();
-  }, [project?.id]);
+    if (project?.id) void refresh(false);
+  }, [project?.id, refresh]);
+
+  useEffect(() => {
+    if (!project?.id || !refreshTrigger) return;
+    void refresh(true);
+  }, [project?.id, refreshTrigger, refresh]);
+
+  useEffect(() => {
+    if (!project?.id) return;
+    const poll = () => {
+      if (document.visibilityState === 'visible') void refresh(true);
+    };
+    const timer = window.setInterval(poll, 5000);
+    window.addEventListener('focus', poll);
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', poll);
+      document.removeEventListener('visibilitychange', poll);
+    };
+  }, [project?.id, refresh]);
 
   async function runAction(fn: () => Promise<unknown>) {
     setLoading(true);
@@ -95,22 +131,22 @@ export function GitPanel({ project, onOpenDiff, requestConfirm }: GitPanelProps)
     );
   }
 
+  if (status === null && !error) {
+    return (
+      <div className="p-4 text-xs" style={{ color: 'var(--muted)' }} role="status">
+        Checking Git repository…
+      </div>
+    );
+  }
+
   if (status && !status.isRepo) {
     return (
-      <div className="p-4 text-xs space-y-2" style={{ color: 'var(--muted)' }}>
+      <div className="p-4 text-xs" style={{ color: 'var(--muted)' }}>
         {status.error ? (
           <p style={{ color: 'var(--danger)' }}>{status.error}</p>
         ) : (
           <p>This folder is not a Git repository.</p>
         )}
-        <button
-          type="button"
-          onClick={refresh}
-          className="px-2.5 py-1 border text-xs cursor-pointer"
-          style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
-        >
-          Refresh
-        </button>
       </div>
     );
   }
@@ -204,16 +240,6 @@ export function GitPanel({ project, onOpenDiff, requestConfirm }: GitPanelProps)
             >
               <ArrowUp size={12} />
               {status && status.ahead > 0 && <span className="font-mono text-[10px]">{status.ahead}</span>}
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={refresh}
-              className="p-1.5 border cursor-pointer"
-              style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
-              title="Refresh Git"
-            >
-              <RefreshCw size={12} />
             </button>
           </div>
         </div>

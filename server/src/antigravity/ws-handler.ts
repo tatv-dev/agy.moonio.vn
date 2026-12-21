@@ -143,6 +143,7 @@ function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
     try {
       const msg = JSON.parse(raw.toString('utf8')) as {
         type: string;
+        id?: string;
         text?: string;
         modelId?: string;
         reasoningId?: string;
@@ -163,6 +164,10 @@ function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
         const attachments = parseAttachments(msg.attachments);
         const text = typeof msg.text === 'string' ? msg.text : '';
         await runtime.sendPrompt(text, attachments);
+      } else if (msg.type === 'queue_edit' && typeof msg.id === 'string' && typeof msg.text === 'string' && msg.text.length <= 16000) {
+        runtime.editQueuedPrompt(msg.id, msg.text);
+      } else if (msg.type === 'queue_delete' && typeof msg.id === 'string') {
+        runtime.deleteQueuedPrompt(msg.id);
       } else if (msg.type === 'cancel') {
         runtime.cancel();
       } else if (msg.type === 'permission_response' && msg.rpcId !== undefined) {

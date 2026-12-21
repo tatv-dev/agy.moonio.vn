@@ -107,7 +107,7 @@ export function UnifiedModelMenu({
     if (usageOpen) closeUsage();
     else closeReasoning(Boolean(reasoningPanel.current?.contains(document.activeElement)));
   }}>
-    <div className="composer-picker composer-model-picker" inert={canViewQuota && usageOpen}>
+    <div className="composer-picker composer-model-picker">
       <header className="composer-menu-header">
         <strong>Model</strong>
         <button type="button" className="ui-button composer-menu-icon quota-refresh" title="Refresh models" aria-label="Refresh models" disabled={loading} data-refreshing={loading} onClick={() => { closeReasoning(); onRefresh(); }}>
@@ -134,10 +134,12 @@ export function UnifiedModelMenu({
             {!!model.reasoning?.options.length && <button type="button" className="ui-button composer-menu-subbtn" title="Choose reasoning level" aria-label={`Reasoning level for ${model.name}`} aria-expanded={target === model} aria-controls={target === model ? reasoningId : undefined}
               onPointerEnter={event => {
                 if (event.pointerType !== 'mouse') return;
+                setUsageOpen(false);
                 reasoningTrigger.current = event.currentTarget;
                 setReasoningKey(key);
               }}
               onClick={event => {
+                setUsageOpen(false);
                 reasoningTrigger.current = event.currentTarget;
                 setReasoningKey(key);
                 requestAnimationFrame(() => reasoningPanel.current?.querySelector<HTMLButtonElement>('.composer-option')?.focus());
@@ -154,11 +156,36 @@ export function UnifiedModelMenu({
         <Bot size={15} className="composer-provider-icon codex" aria-hidden="true" /><span><strong>ChatGPT · Codex</strong><small>Connect account to list GPT models</small></span>
       </button>}
       {canViewQuota && <div className="composer-menu-footer">
-        <button ref={usageTrigger} type="button" className="composer-option" aria-haspopup="dialog" aria-expanded={usageOpen} aria-controls={usageOpen ? usageId : undefined} onClick={() => { closeReasoning(); setUsageOpen(true); }}>
+        <button
+          ref={usageTrigger}
+          type="button"
+          className="composer-option"
+          aria-haspopup="dialog"
+          aria-expanded={usageOpen}
+          aria-controls={usageOpen ? usageId : undefined}
+          onPointerEnter={event => {
+            if (event.pointerType !== 'mouse') return;
+            closeReasoning();
+            setUsageOpen(true);
+          }}
+          onClick={() => {
+            closeReasoning();
+            setUsageOpen(v => !v);
+          }}
+        >
           <Gauge size={15} aria-hidden="true" /><span><strong>View Usage</strong></span><ChevronRight size={14} aria-hidden="true" />
         </button>
       </div>}
     </div>
+    {((target?.reasoning && !usageOpen) || (canViewQuota && usageOpen)) && (
+      <div
+        className="composer-sheet-backdrop"
+        onClick={() => {
+          if (usageOpen) closeUsage();
+          else closeReasoning(true);
+        }}
+      />
+    )}
     {target?.reasoning && !usageOpen && <section ref={reasoningPanel} id={reasoningId} className="composer-reasoning-popup" aria-label={`Reasoning level for ${target.name}`}>
       <header className="composer-menu-header"><strong className="truncate">{target.name}</strong><button type="button" className="ui-button composer-menu-icon" aria-label="Close reasoning levels" onClick={() => closeReasoning(true)}><X size={14} /></button></header>
       {target.reasoning.options.map(level => <button key={level.id} type="button" className="composer-option" aria-pressed={level.id === target.reasoning?.currentId} onClick={() => select(target.provider, target.id, level.id)}>
@@ -166,10 +193,10 @@ export function UnifiedModelMenu({
         {level.id === target.reasoning?.currentId && <Check size={15} aria-hidden="true" />}
       </button>)}
     </section>}
-    {canViewQuota && usageOpen && <div className="composer-usage-layer" onClick={event => { if (event.target === event.currentTarget) closeUsage(); }}>
+    {canViewQuota && usageOpen && (
       <div id={usageId} ref={usagePanel} className="composer-usage-popup" role="dialog" aria-label="Usage" tabIndex={-1}>
         <AgyQuota embedded revision={quotaRevision} usage={quotaUsage} onUsage={onQuotaUsage} onClose={closeUsage} />
       </div>
-    </div>}
+    )}
   </div>;
 }
