@@ -288,13 +288,14 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
   .work-actions { flex: none; }
   .ide-left, .ide-left[data-open="false"], .ide-workbench, .ide-chat, .ide-chat[data-open="false"], .ide-editor, .ide-editor[data-open="false"], .ide-bottom, .ide-bottom[data-open="false"], .ide-right { display: none; }
   .workspace-app:is([data-mobile-view="explorer"], [data-mobile-view="git"]) .ide-left { display: flex; flex: 1; border-right: 0; }
-  .workspace-app:is([data-mobile-view="chat"], [data-mobile-view="editor"], [data-mobile-view="terminal"], [data-mobile-view="inspector"], [data-mobile-view="history"], [data-mobile-view="services"]) .ide-workbench { display: flex; }
+  .workspace-app:is([data-mobile-view="chat"], [data-mobile-view="editor"], [data-mobile-view="terminal"], [data-mobile-view="inspector"], [data-mobile-view="history"], [data-mobile-view="services"], [data-mobile-view="tasks"]) .ide-workbench { display: flex; }
   .workspace-app[data-mobile-view="chat"] .ide-chat,
   .workspace-app[data-mobile-view="editor"] .ide-editor,
   .workspace-app[data-mobile-view="terminal"] .ide-bottom,
   .workspace-app[data-mobile-view="inspector"] .ide-right,
   .workspace-app[data-mobile-view="history"] .ide-history,
-  .workspace-app[data-mobile-view="services"] .ide-services { display: flex; flex-direction: column; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; max-height: none; border: 0; }
+  .workspace-app[data-mobile-view="services"] .ide-services,
+  .workspace-app[data-mobile-view="tasks"] .ide-tasks { display: flex; flex-direction: column; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; max-height: none; border: 0; }
   .ide-compact-nav { display: grid; flex: none; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: var(--surface); border-top: 1px solid var(--border); padding: 3px 4px calc(3px + env(safe-area-inset-bottom)); }
   .ide-compact-nav .ui-button { flex-direction: column; gap: 2px; font-size: 11px; min-height: 46px; padding: 2px; }
   .ide-compact-nav .ui-button[aria-pressed="true"] { color: var(--accent); }

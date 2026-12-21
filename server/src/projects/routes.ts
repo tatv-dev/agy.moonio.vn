@@ -10,6 +10,7 @@ import { getDb } from '../db/index.js';
 import { browseProjectFolders, requireProjectParent } from './project-browser.js';
 import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
 import { inspectProjectServices } from '../system/project-services.js';
+import { inspectProjectTasks } from '../system/project-tasks.js';
 import {
   assertPathInAllowedRoots,
   assertPathInProject,
@@ -730,6 +731,18 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       return await inspectProjectServices(root);
+    } catch (err) {
+      return handlePathError(err, reply);
+    }
+  });
+
+  app.get('/api/projects/:id/tasks', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const project = getProjectById(id);
+    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    try {
+      const root = assertPathInAllowedRoots(project.root_path);
+      return inspectProjectTasks(id, root);
     } catch (err) {
       return handlePathError(err, reply);
     }

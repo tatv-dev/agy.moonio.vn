@@ -13,6 +13,7 @@ export interface MatchedLine {
 export interface NginxProjectConfig {
   file: string;
   enabled: boolean;
+  matchReason: string;
   serverNames: string[];
   listens: string[];
   roots: string[];
@@ -142,7 +143,13 @@ function listDirFiles(dirPath: string): fs.Dirent[] {
   }
 }
 
-function parseNginxConfig(file: string, enabled: boolean, content: string, matchedLines: MatchedLine[]): NginxProjectConfig {
+function parseNginxConfig(
+  file: string,
+  enabled: boolean,
+  matchReason: string,
+  content: string,
+  matchedLines: MatchedLine[],
+): NginxProjectConfig {
   const serverNames = new Set<string>();
   const listens = new Set<string>();
   const roots = new Set<string>();
@@ -168,6 +175,7 @@ function parseNginxConfig(file: string, enabled: boolean, content: string, match
   return {
     file,
     enabled,
+    matchReason,
     serverNames: [...serverNames].slice(0, 12),
     listens: [...listens].slice(0, 6),
     roots: [...roots].slice(0, 6),
@@ -177,11 +185,70 @@ function parseNginxConfig(file: string, enabled: boolean, content: string, match
   };
 }
 
-async function scanNginx(targets: string[]): Promise<{ serviceStatus: string; items: NginxProjectConfig[] }> {
+function extractProjectPorts(
+  projectRoot: string,
+  systemdUnits: SystemdProjectUnit[],
+  supervisorConfigs: SupervisorProjectConfig[],
+): Set<string> {
+  const ports = new Set<string>();
+  const addPort = (raw: string | undefined) => {
+    if (!raw) return;
+    const num = Number(raw);
+    if (Number.isInteger(num) && num >= 1024 && num <= 65535) {
+      ports.add(String(num));
+    }
+  };
+
+  for (const envName of ['.env', '.env.production', '.env.local']) {
+    const envContent = readTextSafe(path.join(projectRoot, envName), 32768);
+    if (!envContent) continue;
+    for (const m of envContent.matchAll(/^(?:PORT|APP_PORT|NEXT_PORT)\s*=\s*["']?(\d{4,5})["']?/gm)) {
+      addPort(m[1]);
+    }
+  }
+
+  const commandTexts = [
+    ...systemdUnits.flatMap((u) => [u.execStart, u.content]),
+    ...supervisorConfigs.flatMap((s) => [...s.programs.map((p) => p.command), s.content]),
+  ];
+  for (const text of commandTexts) {
+    if (!text) continue;
+    for (const m of text.matchAll(/(?:--port(?:\s+|=)|-p\s+|PORT=|(?:127\.0\.0\.1|localhost|0\.0\.0\.0):)(\d{4,5})\b/gi)) {
+      addPort(m[1]);
+    }
+  }
+  return ports;
+}
+
+function matchNginxProxyPort(proxyPasses: string[], projectPorts: Set<string>): string | null {
+  if (!projectPorts.size) return null;
+  for (const proxy of proxyPasses) {
+    const m = proxy.match(/https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):(\d{4,5})\b/i);
+    if (m && projectPorts.has(m[1])) return m[1];
+  }
+  return null;
+}
+
+function matchNginxServerOrFilename(file: string, serverNames: string[], folderName: string): boolean {
+  if (!folderName) return false;
+  const stem = path.basename(file).replace(/\.conf$/i, '').toLowerCase();
+  if (stem === folderName) return true;
+  for (const name of serverNames) {
+    const normalized = name.toLowerCase().replace(/^www\./, '');
+    if (normalized === folderName || name.toLowerCase() === folderName) return true;
+  }
+  return false;
+}
+
+async function scanNginx(
+  targets: string[],
+  projectPorts: Set<string>,
+): Promise<{ serviceStatus: string; items: NginxProjectConfig[] }> {
   const seenRealPaths = new Set<string>();
   const enabledRealPaths = new Set<string>();
+  const folderName = path.basename(targets[0] ?? '').toLowerCase();
 
-  for (const dir of ['/etc/nginx/sites-enabled', '/etc/nginx/conf.d', '/usr/local/etc/nginx/servers']) {
+  for (const dir of ['/etc/nginx/sites-enabled', '/etc/nginx/conf.d', '/etc/nginx/default.d', '/usr/local/etc/nginx/servers']) {
     for (const d of listDirFiles(dir)) {
       const full = path.join(dir, d.name);
       try {
@@ -195,6 +262,7 @@ async function scanNginx(targets: string[]): Promise<{ serviceStatus: string; it
   const candidateDirs: Array<{ dir: string; defaultEnabled: boolean }> = [
     { dir: '/etc/nginx/sites-enabled', defaultEnabled: true },
     { dir: '/etc/nginx/conf.d', defaultEnabled: true },
+    { dir: '/etc/nginx/default.d', defaultEnabled: true },
     { dir: '/usr/local/etc/nginx/servers', defaultEnabled: true },
     { dir: '/etc/nginx/sites-available', defaultEnabled: false },
   ];
@@ -214,11 +282,26 @@ async function scanNginx(targets: string[]): Promise<{ serviceStatus: string; it
 
       const content = readTextSafe(real);
       if (!content) continue;
-      const matchedLines = matchesProjectPath(content, targets);
-      if (!matchedLines.length) continue;
 
       const enabled = defaultEnabled || enabledRealPaths.has(real);
-      items.push(parseNginxConfig(full, enabled, content, matchedLines));
+      const matchedLines = matchesProjectPath(content, targets);
+      const parsed = parseNginxConfig(full, enabled, 'path', content, matchedLines);
+
+      let matchReason = '';
+      if (matchedLines.length > 0) {
+        matchReason = 'path';
+      } else {
+        const matchedPort = matchNginxProxyPort(parsed.proxyPasses, projectPorts);
+        if (matchedPort) {
+          matchReason = `proxy_pass :${matchedPort}`;
+        } else if (matchNginxServerOrFilename(full, parsed.serverNames, folderName)) {
+          matchReason = 'server_name / filename';
+        }
+      }
+
+      if (!matchReason) continue;
+      parsed.matchReason = matchReason;
+      items.push(parsed);
       if (items.length >= 20) break;
     }
     if (items.length >= 20) break;
@@ -398,11 +481,12 @@ async function scanSupervisor(targets: string[]): Promise<SupervisorProjectConfi
 
 export async function inspectProjectServices(projectRoot: string): Promise<ProjectServicesReport> {
   const targets = normalizeTargetPaths(projectRoot);
-  const [nginx, systemdItems, supervisorItems] = await Promise.all([
-    scanNginx(targets),
+  const [systemdItems, supervisorItems] = await Promise.all([
     scanSystemd(targets),
     scanSupervisor(targets),
   ]);
+  const projectPorts = extractProjectPorts(targets[0] ?? projectRoot, systemdItems, supervisorItems);
+  const nginx = await scanNginx(targets, projectPorts);
 
   return {
     projectPath: targets[0] ?? projectRoot,

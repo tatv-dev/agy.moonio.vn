@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Bot, ChevronDown, ChevronRight, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeft, PanelRight, Server, Settings, Sun, Terminal, X } from 'lucide-react';
+import { Activity, Bot, ChevronDown, ChevronRight, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeft, PanelRight, Server, Settings, Sun, Terminal, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AllowedRoot, AuthUser, OpenTab, Project, SystemStatus } from '../lib/types';
 import { ProjectSidebar } from '../components/ProjectSidebar';
 import { ProjectServicesPanel } from '../components/ProjectServicesPanel';
+import { ProjectTasksPanel } from '../components/ProjectTasksPanel';
 import { SidebarSplitter, clamp } from '../components/SidebarSplitter';
 import { AgyChatPanel } from '../components/AgyChatPanel';
 import type { AgyQuotaUsage } from '../components/AgyQuota';
@@ -19,8 +20,8 @@ const compactViews = [
   { id: 'chat', label: 'Chat', Icon: Bot }, { id: 'editor', label: 'Editor', Icon: FileCode2 },
   { id: 'terminal', label: 'Terminal', Icon: Terminal },
 ] as const;
-type View = typeof compactViews[number]['id'] | 'inspector' | 'history' | 'services';
-type RightPane = 'chat' | 'settings' | 'history' | 'services' | null;
+type View = typeof compactViews[number]['id'] | 'inspector' | 'history' | 'services' | 'tasks';
+type RightPane = 'chat' | 'settings' | 'history' | 'services' | 'tasks' | null;
 type Diff = { path: string; original: string; modified: string; context?: string };
 const minSidebarWidth = 244;
 const maxSidebarWidth = () => Math.max(minSidebarWidth, Math.min(560, Math.floor(window.innerWidth * 0.43)));
@@ -67,6 +68,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [sidebarRequest, requestSidebar] = useState(0);
   const [filesRevision, setFilesRevision] = useState(0);
   const [skillsRevision, setSkillsRevision] = useState(0);
+  const [taskCount, setTaskCount] = useState<number | null>(null);
   const [center, setCenter] = useState<'chat' | 'editor'>('chat');
   const [right, setRight] = useState<RightPane>(null);
   const [historyTarget, setHistoryTarget] = useState<HTMLElement | null>(null);
@@ -87,6 +89,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const inspector = right === 'settings';
   const historyOpen = right === 'history' && Boolean(activeProject);
   const servicesOpen = right === 'services' && Boolean(activeProject) && admin;
+  const tasksOpen = right === 'tasks' && Boolean(activeProject) && admin;
   const chatDocked = center === 'editor' && right === 'chat';
 
   useEffect(() => {
@@ -139,12 +142,37 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     scope.current = projectId;
     if (projectId) localStorage.setItem('agy-project', projectId);
     setCenter('chat');
-    setRight(prev => prev === 'chat' || prev === 'history' || prev === 'services' ? null : prev);
+    setRight(prev => prev === 'chat' || prev === 'history' || prev === 'services' || prev === 'tasks' ? null : prev);
+    setTaskCount(null);
     setTerminalOpen(false); setTerminalProject(null); setTabs([]); setActiveTab(null); setDiff(null);
     setConfirmation(null);
     saving.current = null; setSavingPath(undefined);
-    setCompactView(prev => prev === 'editor' || prev === 'terminal' || prev === 'history' || prev === 'services' ? 'chat' : prev === 'git' && !projectId ? 'explorer' : prev);
+    setCompactView(prev => prev === 'editor' || prev === 'terminal' || prev === 'history' || prev === 'services' || prev === 'tasks' ? 'chat' : prev === 'git' && !projectId ? 'explorer' : prev);
   }, [projectId]);
+
+  useEffect(() => {
+    if (!admin || !activeProject?.id) {
+      setTaskCount(null);
+      return;
+    }
+    let active = true;
+    const poll = () => {
+      if (document.visibilityState !== 'visible') return;
+      api<{ count: number }>(`/api/projects/${activeProject.id}/tasks`, { cache: 'no-store' })
+        .then((res) => { if (active) setTaskCount(res.count); })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 6000);
+    window.addEventListener('focus', poll);
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', poll);
+      document.removeEventListener('visibilitychange', poll);
+    };
+  }, [admin, activeProject?.id]);
 
   function requestConfirm(action: ConfirmAction) {
     confirmTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -217,6 +245,16 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   function toggleServices() {
     if (servicesOpen) closeServices();
     else { setRight('services'); setCompactView('services'); }
+  }
+
+  function closeTasks() {
+    setRight(center === 'editor' ? 'chat' : null);
+    setCompactView(prev => prev === 'tasks' ? center : prev);
+  }
+
+  function toggleTasks() {
+    if (tasksOpen) closeTasks();
+    else { setRight('tasks'); setCompactView('tasks'); }
   }
 
   function showSettings(tab?: SettingsTab) {
@@ -317,7 +355,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
         </div>
       </aside>
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
-      <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
+      <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
           {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={next => setSessionId(next ?? '')} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={toggleHistory} onCloseHistory={closeHistory} onFilesChanged={() => setFilesRevision(v => v + 1)} skillsRevision={skillsRevision} onOpenSkills={() => showSettings('skills')} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
@@ -329,6 +367,12 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
           <header className="ide-pane-bar"><strong>Services</strong><button type="button" className="ui-button" aria-label="Close services" onClick={closeServices}><X size={16} /></button></header>
           <div className="ide-fill ide-inspector-content">
             <ProjectServicesPanel project={activeProject} />
+          </div>
+        </aside>}
+        {tasksOpen && activeProject && <aside id="project-tasks" className="ide-right ide-tasks" aria-label="Background tasks">
+          <header className="ide-pane-bar"><strong>Background tasks</strong><button type="button" className="ui-button" aria-label="Close background tasks" onClick={closeTasks}><X size={16} /></button></header>
+          <div className="ide-fill ide-inspector-content">
+            <ProjectTasksPanel project={activeProject} onCountChange={setTaskCount} />
           </div>
         </aside>}
         {inspector && <aside className="ide-right" aria-label="Workspace inspector">
@@ -348,6 +392,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
       <span><FolderOpen size={12} /> {activeProject?.name ?? 'No open project'}</span>
       {tabs.some(tab => tab.content !== tab.savedContent) && <span className="ide-unsaved">Unsaved changes</span>}
       <div className="ide-status-actions">
+        {admin && <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={tasksOpen} title="View background tasks for this project" onClick={toggleTasks}><Activity size={13} /> Tasks{taskCount !== null ? ` (${taskCount})` : ''}</button>}
         {admin && <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={servicesOpen} title="Inspect Nginx, Supervisor, and Systemd configs for this project" onClick={toggleServices}><Server size={13} /> Services</button>}
         <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={terminalOpen} onClick={() => terminalOpen ? closeTerminal() : openTerminal()}><Terminal size={13} /> {terminalOpen ? 'Hide terminal' : 'Show terminal'}</button>
       </div>

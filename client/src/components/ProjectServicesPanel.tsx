@@ -11,6 +11,7 @@ interface MatchedLine {
 interface NginxProjectConfig {
   file: string;
   enabled: boolean;
+  matchReason?: string;
   serverNames: string[];
   listens: string[];
   roots: string[];
@@ -145,6 +146,7 @@ export function ProjectServicesPanel({ project }: { project: Project }) {
                   </div>
                   <code className="services-file">{item.file}</code>
                   <dl className="services-meta">
+                    {item.matchReason && <div><dt>Matched by</dt><dd>{item.matchReason}</dd></div>}
                     {item.listens.length > 0 && <div><dt>Listen</dt><dd>{item.listens.join(', ')}</dd></div>}
                     {item.roots.length > 0 && <div><dt>Root</dt><dd>{item.roots.join(', ')}</dd></div>}
                     {item.proxyPasses.length > 0 && <div><dt>Proxy</dt><dd>{item.proxyPasses.join(', ')}</dd></div>}
@@ -152,7 +154,11 @@ export function ProjectServicesPanel({ project }: { project: Project }) {
                   <details className="chat-detail services-config">
                     <summary>
                       <ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" />
-                      <span>View config ({item.matchedLines.length} matched lines)</span>
+                      <span>
+                        {item.matchedLines.length > 0
+                          ? `View config (${item.matchedLines.length} matched lines)`
+                          : 'View config'}
+                      </span>
                     </summary>
                     <pre>{item.content}</pre>
                   </details>
