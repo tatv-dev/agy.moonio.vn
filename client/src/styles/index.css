@@ -145,13 +145,8 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .chat-composer textarea:focus-visible { outline: none; }
 .composer-bar, .composer-controls, .composer-caption { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
 .composer-controls { flex-wrap: wrap; justify-content: start; min-width: 0; }
-.composer-select, .composer-model-status { display: inline-flex; align-items: center; gap: 5px; padding: 0 7px; border-radius: 7px; color: var(--muted); min-height: 34px; min-width: 0; }
-.composer-select { border: 1px solid var(--border); }
 .composer-provider-note { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
-.composer-provider select { min-width: 0; }
-.composer-select select { appearance: none; cursor: pointer; color: var(--text); max-width: min(32vw, 235px); min-height: 32px; text-overflow: ellipsis; }
-.composer-select option { background: var(--surface); color: var(--text); }
-.composer-select svg, .composer-model-status svg { flex: none; }
+.composer-model-status { display: inline-flex; align-items: center; gap: 7px; padding: 0 8px; min-height: 36px; color: var(--muted); font-size: 12px; }
 .chat-send { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 9px; cursor: pointer; }
 .chat-send:disabled { opacity: .42; cursor: default; }
 .composer-caption { font-size: 11px; color: var(--muted); padding: 6px 4px 0; }
@@ -174,15 +169,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 :root { --model-control-border: #677084; }
 [data-theme="light"] { --model-control-border: #8a94a5; }
 .composer-controls { gap: 7px; }
-.composer-select, .composer-model-status { min-height: 38px; padding-inline: 10px; gap: 7px; }
-.composer-select select { min-height: 36px; }
-.model-select { position: relative; padding: 0; gap: 0; }
-.model-select > svg { position: absolute; pointer-events: none; }
-.model-select > svg:first-child { left: 10px; }
-.model-select > svg:last-child { right: 10px; }
-.model-select select { padding: 0 32px; min-width: min(145px, 40vw); max-width: min(100%, 280px); border-radius: 7px; }
-.model-trigger, .composer-quota { min-height: 38px; padding-inline: 10px; }
-.model-select, .model-trigger, .composer-quota { border-color: var(--model-control-border); }
+.model-trigger { min-height: 38px; padding-inline: 10px; }
 .quota-body { display: grid; gap: 10px; padding: 12px 14px; color: var(--muted); font-size: 13px; }
 .quota-heading, .quota-limit-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .quota-heading h2 { display: flex; gap: 7px; align-items: center; margin-bottom: 4px; color: var(--text); font-size: 15px; font-weight: 650; }
@@ -202,9 +189,6 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .quota-raw summary { cursor: pointer; }
 .quota-body pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 52dvh; background: var(--bg); color: var(--text); padding: 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
 @media (max-width: 540px) {
-  .composer-select, .composer-model-status, .model-trigger, .composer-quota { min-height: 44px; }
-  .composer-select select { min-height: 42px; }
-  .model-select select { max-width: min(100%, 60vw); }
 }
 /* IDE chrome: stable panes on desktop, dedicated views on touch-sized screens. */
 .work-top { height: 50px; padding: 0 10px; }
@@ -331,4 +315,33 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 @media (max-width: 1000px) {
   .ide-settings-nav .ui-button, .settings-card .ui-button { min-height: 40px; }
   .settings-form input, .settings-search input { font-size: 16px; }
+}
+
+/* Chat controls and anchored panels share the same treatment in both themes. */
+.composer-choice, .chat-composer .model-trigger { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; min-height: 34px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 12px; font-weight: 550; cursor: pointer; }
+.composer-choice > svg { flex: none; color: var(--muted); }
+.composer-choice > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-choice:not(:disabled):hover, .composer-choice[aria-expanded="true"] { border-color: var(--accent); background: var(--hover); }
+.composer-choice:disabled { opacity: .55; cursor: default; }
+.composer-popover { position: fixed; inset: auto; margin: 0; width: 280px; padding: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--model-control-border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 10px 28px rgb(0 0 0 / .25); }
+.composer-model-popover { width: 360px; }
+.composer-quota-popover { width: 390px; }
+.composer-picker { display: grid; gap: 3px; padding: 6px; font-size: 13px; }
+.composer-popover-heading { display: grid; gap: 3px; padding: 6px 8px; }
+.composer-popover-heading small, .composer-option small { color: var(--muted); font-size: 11px; }
+.composer-option { display: flex; align-items: center; gap: 9px; min-height: 39px; padding: 5px 8px; border: 1px solid transparent; border-radius: 7px; text-align: left; cursor: pointer; }
+.composer-option:hover, .composer-option:focus-visible, .composer-option[aria-pressed="true"] { background: var(--hover); }
+.composer-option[aria-pressed="true"] { border-color: var(--border); }
+.composer-option[aria-pressed="true"] > svg:last-child { color: var(--accent); }
+.composer-option > svg { flex: none; color: var(--muted); }
+.composer-option > span { flex: 1; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.composer-option small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.composer-search { display: flex; align-items: center; gap: 7px; padding: 5px 7px; margin: 0 2px 4px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--muted); }
+.composer-search:focus-within { border-color: var(--accent); }
+.composer-search input { width: 100%; min-width: 0; color: var(--text); }
+.quota-actions { display: flex; gap: 3px; flex: none; }
+.quota-actions .ui-button { width: 34px; min-height: 34px; padding: 4px; }
+@media (max-width: 540px) {
+  .composer-choice, .chat-composer .model-trigger, .composer-option, .quota-actions .ui-button { min-height: 44px; }
+  .composer-search input { font-size: 16px; }
 }

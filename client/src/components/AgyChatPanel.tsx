@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowUp, Bot, ChevronDown, CircleHelp, Copy, Cpu, Gauge, History, Plus, RefreshCw, ShieldAlert, Square, Trash2, Wrench } from 'lucide-react';
+import { ArrowUp, Bot, Check, ChevronDown, CircleHelp, Copy, Cpu, Gauge, History, Plus, RefreshCw, Search, ShieldAlert, Sparkles, Square, Trash2, Wrench } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { api, buildWsUrl } from '../lib/api';
+import { AgyQuota } from './AgyQuota';
+import { ComposerPopover } from './ComposerPopover';
 import type { RequestConfirm } from './WorkspaceConfirm';
 import type { AgentMessage, AgentSession, PermissionRequest, Project } from '../lib/types';
 
@@ -10,7 +12,8 @@ type LinkState = 'connecting' | 'ready' | 'offline';
 type Provider = 'acp' | 'codex';
 const suggestions = ['Explain this codebase', 'Review the current changes', 'Help me plan a feature'];
 
-export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onAgyTurnComplete, onOpenAccounts, codexConnected, requestConfirm }: { project: Project; onOpenProjects: () => void; onOpenQuota?: () => void; onAgyTurnComplete?: () => void; onOpenAccounts?: () => void; codexConnected: boolean; requestConfirm: RequestConfirm }) {
+export function AgyChatPanel({ project, onOpenProjects, canViewQuota, onOpenAccounts, codexConnected, requestConfirm }: { project: Project; onOpenProjects: () => void; canViewQuota: boolean; onOpenAccounts?: () => void; codexConnected: boolean; requestConfirm: RequestConfirm }) {
+  const [quotaRevision, setQuotaRevision] = useState(0);
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [session, setSession] = useState<AgentSession>();
   const [mode, setMode] = useState<Provider>('acp');
@@ -139,14 +142,14 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onAgyTurnCo
           case 'permission_request': setPermissions(prev => [...prev.filter(item => item.rpcId !== p.rpcId), p]); break;
           case 'turn_complete':
             setRunning(false); setPermissions([]); sending.current = false; void refresh(true);
-            if (session.mode !== 'codex') onAgyTurnComplete?.();
+            if (canViewQuota && session.mode !== 'codex') setQuotaRevision(value => value + 1);
             break;
           case 'error': setError(String(p.message ?? 'Agent request failed.')); setRunning(false); setChanging(false); setPermissions([]); sending.current = false; void refresh(); break;
         }
       } catch { /* Ignore invalid events. */ }
     };
     return () => { active = false; if (socket.current === ws) socket.current = null; ws.close(); };
-  }, [session?.id, reconnect]);
+  }, [session?.id, reconnect, canViewQuota]);
 
   const selectedProvider: Provider = (session?.mode ?? mode) === 'codex' ? 'codex' : 'acp';
   const canStartNew = !busy && !running && !changing && !sending.current && !(session && link === 'connecting');
@@ -211,6 +214,14 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onAgyTurnCo
   const isHeadless = provider === 'headless';
   const isCodex = selectedProvider === 'codex';
   const showCodexOption = codexConnected || isCodex || Boolean(onOpenAccounts);
+  const providerName = isCodex ? 'Codex' : 'Antigravity';
+  const modelName = models?.options.find(model => model.id === models.currentId)?.name ?? 'Provider default';
+
+  function changeModel(modelId: string) {
+    if (modelId === models?.currentId) return;
+    setModelError('');
+    if (send({ type: 'set_model', modelId })) setChanging(true);
+  }
   return <section className="chat-shell" aria-label="Agent conversation">
     <header className="chat-header">
       <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {isCodex ? 'Codex' : 'Antigravity'}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
@@ -243,35 +254,34 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onAgyTurnCo
         <textarea aria-label={isCodex ? 'Message Codex' : 'Message Antigravity'} ref={input} placeholder={isCodex ? 'Message Codex…' : 'Message Antigravity…'} rows={2} value={prompt} maxLength={16000} onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) { e.preventDefault(); submit(e); } }} />
         <div className="composer-bar">
           <div className="composer-controls">
-            <label className="composer-select composer-provider" title="Switching providers starts a new conversation">
-              <Bot size={14} aria-hidden="true" />
-              <select aria-label="Provider" value={selectedProvider} disabled={!canStartNew} onChange={e => switchProvider(e.target.value === 'codex' ? 'codex' : 'acp')}>
-                <option value="acp">Antigravity</option>
-                {showCodexOption && <option value="codex" disabled={!codexConnected && !onOpenAccounts && !isCodex}>{codexConnected || isCodex ? 'ChatGPT · Codex' : 'Connect Codex…'}</option>}
-              </select>
-              <ChevronDown size={12} aria-hidden="true" />
-            </label>
+            <ComposerPopover label={`Provider: ${providerName}`} disabled={!canStartNew}
+              trigger={<>{isCodex ? <Bot size={15} /> : <Sparkles size={15} />}<span>{providerName}</span><ChevronDown size={13} /></>}>
+              {close => <div className="composer-picker">
+                <div className="composer-popover-heading"><strong>Provider</strong><small>Switching providers starts a new conversation.</small></div>
+                <button type="button" className="composer-option" aria-pressed={!isCodex} onClick={() => { close(); switchProvider('acp'); }}>
+                  <Sparkles size={16} /><span><strong>Antigravity</strong><small>Google Antigravity CLI</small></span>{!isCodex && <Check size={15} />}
+                </button>
+                {showCodexOption && <button type="button" className="composer-option" aria-pressed={isCodex} onClick={() => { close(); switchProvider('codex'); }}>
+                  <Bot size={16} /><span><strong>Codex</strong><small>{codexConnected || isCodex ? 'OpenAI Codex CLI' : 'Connect your ChatGPT account'}</small></span>{isCodex && <Check size={15} />}
+                </button>}
+              </div>}
+            </ComposerPopover>
             {isCodex && !codexConnected && onOpenAccounts && <button type="button" className="ui-button model-trigger" onClick={onOpenAccounts}>Connect ChatGPT</button>}
             {!isHeadless && !session && (!isCodex || codexConnected) && <button type="button" className="ui-button model-trigger" disabled={busy} onClick={() => void create()}><Cpu size={14} /> Choose model</button>}
             {!isHeadless && session && (models?.options.length ? (
-              <label className="composer-select model-select" title={models.options.find(model => model.id === models.currentId)?.name}>
-                <Cpu size={15} aria-hidden="true" />
-                <select aria-label="Model" value={models.currentId ?? ''} disabled={running || changing || link !== 'ready' || (isCodex && !codexConnected)} onChange={e => {
-                  setModelError('');
-                  if (send({ type: 'set_model', modelId: e.target.value })) setChanging(true);
-                }}>
-                  <option value="" disabled>Provider default</option>
-                  {models.options.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
-                </select>
-                <ChevronDown size={14} aria-hidden="true" />
-              </label>
+              <ComposerPopover label={`Model: ${modelName}`} className="composer-model-popover" disabled={running || changing || link !== 'ready' || (isCodex && !codexConnected)}
+                trigger={<><Cpu size={15} /><span title={modelName}>{changing ? 'Changing model…' : modelName}</span><ChevronDown size={13} /></>}>
+                {close => <ModelPicker models={models} onSelect={id => { close(); changeModel(id); }} />}
+              </ComposerPopover>
             ) : modelLoadFailed && link === 'ready' ? (
               <button type="button" className="ui-button model-trigger" disabled={running} onClick={() => { if (send({ type: 'prepare' })) { setModelError(''); setModelLoadFailed(false); } }}><RefreshCw size={14} /> Retry models</button>
             ) : (
               <span className="composer-model-status" role="status"><Cpu size={15} />{link === 'offline' ? 'Models offline' : models ? 'CLI default' : 'Loading models…'}</span>
             ))}
             {isHeadless && <span className="composer-model-status">CLI default</span>}
-            {onOpenQuota && !isCodex && <button type="button" className="ui-button composer-quota" onClick={onOpenQuota}><Gauge size={15} /> Quota</button>}
+            {canViewQuota && !isCodex && <ComposerPopover label="Antigravity quota" className="composer-quota-popover" trigger={<><Gauge size={15} /><span>Quota</span></>}>
+              {close => <AgyQuota revision={quotaRevision} onClose={close} />}
+            </ComposerPopover>}
           </div>
           {running ? <button type="button" className="chat-send" aria-label="Stop agent" onClick={() => send({ type: 'cancel' })}><Square size={16} /></button> : <button type="submit" className="chat-send" aria-label="Send message" disabled={!prompt.trim() || busy || changing || (isCodex && !codexConnected) || Boolean(session && (link !== 'ready' || (isCodex && !models?.options.length)))}><ArrowUp size={19} /></button>}
         </div>
@@ -283,6 +293,20 @@ export function AgyChatPanel({ project, onOpenProjects, onOpenQuota, onAgyTurnCo
   function respond(item: PermissionRequest, optionId: string | null) {
     if (send({ type: 'permission_response', rpcId: item.rpcId, optionId })) setPermissions(prev => prev.filter(p => p.rpcId !== item.rpcId));
   }
+}
+
+function ModelPicker({ models, onSelect }: { models: Models; onSelect: (id: string) => void }) {
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLowerCase();
+  const matches = models.options.filter(model => model.name.toLowerCase().includes(term) || model.description?.toLowerCase().includes(term));
+  return <div className="composer-picker">
+    <div className="composer-popover-heading"><strong>Choose model</strong></div>
+    {models.options.length > 6 && <label className="composer-search"><Search size={15} /><input type="search" aria-label="Search models" placeholder="Search models…" value={query} onChange={event => setQuery(event.target.value)} /></label>}
+    {!matches.length && <p className="composer-popover-heading" role="status">No matching models.</p>}
+    {matches.map(model => <button key={model.id} type="button" className="composer-option" aria-pressed={models.currentId === model.id} onClick={() => onSelect(model.id)}>
+      <Cpu size={15} /><span><strong>{model.name}</strong>{model.description && <small>{model.description}</small>}</span>{models.currentId === model.id && <Check size={15} />}
+    </button>)}
+  </div>;
 }
 
 function Message({ message, providerName = 'Antigravity' }: { message: AgentMessage; providerName?: string }) {

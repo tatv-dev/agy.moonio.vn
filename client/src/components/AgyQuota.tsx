@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Gauge, RefreshCw } from 'lucide-react';
+import { Gauge, RefreshCw, X } from 'lucide-react';
 import { api } from '../lib/api';
 
 type Limit = { label: string; remaining: string; percent: number | null; resetsAt: string | null };
@@ -18,7 +18,7 @@ function windowLabel(label: string) {
   return label.replace(/\s+limit remaining$/i, '');
 }
 
-export function AgyQuota({ revision }: { revision: number }) {
+export function AgyQuota({ revision, onClose }: { revision: number; onClose: () => void }) {
   const inFlight = useRef<AbortController>(null);
   const queued = useRef(false);
   const lastAttempt = useRef(0);
@@ -77,7 +77,10 @@ export function AgyQuota({ revision }: { revision: number }) {
   return <section className="quota-body" aria-label="Antigravity quota" aria-busy={loading}>
     <header className="quota-heading">
       <div><h2><Gauge size={17} aria-hidden="true" /> Usage limits</h2><p>Google account connected to AGY CLI on this VPS. Models in a group can share a limit.</p></div>
-      <button type="button" className="ui-button quota-refresh" title="Refresh quota" aria-label="Refresh quota" disabled={loading} onClick={() => void refresh()}><RefreshCw size={16} /></button>
+      <div className="quota-actions">
+        <button type="button" className="ui-button quota-refresh" title="Refresh quota" aria-label="Refresh quota" disabled={loading} onClick={() => void refresh()}><RefreshCw size={16} /></button>
+        <button type="button" className="ui-button" title="Close quota" aria-label="Close quota" onClick={onClose}><X size={16} /></button>
+      </div>
     </header>
     <div className="quota-meta" role="status">{loading ? 'Checking quota…' : error ? usage ? `Showing last successful check · ${formatDate(usage.checkedAt)}` : 'Quota unavailable' : usage ? `Updated ${formatDate(usage.checkedAt)}` : 'Waiting to check quota'}</div>
     {error && <p className="chat-error" role="alert">{error}</p>}
