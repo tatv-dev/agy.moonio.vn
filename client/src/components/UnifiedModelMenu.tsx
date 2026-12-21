@@ -14,7 +14,36 @@ export type CodexCatalogModel = {
 };
 
 type Provider = 'acp' | 'codex';
-type ModelRow = ChoiceOption & { provider: Provider; selected: boolean; reasoning?: SelectionGroup };
+
+type LevelChoice = {
+  id: string;
+  label: string;
+  description?: string;
+  modelId: string;
+  reasoningId?: string;
+  isCurrent: boolean;
+};
+
+type SubModelChoice = {
+  key: string;
+  name: string;
+  defaultModelId: string;
+  activeSubLabel?: string;
+  isCurrent: boolean;
+  levels?: LevelChoice[];
+};
+
+type GroupedModelRow = {
+  key: string;
+  provider: Provider;
+  name: string;
+  description?: string;
+  defaultModelId: string;
+  activeSubLabel?: string;
+  selected: boolean;
+  levels?: LevelChoice[];
+  subModels?: SubModelChoice[];
+};
 
 interface UnifiedModelMenuProps {
   selectedProvider: Provider;
@@ -34,6 +63,179 @@ interface UnifiedModelMenuProps {
   onClose: () => void;
 }
 
+const LEVEL_ORDER = ['minimal', 'brief', 'low', 'balanced', 'medium', 'high', 'deep', 'xhigh', 'extra', 'extra high'];
+
+function levelRank(label: string): number {
+  const idx = LEVEL_ORDER.indexOf(label.trim().toLowerCase());
+  return idx === -1 ? 99 : idx;
+}
+
+function splitNameAndLevel(name: string): { base: string; level: string | null } {
+  const parenMatch = name.match(/^(.+?)\s*\((Minimal|Brief|Low|Balanced|Medium|High|Deep|XHigh|Extra|Extra High)\)$/i);
+  if (parenMatch) {
+    return { base: parenMatch[1].trim(), level: parenMatch[2].trim() };
+  }
+  const spaceMatch = name.match(/^(.+?)\s+(Minimal|Brief|Low|Balanced|Medium|High|Deep|XHigh|Extra High)$/i);
+  if (spaceMatch) {
+    return { base: spaceMatch[1].trim(), level: spaceMatch[2].trim() };
+  }
+  return { base: name.trim(), level: null };
+}
+
+function buildAgyModelRows(agyModels: AgyModelsState | undefined, selectedProvider: Provider): GroupedModelRow[] {
+  const options = agyModels?.options ?? [];
+  if (!options.length) return [];
+
+  const sessionReasoning = agyModels?.reasoning;
+  const currentId = selectedProvider === 'acp' ? (agyModels?.currentId ?? null) : null;
+
+  const sessionLevelChoices = (modelId: string, isModelSelected: boolean): LevelChoice[] | undefined => {
+    if (!sessionReasoning?.options.length) return undefined;
+    return sessionReasoning.options.map((r) => ({
+      id: r.id,
+      label: r.name,
+      description: r.description,
+      modelId,
+      reasoningId: r.id,
+      isCurrent: isModelSelected && sessionReasoning.currentId === r.id,
+    }));
+  };
+
+  const orchestratorEntries: Array<{ option: ChoiceOption; innerName: string; innerLevel: string | null }> = [];
+  const regularGroups = new Map<string, Array<{ option: ChoiceOption; level: string | null }>>();
+  const regularOrder: string[] = [];
+
+  for (const option of options) {
+    const orchMatch = option.name.match(/^Orchestrator\s*\((.+)\)$/i);
+    if (orchMatch) {
+      const inner = orchMatch[1].trim();
+      const { base, level } = splitNameAndLevel(inner);
+      orchestratorEntries.push({ option, innerName: base, innerLevel: level });
+      continue;
+    }
+    if (option.name.trim().toLowerCase() === 'orchestrator') {
+      orchestratorEntries.push({ option, innerName: 'Default', innerLevel: null });
+      continue;
+    }
+
+    const { base, level } = splitNameAndLevel(option.name);
+    if (!regularGroups.has(base)) {
+      regularGroups.set(base, []);
+      regularOrder.push(base);
+    }
+    regularGroups.get(base)!.push({ option, level });
+  }
+
+  const rows: GroupedModelRow[] = [];
+
+  for (const base of regularOrder) {
+    const items = regularGroups.get(base)!;
+    if (items.length >= 2 && items.every((i) => i.level !== null)) {
+      const sorted = [...items].sort((a, b) => levelRank(a.level!) - levelRank(b.level!));
+      const selectedItem = sorted.find((i) => i.option.id === currentId);
+      const mediumItem = sorted.find((i) => i.level!.toLowerCase() === 'medium') ?? sorted[0];
+      const activeItem = selectedItem ?? mediumItem;
+
+      rows.push({
+        key: `acp-group-${base}`,
+        provider: 'acp',
+        name: base,
+        description: activeItem.option.description,
+        defaultModelId: activeItem.option.id,
+        activeSubLabel: activeItem.level!,
+        selected: Boolean(selectedItem),
+        levels: sorted.map((i) => ({
+          id: i.option.id,
+          label: i.level!,
+          description: i.option.description,
+          modelId: i.option.id,
+          isCurrent: i.option.id === currentId,
+        })),
+      });
+    } else {
+      for (const { option } of items) {
+        const isSelected = option.id === currentId;
+        const activeR = isSelected
+          ? sessionReasoning?.options.find((r) => r.id === sessionReasoning.currentId)?.name
+          : undefined;
+        rows.push({
+          key: `acp-${option.id}`,
+          provider: 'acp',
+          name: option.name,
+          description: option.description,
+          defaultModelId: option.id,
+          activeSubLabel: activeR,
+          selected: isSelected,
+          levels: sessionLevelChoices(option.id, isSelected),
+        });
+      }
+    }
+  }
+
+  if (orchestratorEntries.length > 0) {
+    const subMap = new Map<string, Array<{ option: ChoiceOption; level: string | null }>>();
+    const subOrder: string[] = [];
+    for (const entry of orchestratorEntries) {
+      if (!subMap.has(entry.innerName)) {
+        subMap.set(entry.innerName, []);
+        subOrder.push(entry.innerName);
+      }
+      subMap.get(entry.innerName)!.push({ option: entry.option, level: entry.innerLevel });
+    }
+
+    const subModels: SubModelChoice[] = subOrder.map((subName) => {
+      const entries = subMap.get(subName)!;
+      if (entries.length >= 2 && entries.every((e) => e.level !== null)) {
+        const sorted = [...entries].sort((a, b) => levelRank(a.level!) - levelRank(b.level!));
+        const selectedEntry = sorted.find((e) => e.option.id === currentId);
+        const mediumEntry = sorted.find((e) => e.level!.toLowerCase() === 'medium') ?? sorted[0];
+        const activeEntry = selectedEntry ?? mediumEntry;
+        return {
+          key: `orch-sub-${subName}`,
+          name: subName,
+          defaultModelId: activeEntry.option.id,
+          activeSubLabel: activeEntry.level!,
+          isCurrent: Boolean(selectedEntry),
+          levels: sorted.map((e) => ({
+            id: e.option.id,
+            label: e.level!,
+            description: e.option.description,
+            modelId: e.option.id,
+            isCurrent: e.option.id === currentId,
+          })),
+        };
+      }
+      const single = entries[0];
+      const isSelected = single.option.id === currentId;
+      const activeR = isSelected
+        ? sessionReasoning?.options.find((r) => r.id === sessionReasoning.currentId)?.name
+        : undefined;
+      return {
+        key: `orch-sub-${single.option.id}`,
+        name: single.level ? `${subName} (${single.level})` : subName,
+        defaultModelId: single.option.id,
+        activeSubLabel: activeR,
+        isCurrent: isSelected,
+        levels: sessionLevelChoices(single.option.id, isSelected),
+      };
+    });
+
+    const activeSub = subModels.find((s) => s.isCurrent) ?? subModels[0];
+    const isAnyOrchSelected = subModels.some((s) => s.isCurrent);
+    rows.push({
+      key: 'acp-orchestrator',
+      provider: 'acp',
+      name: 'Orchestrator',
+      defaultModelId: activeSub.defaultModelId,
+      activeSubLabel: activeSub.activeSubLabel ? `${activeSub.name} ${activeSub.activeSubLabel}` : activeSub.name,
+      selected: isAnyOrchSelected,
+      subModels,
+    });
+  }
+
+  return rows;
+}
+
 function ModelIcon({ provider, name }: { provider: Provider; name: string }) {
   if (provider === 'codex') return <Bot size={15} className="composer-provider-icon codex" aria-hidden="true" />;
   if (/gemini|orchestrator/i.test(name)) return <Sparkles size={15} className="composer-provider-icon gemini" aria-hidden="true" />;
@@ -47,10 +249,13 @@ export function UnifiedModelMenu({
 }: UnifiedModelMenuProps) {
   const [query, setQuery] = useState('');
   const [usageOpen, setUsageOpen] = useState(false);
-  const [reasoningKey, setReasoningKey] = useState<string>();
+  const [activeRowKey, setActiveRowKey] = useState<string>();
+  const [activeSubModelKey, setActiveSubModelKey] = useState<string>();
+  const subPanelId = useId();
   const reasoningId = useId();
   const usageId = useId();
-  const reasoningTrigger = useRef<HTMLButtonElement>(null);
+  const rowTrigger = useRef<HTMLButtonElement>(null);
+  const subPanel = useRef<HTMLElement>(null);
   const reasoningPanel = useRef<HTMLElement>(null);
   const usageTrigger = useRef<HTMLButtonElement>(null);
   const usagePanel = useRef<HTMLDivElement>(null);
@@ -60,143 +265,298 @@ export function UnifiedModelMenu({
     if (usageOpen) usagePanel.current?.focus();
   }, [usageOpen]);
 
-  const agyOptions = agyModels?.options ?? [];
-  const models: ModelRow[] = [
-    ...agyOptions.map(model => ({
-      ...model, provider: 'acp' as const,
-      selected: selectedProvider === 'acp' && agyModels?.currentId === model.id,
-      // ACP advertises a session-level selector, not a separate catalog per model.
-      reasoning: agyModels?.reasoning && {
-        ...agyModels.reasoning,
-        currentId: agyModels.currentId === model.id ? agyModels.reasoning.currentId : null,
-      },
-    })),
-    ...codexModels.map(model => {
-      const selected = selectedProvider === 'codex' && activeCodexModelId === model.id;
-      return {
-        ...model, provider: 'codex' as const, selected,
-        reasoning: { options: model.efforts ?? [], currentId: (selected ? activeCodexReasoningId : null) ?? model.defaultEffort ?? null },
-      };
-    }),
-  ];
-  const keyOf = (model: ModelRow) => `${model.provider}-${model.id}`;
+  const agyRows = buildAgyModelRows(agyModels, selectedProvider);
+  const codexRows: GroupedModelRow[] = codexModels.map((model) => {
+    const selected = selectedProvider === 'codex' && activeCodexModelId === model.id;
+    const efforts = model.efforts ?? [];
+    const currentEffortId = (selected ? activeCodexReasoningId : null) ?? model.defaultEffort ?? null;
+    const activeEffort = efforts.find((e) => e.id === currentEffortId);
+    return {
+      key: `codex-${model.id}`,
+      provider: 'codex',
+      name: model.name,
+      defaultModelId: model.id,
+      activeSubLabel: activeEffort?.name,
+      selected,
+      levels: efforts.length
+        ? efforts.map((e) => ({
+            id: e.id,
+            label: e.name,
+            description: e.description,
+            modelId: model.id,
+            reasoningId: e.id,
+            isCurrent: e.id === currentEffortId,
+          }))
+        : undefined,
+    };
+  });
+
+  const allRows = [...agyRows, ...codexRows];
   const term = query.trim().toLowerCase();
-  const filtered = term ? models.filter(model => model.name.toLowerCase().includes(term) || model.description?.toLowerCase().includes(term)) : models;
-  const target = filtered.find(model => keyOf(model) === reasoningKey && model.reasoning?.options.length);
+  const filtered = term
+    ? allRows.filter((row) =>
+        row.name.toLowerCase().includes(term) ||
+        row.description?.toLowerCase().includes(term) ||
+        row.subModels?.some((s) => s.name.toLowerCase().includes(term)),
+      )
+    : allRows;
+
+  const activeRow = filtered.find((row) => row.key === activeRowKey && (row.levels?.length || row.subModels?.length));
+  const activeSubModel = activeRow?.subModels?.find((s) => s.key === activeSubModelKey && s.levels?.length);
+  const activeLevels = activeRow?.subModels ? activeSubModel?.levels : activeRow?.levels;
+  const activeLevelsTitle = activeRow?.subModels ? activeSubModel?.name : activeRow?.name;
+  const activeProvider = activeRow?.provider ?? 'acp';
 
   function select(provider: Provider, id: string, level?: string) {
     onSelectModel(provider, id, level);
     onClose();
   }
 
-  function closeReasoning(restoreFocus = false) {
-    setReasoningKey(undefined);
-    if (restoreFocus) reasoningTrigger.current?.focus();
+  function closeSubPanels(restoreFocus = false) {
+    setActiveSubModelKey(undefined);
+    setActiveRowKey(undefined);
+    if (restoreFocus) rowTrigger.current?.focus();
   }
 
   function closeUsage() {
     setUsageOpen(false);
-    // Restore focus after React removes inert from the underlying menu.
     requestAnimationFrame(() => usageTrigger.current?.focus());
   }
 
-  return <div className="composer-model-layers" onKeyDown={event => {
-    if (event.key !== 'Escape' || (!usageOpen && !target)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (usageOpen) closeUsage();
-    else closeReasoning(Boolean(reasoningPanel.current?.contains(document.activeElement)));
-  }}>
-    <div className="composer-picker composer-model-picker">
-      <header className="composer-menu-header">
-        <strong>Model</strong>
-        <button type="button" className="ui-button composer-menu-icon quota-refresh" title="Refresh models" aria-label="Refresh models" disabled={loading} data-refreshing={loading} onClick={() => { closeReasoning(); onRefresh(); }}>
-          <RefreshCw size={14} aria-hidden="true" />
-        </button>
-      </header>
-      {models.length > 5 && <label className="composer-search">
-        <Search size={14} aria-hidden="true" />
-        <input type="search" aria-label="Search models" placeholder="Search models…" value={query} onChange={event => {
-          closeReasoning(); setQuery(event.target.value);
-          if (list.current) list.current.scrollTop = 0;
-        }} />
-      </label>}
-      <div className="composer-model-list" ref={list} role="group" aria-label="Available models" onScroll={() => closeReasoning()}>
-        {filtered.map(model => {
-          const key = keyOf(model);
-          const level = model.reasoning?.options.find(option => option.id === model.reasoning?.currentId);
-          return <div className="composer-model-row" key={key}>
-            <button type="button" className="composer-option composer-model-main" aria-pressed={model.selected} title={model.name} onClick={() => select(model.provider, model.id)}>
-              <ModelIcon provider={model.provider} name={model.name} />
-              <span className="composer-model-text"><strong>{model.name}</strong>{level && <small className="composer-model-sub">{level.name}</small>}</span>
-              {model.selected && <Check size={15} aria-hidden="true" />}
-            </button>
-            {!!model.reasoning?.options.length && <button type="button" className="ui-button composer-menu-subbtn" title="Choose reasoning level" aria-label={`Reasoning level for ${model.name}`} aria-expanded={target === model} aria-controls={target === model ? reasoningId : undefined}
-              onPointerEnter={event => {
-                if (event.pointerType !== 'mouse') return;
-                setUsageOpen(false);
-                reasoningTrigger.current = event.currentTarget;
-                setReasoningKey(key);
+  const hasSideOverlay = Boolean(usageOpen || activeRow);
+
+  return (
+    <div
+      className="composer-model-layers"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !hasSideOverlay) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (usageOpen) closeUsage();
+        else if (activeSubModelKey) setActiveSubModelKey(undefined);
+        else closeSubPanels(Boolean(subPanel.current?.contains(document.activeElement) || reasoningPanel.current?.contains(document.activeElement)));
+      }}
+    >
+      <div className="composer-picker composer-model-picker">
+        <header className="composer-menu-header">
+          <strong>Model</strong>
+          <button
+            type="button"
+            className="ui-button composer-menu-icon quota-refresh"
+            title="Refresh models"
+            aria-label="Refresh models"
+            disabled={loading}
+            data-refreshing={loading}
+            onClick={() => { closeSubPanels(); onRefresh(); }}
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+          </button>
+        </header>
+        {allRows.length > 5 && (
+          <label className="composer-search">
+            <Search size={14} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search models"
+              placeholder="Search models…"
+              value={query}
+              onChange={(event) => {
+                closeSubPanels();
+                setQuery(event.target.value);
+                if (list.current) list.current.scrollTop = 0;
               }}
-              onClick={event => {
-                setUsageOpen(false);
-                reasoningTrigger.current = event.currentTarget;
-                setReasoningKey(key);
-                requestAnimationFrame(() => reasoningPanel.current?.querySelector<HTMLButtonElement>('.composer-option')?.focus());
-              }}><ChevronRight size={14} aria-hidden="true" /></button>}
-          </div>;
-        })}
-        {!agyOptions.length && !term && <button type="button" className="composer-option composer-model-main composer-model-fallback" onClick={() => select('acp', '')}>
-          <Sparkles size={15} className="composer-provider-icon gemini" aria-hidden="true" /><span><strong>Antigravity</strong><small>{loading ? 'Loading models…' : 'Load Antigravity models'}</small></span>
-          {selectedProvider === 'acp' && <Check size={15} aria-hidden="true" />}
-        </button>}
-        {term && !filtered.length && <p className="composer-popover-heading" role="status">No matching models.</p>}
+            />
+          </label>
+        )}
+        <div className="composer-model-list" ref={list} role="group" aria-label="Available models" onScroll={() => closeSubPanels()}>
+          {filtered.map((row) => {
+            const hasSub = Boolean(row.levels?.length || row.subModels?.length);
+            return (
+              <div className="composer-model-row" key={row.key}>
+                <button
+                  type="button"
+                  className="composer-option composer-model-main"
+                  aria-pressed={row.selected}
+                  title={row.name}
+                  onClick={() => select(row.provider, row.defaultModelId)}
+                >
+                  <ModelIcon provider={row.provider} name={row.name} />
+                  <span className="composer-model-text">
+                    <strong>{row.name}</strong>
+                    {row.activeSubLabel && <small className="composer-model-sub">{row.activeSubLabel}</small>}
+                  </span>
+                  {row.selected && <Check size={15} aria-hidden="true" />}
+                </button>
+                {hasSub && (
+                  <button
+                    type="button"
+                    className="ui-button composer-menu-subbtn"
+                    title={row.subModels ? 'Choose planner model' : 'Choose reasoning level'}
+                    aria-label={row.subModels ? `Choose model for ${row.name}` : `Reasoning level for ${row.name}`}
+                    aria-expanded={activeRow === row}
+                    aria-controls={activeRow === row ? (row.subModels ? subPanelId : reasoningId) : undefined}
+                    onPointerEnter={(event) => {
+                      if (event.pointerType !== 'mouse') return;
+                      setUsageOpen(false);
+                      rowTrigger.current = event.currentTarget;
+                      setActiveRowKey(row.key);
+                      setActiveSubModelKey(undefined);
+                    }}
+                    onClick={(event) => {
+                      setUsageOpen(false);
+                      rowTrigger.current = event.currentTarget;
+                      setActiveRowKey(row.key);
+                      setActiveSubModelKey(undefined);
+                      requestAnimationFrame(() => {
+                        const targetEl = row.subModels ? subPanel.current : reasoningPanel.current;
+                        targetEl?.querySelector<HTMLButtonElement>('.composer-option')?.focus();
+                      });
+                    }}
+                  >
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {!agyRows.length && !term && (
+            <button type="button" className="composer-option composer-model-main composer-model-fallback" onClick={() => select('acp', '')}>
+              <Sparkles size={15} className="composer-provider-icon gemini" aria-hidden="true" />
+              <span><strong>Antigravity</strong><small>{loading ? 'Loading models…' : 'Load Antigravity models'}</small></span>
+              {selectedProvider === 'acp' && <Check size={15} aria-hidden="true" />}
+            </button>
+          )}
+          {term && !filtered.length && <p className="composer-popover-heading" role="status">No matching models.</p>}
+        </div>
+        {!codexConnected && onOpenAccounts && !term && (
+          <button type="button" className="composer-option" onClick={() => { onClose(); onOpenAccounts(); }}>
+            <Bot size={15} className="composer-provider-icon codex" aria-hidden="true" />
+            <span><strong>ChatGPT · Codex</strong><small>Connect account to list GPT models</small></span>
+          </button>
+        )}
+        {canViewQuota && (
+          <div className="composer-menu-footer">
+            <button
+              ref={usageTrigger}
+              type="button"
+              className="composer-option"
+              aria-haspopup="dialog"
+              aria-expanded={usageOpen}
+              aria-controls={usageOpen ? usageId : undefined}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== 'mouse') return;
+                closeSubPanels();
+                setUsageOpen(true);
+              }}
+              onClick={() => {
+                closeSubPanels();
+                setUsageOpen((v) => !v);
+              }}
+            >
+              <Gauge size={15} aria-hidden="true" />
+              <span><strong>View Usage</strong></span>
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
-      {!codexConnected && onOpenAccounts && !term && <button type="button" className="composer-option" onClick={() => { onClose(); onOpenAccounts(); }}>
-        <Bot size={15} className="composer-provider-icon codex" aria-hidden="true" /><span><strong>ChatGPT · Codex</strong><small>Connect account to list GPT models</small></span>
-      </button>}
-      {canViewQuota && <div className="composer-menu-footer">
-        <button
-          ref={usageTrigger}
-          type="button"
-          className="composer-option"
-          aria-haspopup="dialog"
-          aria-expanded={usageOpen}
-          aria-controls={usageOpen ? usageId : undefined}
-          onPointerEnter={event => {
-            if (event.pointerType !== 'mouse') return;
-            closeReasoning();
-            setUsageOpen(true);
-          }}
+
+      {hasSideOverlay && (
+        <div
+          className="composer-sheet-backdrop"
           onClick={() => {
-            closeReasoning();
-            setUsageOpen(v => !v);
+            if (usageOpen) closeUsage();
+            else closeSubPanels(true);
           }}
-        >
-          <Gauge size={15} aria-hidden="true" /><span><strong>View Usage</strong></span><ChevronRight size={14} aria-hidden="true" />
-        </button>
-      </div>}
+        />
+      )}
+
+      {activeRow?.subModels && !usageOpen && (
+        <section ref={subPanel} id={subPanelId} className="composer-submodel-popup" aria-label={`Models for ${activeRow.name}`}>
+          <header className="composer-menu-header">
+            <strong className="truncate">{activeRow.name}</strong>
+            <button type="button" className="ui-button composer-menu-icon" aria-label="Close models" onClick={() => closeSubPanels(true)}>
+              <X size={14} />
+            </button>
+          </header>
+          {activeRow.subModels.map((sub) => (
+            <div className="composer-model-row" key={sub.key}>
+              <button
+                type="button"
+                className="composer-option composer-model-main"
+                aria-pressed={sub.isCurrent}
+                onClick={() => select(activeRow.provider, sub.defaultModelId)}
+              >
+                <span className="composer-model-text">
+                  <strong>{sub.name}</strong>
+                  {sub.activeSubLabel && <small className="composer-model-sub">{sub.activeSubLabel}</small>}
+                </span>
+                {sub.isCurrent && <Check size={15} aria-hidden="true" />}
+              </button>
+              {!!sub.levels?.length && (
+                <button
+                  type="button"
+                  className="ui-button composer-menu-subbtn"
+                  title="Choose reasoning level"
+                  aria-label={`Reasoning level for ${sub.name}`}
+                  aria-expanded={activeSubModel === sub}
+                  aria-controls={activeSubModel === sub ? reasoningId : undefined}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType !== 'mouse') return;
+                    setActiveSubModelKey(sub.key);
+                  }}
+                  onClick={() => {
+                    setActiveSubModelKey(sub.key);
+                    requestAnimationFrame(() => reasoningPanel.current?.querySelector<HTMLButtonElement>('.composer-option')?.focus());
+                  }}
+                >
+                  <ChevronRight size={14} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {activeLevels && !usageOpen && (
+        <section ref={reasoningPanel} id={reasoningId} className="composer-reasoning-popup" aria-label={`Reasoning level for ${activeLevelsTitle}`}>
+          <header className="composer-menu-header">
+            <strong className="truncate">{activeLevelsTitle}</strong>
+            <button
+              type="button"
+              className="ui-button composer-menu-icon"
+              aria-label="Close reasoning levels"
+              onClick={() => {
+                if (activeSubModelKey) setActiveSubModelKey(undefined);
+                else closeSubPanels(true);
+              }}
+            >
+              <X size={14} />
+            </button>
+          </header>
+          {activeLevels.map((level) => (
+            <button
+              key={level.id}
+              type="button"
+              className="composer-option"
+              aria-pressed={level.isCurrent}
+              onClick={() => select(activeProvider, level.modelId, level.reasoningId)}
+            >
+              <span>
+                <strong>{level.label}</strong>
+                {level.description && <small>{level.description}</small>}
+              </span>
+              {level.isCurrent && <Check size={15} aria-hidden="true" />}
+            </button>
+          ))}
+        </section>
+      )}
+
+      {canViewQuota && usageOpen && (
+        <div id={usageId} ref={usagePanel} className="composer-usage-popup" role="dialog" aria-label="Usage" tabIndex={-1}>
+          <AgyQuota embedded revision={quotaRevision} usage={quotaUsage} onUsage={onQuotaUsage} onClose={closeUsage} />
+        </div>
+      )}
     </div>
-    {((target?.reasoning && !usageOpen) || (canViewQuota && usageOpen)) && (
-      <div
-        className="composer-sheet-backdrop"
-        onClick={() => {
-          if (usageOpen) closeUsage();
-          else closeReasoning(true);
-        }}
-      />
-    )}
-    {target?.reasoning && !usageOpen && <section ref={reasoningPanel} id={reasoningId} className="composer-reasoning-popup" aria-label={`Reasoning level for ${target.name}`}>
-      <header className="composer-menu-header"><strong className="truncate">{target.name}</strong><button type="button" className="ui-button composer-menu-icon" aria-label="Close reasoning levels" onClick={() => closeReasoning(true)}><X size={14} /></button></header>
-      {target.reasoning.options.map(level => <button key={level.id} type="button" className="composer-option" aria-pressed={level.id === target.reasoning?.currentId} onClick={() => select(target.provider, target.id, level.id)}>
-        <span><strong>{level.name}</strong>{level.description && <small>{level.description}</small>}</span>
-        {level.id === target.reasoning?.currentId && <Check size={15} aria-hidden="true" />}
-      </button>)}
-    </section>}
-    {canViewQuota && usageOpen && (
-      <div id={usageId} ref={usagePanel} className="composer-usage-popup" role="dialog" aria-label="Usage" tabIndex={-1}>
-        <AgyQuota embedded revision={quotaRevision} usage={quotaUsage} onUsage={onQuotaUsage} onClose={closeUsage} />
-      </div>
-    )}
-  </div>;
+  );
 }

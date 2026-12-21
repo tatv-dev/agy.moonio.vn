@@ -165,6 +165,10 @@ function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
         await runtime.setModel(msg.modelId);
       } else if (msg.type === 'set_reasoning' && typeof msg.reasoningId === 'string' && msg.reasoningId.length > 0 && msg.reasoningId.length <= 256) {
         await runtime.setReasoning(msg.reasoningId);
+      } else if (msg.type === 'queue_model') {
+        const modelId = typeof msg.modelId === 'string' && msg.modelId.length <= 256 ? msg.modelId : undefined;
+        const reasoningId = typeof msg.reasoningId === 'string' && msg.reasoningId.length <= 256 ? msg.reasoningId : undefined;
+        runtime.queueModelSelection(modelId, reasoningId);
       } else if (msg.type === 'set_execution_mode' && (msg.mode === 'review' || msg.mode === 'turbo')) {
         runtime.setExecutionMode(msg.mode);
       } else if (msg.type === 'prompt' && ((typeof msg.text === 'string' && msg.text.length <= 16000) || Array.isArray(msg.attachments))) {

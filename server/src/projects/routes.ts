@@ -96,16 +96,19 @@ function resolvePreviewFile(projectRoot: string, rawInput: string): string {
   }
 
   const artifactRoots = new Set<string>();
-  for (const base of [
-    path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
-    path.resolve(path.dirname(config.dbPath), '..', '.gemini', 'antigravity', 'brain'),
-    process.env.HOME ? path.join(process.env.HOME, '.gemini', 'antigravity', 'brain') : '',
-  ]) {
-    if (!base) continue;
-    try {
-      if (fs.existsSync(base)) artifactRoots.add(fs.realpathSync(base));
-    } catch {
-      // Ignore inaccessible artifact root
+  const baseHomes = [
+    os.homedir(),
+    path.resolve(path.dirname(config.dbPath), '..'),
+    process.env.HOME ?? '',
+  ].filter(Boolean);
+  for (const home of baseHomes) {
+    for (const sub of ['antigravity', 'antigravity-cli']) {
+      const base = path.join(home, '.gemini', sub, 'brain');
+      try {
+        if (fs.existsSync(base)) artifactRoots.add(fs.realpathSync(base));
+      } catch {
+        // Ignore inaccessible artifact root
+      }
     }
   }
 

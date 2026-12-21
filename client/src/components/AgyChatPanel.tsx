@@ -138,6 +138,7 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   const [codexCatalog, setCodexCatalog] = useState<CodexCatalogModel[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [changing, setChanging] = useState(false);
+  const [nextModelLabel, setNextModelLabel] = useState('');
   const [modelError, setModelError] = useState('');
   const [error, setError] = useState('');
   const [reconnect, setReconnect] = useState(0);
@@ -324,6 +325,7 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
     setEditingQueueText('');
     setModels(undefined);
     setChanging(false);
+    setNextModelLabel('');
     setModelError('');
     setRunning(false);
     sending.current = false;
@@ -453,7 +455,7 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
           }
           case 'permission_request': setPermissions(prev => [...prev.filter(item => item.rpcId !== p.rpcId), p]); break;
           case 'turn_complete':
-            setRunning(false); setPermissions([]); sending.current = false; void refresh(true);
+            setRunning(false); setPermissions([]); setNextModelLabel(''); sending.current = false; void refresh(true);
             notifyFilesChanged(true);
             if (canViewQuota && session.mode !== 'codex') setQuotaRevision(value => value + 1);
             break;
@@ -593,6 +595,27 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   function handleSelectUnifiedModel(targetProvider: Provider, modelId: string, reasoningId?: string) {
     if (targetProvider === 'codex' && !codexConnected) { onOpenAccounts?.(); return; }
     setModelError('');
+    if (running || sending.current) {
+      if (targetProvider !== selectedProvider) {
+        setModelError('Wait for the current turn to finish before switching providers.');
+        return;
+      }
+      if (session) {
+        send({
+          type: 'queue_model',
+          ...(modelId ? { modelId } : {}),
+          ...(reasoningId ? { reasoningId } : {}),
+        });
+        const labelBase = targetProvider === 'codex'
+          ? (codexCatalog.find(m => m.id === modelId)?.name ?? activeModelName)
+          : (effectiveAgyModels?.options.find(m => m.id === modelId)?.name ?? activeModelName);
+        const labelReason = targetProvider === 'codex'
+          ? codexCatalog.find(m => m.id === modelId)?.efforts?.find(e => e.id === reasoningId)?.name
+          : effectiveAgyModels?.reasoning?.options.find(r => r.id === reasoningId)?.name;
+        setNextModelLabel(labelReason ? `${labelBase} (${labelReason})` : labelBase);
+      }
+      return;
+    }
     if (targetProvider === selectedProvider && session) {
       if (modelId && modelId !== models?.currentId) {
         pendingReasoning.current = reasoningId ?? null;
@@ -629,7 +652,7 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   const provider = session?.mode ?? mode;
   const isHeadless = provider === 'headless';
   const isCodex = selectedProvider === 'codex';
-  const settingsDisabled = running || changing || sending.current || Boolean(session && link !== 'ready') || (isCodex && !codexConnected);
+  const settingsDisabled = changing || Boolean(session && link !== 'ready') || (isCodex && !codexConnected);
 
   const effectiveAgyModels = !isCodex && models ? models : agyCatalog;
   const activeModelId = isCodex ? (models?.currentId ?? null) : (effectiveAgyModels?.currentId ?? null);
@@ -719,29 +742,23 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
       {(error || modelError) && <div className="chat-error" role="alert">{error || modelError} <button type="button" onClick={() => { setError(''); setModelError(''); }}>Dismiss</button></div>}
       {session && link === 'offline' && <div className="chat-error" role="status">Disconnected. Your draft stays here. <button type="button" onClick={() => setReconnect(v => v + 1)}><RefreshCw size={13} /> Reconnect</button></div>}
       {providerNotice && <p className="composer-provider-note" role="status">{providerNotice}</p>}
-      {queue.length > 0 && (() => {
-        const pendingCount = queue.filter(item => item.status === 'pending').length;
-        const hasRunning = queue.some(item => item.status === 'running');
-        const summary = hasRunning
-          ? (pendingCount > 0 ? `1 running · ${pendingCount} queued` : 'Running')
-          : `${pendingCount} queued`;
+      {(() => {
+        const pendingQueue = queue.filter(item => item.status === 'pending');
+        if (pendingQueue.length === 0) return null;
         return (
           <section className="chat-queue" aria-label="Message queue">
             <header className="chat-queue-header">
               <strong>Queue</strong>
-              <span>{summary}</span>
+              <span>{pendingQueue.length} waiting</span>
             </header>
             <div className="chat-queue-list">
-              {queue.map((item, idx) => {
+              {pendingQueue.map((item, idx) => {
                 const isEditing = editingQueueId === item.id;
-                const pendingIndex = item.status === 'pending'
-                  ? queue.slice(0, idx + 1).filter(q => q.status === 'pending').length
-                  : 0;
                 const label = item.text || (item.attachmentNames.length ? `[${item.attachmentNames.join(', ')}]` : '(empty)');
                 return (
-                  <div className="chat-queue-item" key={item.id} data-status={item.status}>
-                    <span className="chat-queue-badge" data-status={item.status}>
-                      {item.status === 'running' ? 'Running' : `#${pendingIndex}`}
+                  <div className="chat-queue-item" key={item.id} data-status="pending">
+                    <span className="chat-queue-badge" data-status="pending">
+                      #{idx + 1}
                     </span>
                     {isEditing ? (
                       <div className="chat-queue-edit">
@@ -972,9 +989,13 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
                 trigger={
                   <>
                     {isCodex ? <Bot size={15} /> : <Sparkles size={15} />}
-                    <span title={activeModelName}>
-                      {changing ? 'Applying…' : activeModelName}
-                      {activeReasoningName && !changing && <small className="composer-trigger-sub"> {activeReasoningName}</small>}
+                    <span title={running && nextModelLabel ? `Next: ${nextModelLabel}` : activeModelName}>
+                      {changing
+                        ? 'Applying…'
+                        : running && nextModelLabel
+                          ? `Next: ${nextModelLabel}`
+                          : activeModelName}
+                      {activeReasoningName && !changing && !(running && nextModelLabel) && <small className="composer-trigger-sub"> {activeReasoningName}</small>}
                     </span>
                     <ChevronDown size={13} />
                   </>

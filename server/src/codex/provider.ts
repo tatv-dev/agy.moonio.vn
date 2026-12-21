@@ -147,6 +147,7 @@ export class CodexSession extends EventEmitter {
   private cancelRequested = false;
   private activePrompt: QueuedPrompt | null = null;
   private queue: QueuedPrompt[] = [];
+  private queuedSelection: { modelId?: string; reasoningId?: string } | null = null;
 
   constructor(private id: string, private root: string) { super(); }
   getStatus() { return active === this ? 'running' : 'idle'; }
@@ -367,6 +368,16 @@ export class CodexSession extends EventEmitter {
     }
   }
 
+  queueModelSelection(modelId?: string, reasoningId?: string) {
+    if (this.stopping) return;
+    if (active !== this && !changing && !login) {
+      if (modelId && modelId !== this.model) void this.setModel(modelId);
+      if (reasoningId) void this.setReasoning(reasoningId);
+      return;
+    }
+    this.queuedSelection = { modelId, reasoningId };
+  }
+
   finish(save: boolean) {
     if (active !== this) return;
     clearTimeout(this.turnTimer);
@@ -377,12 +388,19 @@ export class CodexSession extends EventEmitter {
     this.response.clear();
     this.emitQueueUpdate();
     this.event('turn_complete', {});
-    if (!this.stopping && this.queue.length > 0 && !changing && !login) {
-      const next = this.queue.shift()!;
+    if (!this.stopping && (this.queue.length > 0 || this.queuedSelection) && !changing && !login) {
+      const next = this.queue.shift();
+      const sel = this.queuedSelection;
+      this.queuedSelection = null;
       setImmediate(() => {
-        if (!this.stopping && !active && !changing && !login) {
-          void this.startTurn(next, true);
-        }
+        void (async () => {
+          if (this.stopping || active || changing || login) return;
+          if (sel?.modelId && sel.modelId !== this.model) await this.setModel(sel.modelId);
+          if (sel?.reasoningId) await this.setReasoning(sel.reasoningId);
+          if (next && !this.stopping && !active && !changing && !login) {
+            void this.startTurn(next, true);
+          }
+        })();
       });
     }
   }

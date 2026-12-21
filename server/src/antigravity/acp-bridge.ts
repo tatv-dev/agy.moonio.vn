@@ -79,6 +79,7 @@ class AcpSessionRuntime extends EventEmitter {
   private pendingPermissions = new Map<number | string, Record<string, unknown>>();
   private activePrompt: QueuedPrompt | null = null;
   private queue: QueuedPrompt[] = [];
+  private queuedSelection: { modelId?: string; reasoningId?: string } | null = null;
 
   constructor(sessionId: string, projectRoot: string, mode: AgentMode) {
     super();
@@ -513,6 +514,30 @@ class AcpSessionRuntime extends EventEmitter {
     }
   }
 
+  queueModelSelection(modelId?: string, reasoningId?: string): void {
+    if (this.disposed) return;
+    if (!this.turnActive && !this.selectionChanging) {
+      void (async () => {
+        if (modelId && modelId !== this.models.currentId) await this.setModel(modelId);
+        if (reasoningId && reasoningId !== this.models.reasoning?.currentId) await this.setReasoning(reasoningId);
+      })();
+      return;
+    }
+    this.queuedSelection = { modelId, reasoningId };
+  }
+
+  private async applyQueuedSelection(): Promise<void> {
+    const sel = this.queuedSelection;
+    this.queuedSelection = null;
+    if (!sel || this.disposed) return;
+    if (sel.modelId && sel.modelId !== this.models.currentId) {
+      await this.setModel(sel.modelId);
+    }
+    if (sel.reasoningId && sel.reasoningId !== this.models.reasoning?.currentId) {
+      await this.setReasoning(sel.reasoningId);
+    }
+  }
+
   private async executePrompt(entry: QueuedPrompt, fromQueue: boolean): Promise<void> {
     this.turnActive = true;
     this.activePrompt = entry;
@@ -530,12 +555,16 @@ class AcpSessionRuntime extends EventEmitter {
         this.activePrompt = null;
         this.emitQueueUpdate();
       }
-      if (!this.disposed && this.queue.length > 0 && !this.selectionChanging) {
-        const next = this.queue.shift()!;
+      if (!this.disposed && (this.queue.length > 0 || this.queuedSelection) && !this.selectionChanging) {
+        const next = this.queue.shift();
         setImmediate(() => {
-          if (!this.disposed && !this.turnActive) {
-            void this.executePrompt(next, true);
-          }
+          void (async () => {
+            if (this.disposed || this.turnActive) return;
+            await this.applyQueuedSelection();
+            if (next && !this.disposed && !this.turnActive) {
+              void this.executePrompt(next, true);
+            }
+          })();
         });
       }
     }

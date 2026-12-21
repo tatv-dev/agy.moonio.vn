@@ -469,14 +469,14 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .composer-model-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-model-text .composer-model-sub { flex: none; }
 .composer-sheet-backdrop { display: none; }
-.composer-reasoning-popup, .composer-usage-popup { flex: none; max-height: min(440px, calc(100dvh - 32px)); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--model-control-border); border-radius: 12px; background: var(--surface); box-shadow: 0 10px 28px rgb(0 0 0 / .28); }
-.composer-reasoning-popup { width: 240px; padding: 6px; display: grid; gap: 3px; font-size: 13px; }
+.composer-reasoning-popup, .composer-submodel-popup, .composer-usage-popup { flex: none; max-height: min(440px, calc(100dvh - 32px)); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--model-control-border); border-radius: 12px; background: var(--surface); box-shadow: 0 10px 28px rgb(0 0 0 / .28); }
+.composer-reasoning-popup, .composer-submodel-popup { width: 240px; padding: 6px; display: grid; gap: 3px; font-size: 13px; }
 .composer-reasoning-popup .composer-option { width: 100%; }
 .composer-usage-popup { width: 310px; }
 @media (max-width: 720px) {
   .composer-model-layers { display: block; }
   .composer-sheet-backdrop { display: block; position: fixed; inset: 0; z-index: 2; background: rgb(0 0 0 / .45); }
-  .composer-reasoning-popup, .composer-usage-popup { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); width: auto; max-height: 70dvh; z-index: 3; border-radius: 14px; }
+  .composer-reasoning-popup, .composer-submodel-popup, .composer-usage-popup { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); width: auto; max-height: 70dvh; z-index: 3; border-radius: 14px; }
 }
 @media (max-width: 540px) { .composer-model-list { --model-row-height: 46px; } }
 .composer-model-sub, .composer-trigger-sub { color: var(--muted); font-weight: 450; font-size: 11px; }
