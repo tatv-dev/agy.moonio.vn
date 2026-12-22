@@ -15,7 +15,7 @@ import {
   listAgyProfiles,
   setActiveAgyProfile,
   setAgyRoutingFallback,
-  setProjectAgyProfile,
+  setProjectsAgyProfile,
 } from './agy-profiles.js';
 
 export type AgyAuthState = 'idle' | 'awaiting_auth' | 'completed' | 'failed';
@@ -218,6 +218,21 @@ export async function registerAgyAuthRoutes(app: FastifyInstance): Promise<void>
     return getAgyRouting();
   });
 
+  app.put('/api/agy/routing/projects', { preHandler: requireAdmin }, async (req, reply) => {
+    const parsed = z.object({
+      projectIds: z.array(z.string().trim().min(1).max(64)).min(1).max(1000),
+      profileId: z.string().trim().min(1).max(64).nullable(),
+    }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid AGY profile assignment' });
+    const profileId = parsed.data.profileId;
+    const projectIds = [...new Set(parsed.data.projectIds)];
+    if (projectIds.some((id) => !getProjectById(id))) return reply.code(404).send({ error: 'One or more projects were not found' });
+    if (profileId !== null && !agyProfileExists(profileId)) return reply.code(404).send({ error: 'AGY profile not found' });
+    setProjectsAgyProfile(projectIds, profileId);
+    logAudit(req.authUser!.id, 'agy.project_profile_bulk', `${projectIds.join(', ')}: ${profileId ?? 'fallback'}`, req.ip);
+    return getAgyRouting();
+  });
+
   app.put('/api/agy/routing/projects/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const parsed = z.object({ profileId: z.string().trim().min(1).max(64).nullable() }).safeParse(req.body);
@@ -225,7 +240,7 @@ export async function registerAgyAuthRoutes(app: FastifyInstance): Promise<void>
     if (!getProjectById(id)) return reply.code(404).send({ error: 'Project not found' });
     const { profileId } = parsed.data;
     if (profileId !== null && !agyProfileExists(profileId)) return reply.code(404).send({ error: 'AGY profile not found' });
-    setProjectAgyProfile(id, profileId);
+    setProjectsAgyProfile([id], profileId);
     logAudit(req.authUser!.id, 'agy.project_profile', `${id}: ${profileId ?? 'fallback'}`, req.ip);
     return getAgyRouting();
   });

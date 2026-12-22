@@ -157,13 +157,17 @@ export function setAgyRoutingFallback(fallback: AgyRoutingFallback): void {
   getDb().prepare('INSERT INTO agy_routing_settings (id, fallback) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET fallback = excluded.fallback').run(fallback);
 }
 
-export function setProjectAgyProfile(projectId: string, profileId: string | null): void {
+export function setProjectsAgyProfile(projectIds: string[], profileId: string | null): void {
   const db = getDb();
-  if (profileId === null) {
-    db.prepare('DELETE FROM agy_project_profiles WHERE project_id = ?').run(projectId);
-  } else {
-    db.prepare('INSERT INTO agy_project_profiles (project_id, profile_id) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET profile_id = excluded.profile_id').run(projectId, profileId);
-  }
+  db.transaction(() => {
+    if (profileId === null) {
+      const clear = db.prepare('DELETE FROM agy_project_profiles WHERE project_id = ?');
+      for (const id of projectIds) clear.run(id);
+    } else {
+      const assign = db.prepare('INSERT INTO agy_project_profiles (project_id, profile_id) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET profile_id = excluded.profile_id');
+      for (const id of projectIds) assign.run(id, profileId);
+    }
+  })();
 }
 
 export function getProjectAgyProfileId(userId: string, projectId?: string): string {

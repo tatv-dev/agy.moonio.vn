@@ -151,6 +151,24 @@ await test('scoped user can only access assigned project folders and admin can m
     assert.deepEqual(deletedProfile.json().routing.assignments, []);
     assert.equal(getProjectAgyProfileId(devUser.id, 'proj-a'), 'default');
 
+    // Bulk routing applies only to the selected projects and rejects invalid batches in full.
+    const bulkUrl = '/api/agy/routing/projects';
+    const bulkProfile = await asAdmin('POST', '/api/agy/profiles', { name: 'Bulk routing account' });
+    assert.equal(bulkProfile.statusCode, 201, bulkProfile.body);
+    const bulkProfileId = bulkProfile.json().profile.id;
+    const payload = { projectIds: ['proj-a', 'proj-b'], profileId: bulkProfileId };
+    assert.equal((await asDev('PUT', bulkUrl, payload)).statusCode, 403);
+    assert.equal((await asAdmin('PUT', bulkUrl, { ...payload, projectIds: ['proj-a', 'missing'] })).statusCode, 404);
+    assert.deepEqual((await asAdmin('GET', '/api/agy/routing')).json().assignments, []);
+    const bulkAssign = await asAdmin('PUT', bulkUrl, payload);
+    assert.equal(bulkAssign.statusCode, 200, bulkAssign.body);
+    assert.equal(getProjectAgyProfileId(devUser.id, 'proj-a'), bulkProfileId);
+    assert.equal(getProjectAgyProfileId(devUser.id, 'proj-b'), bulkProfileId);
+    const bulkClear = await asAdmin('PUT', bulkUrl, { projectIds: ['proj-a'], profileId: null });
+    assert.equal(bulkClear.statusCode, 200, bulkClear.body);
+    assert.deepEqual(bulkClear.json().assignments, [{ projectId: 'proj-b', profileId: bulkProfileId }]);
+    assert.equal((await asAdmin('DELETE', '/api/agy/profiles/default')).statusCode, 400);
+
     // 4. Admin updates permissions using allowedPaths (including a folder not yet registered in projects)
     const projCDir = path.join(rootDir, 'gamma');
     fs.mkdirSync(projCDir, { recursive: true });

@@ -44,7 +44,8 @@ function AgyAccount({ projects }: { projects: Project[] }) {
   const [profiles, setProfiles] = useState<AgyProfile[]>([]);
   const [routing, setRouting] = useState<AgyRouting>();
   const [routingError, setRoutingError] = useState('');
-  const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
+  const [targetProfileId, setTargetProfileId] = useState('');
   const [newProfileName, setNewProfileName] = useState('');
   const [quotaByProfile, setQuotaByProfile] = useState<Record<string, string>>({});
   const [quotaChecking, setQuotaChecking] = useState<string | null>(null);
@@ -73,15 +74,20 @@ function AgyAccount({ projects }: { projects: Project[] }) {
   }, []);
 
   const openedProjects = projects.filter((project) => project.last_opened_at !== null);
-  const projectId = openedProjects.find((project) => project.id === selectedProjectId)?.id ?? openedProjects[0]?.id;
+  const selectedIds = openedProjects.filter((project) => selectedProjectIds.includes(project.id)).map((project) => project.id);
   const assignments = new Map(routing?.assignments.map(({ projectId, profileId }) => [projectId, profileId]));
 
-  async function saveRouting(path: string, payload: { fallback: AgyRouting['fallback'] } | { profileId: string | null }) {
+  async function saveRouting(path: string, payload: { fallback: AgyRouting['fallback'] } | { projectIds: string[]; profileId: string | null }) {
     if (busy || !routing) return;
     setBusy(true); setRoutingError(''); setNotice('');
     try {
       setRouting(await api<AgyRouting>(`/api/agy/routing/${path}`, { method: 'PUT', body: JSON.stringify(payload) }));
-      setNotice('AGY project routing saved.');
+      if ('projectIds' in payload) {
+        setSelectedProjectIds([]);
+        setNotice(`AGY routing saved for ${payload.projectIds.length} project(s).`);
+      } else {
+        setNotice('AGY project fallback saved.');
+      }
     } catch (err) {
       setRoutingError(err instanceof Error ? err.message : 'Could not save project routing.');
     } finally { setBusy(false); }
@@ -160,6 +166,7 @@ function AgyAccount({ projects }: { projects: Project[] }) {
       const res = await api<{ profiles: AgyProfile[]; routing: AgyRouting }>(`/api/agy/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
       setProfiles(res.profiles);
       setRouting(res.routing);
+      setTargetProfileId((current) => current === id ? '' : current);
       setNotice(`Removed profile "${name}".`);
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not delete profile.'); }
     finally { setBusy(false); }
@@ -213,22 +220,18 @@ function AgyAccount({ projects }: { projects: Project[] }) {
               {p.isActive && <span className="settings-status agy-profile-badge" data-tone="positive">Active default</span>}
             </div>
             <div className="agy-profile-actions">
-              {!p.isActive && (
-                <button type="button" className="ui-button settings-secondary" disabled={busy} title="Set as default active profile" onClick={() => void activateProfile(p.id, p.name)}>
-                  <Check size={13} /> Use
-                </button>
-              )}
-              <button type="button" className="ui-button settings-secondary" disabled={busy || pending} title={`Sign in Google account for ${p.name}`} onClick={() => void act('start', p.id)}>
-                <LogIn size={13} /> Sign in
+              <button type="button" className="ui-button settings-secondary" disabled={busy || p.isActive} aria-label={`Use ${p.name} as workspace default`} title={p.isActive ? 'Already the workspace default' : 'Set as workspace default'} onClick={() => void activateProfile(p.id, p.name)}>
+                <Check size={15} aria-hidden="true" />
               </button>
-              <button type="button" className="ui-button settings-secondary" disabled={quotaChecking === p.id} title="Check sign-in & quota" onClick={() => void checkProfileQuota(p.id)}>
-                <Gauge size={13} /> {quotaChecking === p.id ? '…' : 'Check'}
+              <button type="button" className="ui-button settings-secondary" disabled={busy || pending} aria-label={`Sign in to ${p.name}`} title="Sign in" onClick={() => void act('start', p.id)}>
+                <LogIn size={15} aria-hidden="true" />
               </button>
-              {!p.isSystem && (
-                <button type="button" className="ui-button settings-danger" disabled={busy} aria-label={`Delete profile ${p.name}`} title="Delete profile" onClick={() => void removeProfile(p.id, p.name)}>
-                  <Trash2 size={13} />
-                </button>
-              )}
+              <button type="button" className="ui-button settings-secondary" disabled={busy || quotaChecking !== null} aria-busy={quotaChecking === p.id} aria-label={`Check sign-in and quota for ${p.name}`} title="Check sign-in and quota" onClick={() => void checkProfileQuota(p.id)}>
+                <Gauge size={15} aria-hidden="true" />
+              </button>
+              <button type="button" className="ui-button settings-danger" disabled={busy || p.isSystem} aria-label={`Delete profile ${p.name}`} title={p.isSystem ? 'The server default profile cannot be deleted' : 'Delete profile'} onClick={() => void removeProfile(p.id, p.name)}>
+                <Trash2 size={15} aria-hidden="true" />
+              </button>
             </div>
           </div>
           {quotaByProfile[p.id] && <small className="agy-profile-quota">{quotaByProfile[p.id]}</small>}
@@ -250,25 +253,38 @@ function AgyAccount({ projects }: { projects: Project[] }) {
           <option value="workspace">Workspace default only</option>
         </select>
       </label>
-      {projectId ? <>
-        <label>
-          Previously opened project
-          <select value={projectId} onChange={(e) => setSelectedProjectId(e.target.value)}>
+      {openedProjects.length ? <>
+        <fieldset className="agy-routing-projects">
+          <legend>Previously opened projects</legend>
+          <div className="agy-routing-project-list">
             {openedProjects.map((project) => {
-              const profile = profiles.find((p) => p.id === assignments.get(project.id));
-              return <option key={project.id} value={project.id}>{project.name} · {project.root_path}{profile ? ` — ${profile.name}` : ''}</option>;
+              const profileId = assignments.get(project.id);
+              const profileName = profiles.find((profile) => profile.id === profileId)?.name;
+              return (
+                <label key={project.id} className="agy-routing-project">
+                  <input type="checkbox" checked={selectedProjectIds.includes(project.id)} onChange={(e) => {
+                    const checked = e.target.checked;
+                    setSelectedProjectIds((ids) => checked ? [...ids, project.id] : ids.filter((id) => id !== project.id));
+                  }} />
+                  <span><strong>{project.name}</strong><small>{project.root_path}</small></span>
+                  <span className="settings-status">{profileName ?? (profileId ? 'Assigned profile' : 'Fallback')}</span>
+                </label>
+              );
             })}
-          </select>
-        </label>
+          </div>
+        </fieldset>
         <label>
-          AGY profile for this project
-          <select value={assignments.get(projectId) ?? ''} disabled={!profiles.length} onChange={(e) => {
-            void saveRouting(`projects/${encodeURIComponent(projectId)}`, { profileId: e.target.value || null });
-          }}>
+          AGY profile for selected projects
+          <select value={targetProfileId} onChange={(e) => setTargetProfileId(e.target.value)}>
             <option value="">Use fallback</option>
             {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
           </select>
         </label>
+        <button type="button" className="ui-button settings-secondary" disabled={!selectedIds.length} onClick={() => {
+          void saveRouting('projects', { projectIds: selectedIds, profileId: targetProfileId || null });
+        }}>
+          Apply to selected projects{selectedIds.length ? ` (${selectedIds.length})` : ''}
+        </button>
       </> : <p>No previously opened projects yet.</p>}
     </fieldset>
 

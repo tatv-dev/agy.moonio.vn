@@ -452,6 +452,15 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .agy-routing { min-inline-size: 0; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
 .agy-routing legend { padding-inline: 5px; font-weight: 650; }
 .agy-routing select { width: 100%; min-width: 0; min-height: 36px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: normal; }
+.agy-routing-projects { min-inline-size: 0; }
+.agy-routing-projects legend { padding-inline: 0; }
+.agy-routing-project-list { display: grid; gap: 4px; max-height: 240px; overflow: auto; }
+.agy-routing label.agy-routing-project { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px; border-radius: 6px; cursor: pointer; }
+.agy-routing-project:hover { background: var(--hover); }
+.agy-routing-project input[type='checkbox'] { width: 16px; height: 16px; min-height: 0; accent-color: var(--accent); }
+.agy-routing-project strong, .agy-routing-project small { display: block; overflow-wrap: anywhere; }
+.agy-routing-project small { color: var(--muted); font-weight: normal; }
+.agy-routing-project .settings-status { max-width: 100px; overflow-wrap: anywhere; }
 .users-active-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .users-active-switch-track { display: inline-flex; align-items: center; flex: none; width: 30px; height: 16px; padding: 2px; box-sizing: border-box; border: 1px solid var(--muted); border-radius: 999px; background: var(--surface-2); color: var(--muted); }
 .users-active-switch-track::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
@@ -473,7 +482,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .agy-profile-item { display: grid; gap: 4px; }
 .agy-profile-badge { margin-left: 6px; }
 .agy-profile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: none; }
-.agy-profile-actions .ui-button { min-height: 28px; padding: 3px 8px; font-size: 12px; }
+.agy-profile-actions .ui-button { inline-size: 32px; min-height: 30px; padding: 3px; }
 .agy-profile-quota { color: var(--muted); font: 11px ui-monospace, monospace; overflow-wrap: anywhere; }
 .agy-profile-add { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
 .agy-profile-add input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12.5px; }
