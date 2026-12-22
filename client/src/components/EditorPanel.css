@@ -41,7 +41,8 @@
   box-shadow: inset 0 -2px var(--accent);
 }
 
-.agy-editor-tab:hover { background: var(--surface-2); }
+.agy-editor-tab:hover, .agy-editor-tab:focus-within { background: var(--hover); border-color: var(--border); color: var(--text); }
+.agy-editor-tab:has(> .agy-editor-select:focus-visible) { border-color: var(--accent); }
 .agy-editor-select {
   display: flex;
   align-items: center;
@@ -55,7 +56,8 @@
 }
 
 button.agy-editor-select { cursor: pointer; }
-.agy-editor-tab > .agy-editor-tool { margin-block: 2px; width: 26px; min-height: 26px; padding: 0; }
+.agy-editor-tab > .agy-editor-tool { flex: none; margin-block: 2px; width: 26px; min-height: 26px; padding: 0; border: 1px solid transparent; border-radius: 5px; }
+.agy-editor-tab > .agy-editor-tool:is(:hover, :focus-visible) { background: var(--surface-2); border-color: var(--border); color: var(--text); }
 .agy-editor-tab[data-active="true"] .agy-editor-select > svg,
 .agy-editor-crumbs > svg:first-child { color: var(--accent); }
 .agy-editor-dirty-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }

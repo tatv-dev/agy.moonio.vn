@@ -3,9 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
-  ChevronRight,
   FileDiff,
-  Folder,
   GitBranch,
   GitCommitHorizontal,
   Minus,
@@ -357,15 +355,18 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
           {stagedFiles.map((f) => (
             <div
               key={`staged-${f.path}`}
-              className="flex items-center justify-between gap-2 py-1 px-1.5 text-xs font-mono hover:opacity-90"
+              className="workspace-row git-change-row text-xs font-mono"
             >
               <button
                 type="button"
                 onClick={() => handleViewDiff(f.path, true)}
-                className="truncate text-left flex-1 cursor-pointer"
+                className="git-change-file workspace-row-main flex-1"
                 style={{ color: 'var(--success)' }}
+                title={f.path}
+                aria-label={`View staged diff for ${f.path}`}
               >
-                [{f.indexStatus}] {f.path}
+                <span className="git-change-badge" aria-hidden="true">[{f.indexStatus}]</span>
+                <GitFileName path={f.path} />
               </button>
               <button
                 type="button"
@@ -378,8 +379,8 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
                     setStatus(s);
                   })
                 }
-                className="p-1 cursor-pointer"
-                style={{ color: 'var(--muted)' }}
+                className="workspace-row-action"
+                aria-label={`Unstage ${f.path}`}
                 title="Unstage"
               >
                 <Minus size={12} />
@@ -395,15 +396,18 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
           {unstagedFiles.map((f) => (
             <div
               key={`unstaged-${f.path}`}
-              className="flex items-center justify-between gap-2 py-1 px-1.5 text-xs font-mono"
+              className="workspace-row git-change-row text-xs font-mono"
             >
               <button
                 type="button"
                 onClick={() => handleViewDiff(f.path, false)}
-                className="truncate text-left flex-1 cursor-pointer"
+                className="git-change-file workspace-row-main flex-1"
                 style={{ color: f.untracked ? 'var(--accent)' : 'var(--warning)' }}
+                title={f.path}
+                aria-label={`View unstaged diff for ${f.path}`}
               >
-                [{f.untracked ? 'U' : f.workTreeStatus}] {f.path}
+                <span className="git-change-badge" aria-hidden="true">[{f.untracked ? 'U' : f.workTreeStatus}]</span>
+                <GitFileName path={f.path} />
               </button>
               <div className="flex items-center gap-1 shrink-0">
                 {!f.untracked && (
@@ -419,8 +423,9 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
                         setStatus(s);
                       });
                     } })}
-                    className="p-1 cursor-pointer"
-                    style={{ color: 'var(--danger)' }}
+                    className="workspace-row-action"
+                    data-danger
+                    aria-label={`Discard changes in ${f.path}`}
                     title="Discard changes"
                   >
                     <Undo2 size={12} />
@@ -437,8 +442,8 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
                       setStatus(s);
                     })
                   }
-                  className="p-1 cursor-pointer"
-                  style={{ color: 'var(--muted)' }}
+                  className="workspace-row-action"
+                  aria-label={`Stage ${f.path}`}
                   title="Stage file"
                 >
                   <Plus size={12} />
@@ -487,56 +492,31 @@ interface HistoricalDiff {
   tooLarge: boolean;
 }
 
-interface HistoryTreeNode {
-  folders: Map<string, HistoryTreeNode>;
-  files: HistoryFile[];
-}
-
-function historyTree(files: HistoryFile[]) {
-  const root: HistoryTreeNode = { folders: new Map(), files: [] };
-  for (const file of files) {
-    let node = root;
-    for (const directory of file.path.split('/').slice(0, -1)) {
-      let child = node.folders.get(directory);
-      if (!child) {
-        child = { folders: new Map(), files: [] };
-        node.folders.set(directory, child);
-      }
-      node = child;
-    }
-    node.files.push(file);
-  }
-  return root;
+function GitFileName({ path }: { path: string }) {
+  const separator = path.lastIndexOf('/');
+  return <span className="git-file-label">
+    <span className="git-file-name">{path.slice(separator + 1)}</span>
+    {separator >= 0 && <span className="git-file-directory">{path.slice(0, separator)}</span>}
+  </span>;
 }
 
 const changeLabels: Record<string, string> = { A: 'Added', D: 'Deleted', M: 'Modified', R: 'Renamed', C: 'Copied', T: 'Type changed' };
 
-function HistoryTree({ node, busyPath, onOpen }: {
-  node: HistoryTreeNode;
+function HistoryFileList({ files, busyPath, onOpen }: {
+  files: HistoryFile[];
   busyPath: string | null;
   onOpen: (file: HistoryFile) => void;
 }) {
   return (
-    <ul className="git-history-tree">
-      {[...node.folders].map(([name, child]) => (
-        <li key={`dir:${name}`}>
-          <details>
-            <summary className="git-history-folder" title={name}>
-              <ChevronRight data-chevron size={12} /> <Folder size={13} />
-              <span className="git-history-name">{name}</span>
-            </summary>
-            <HistoryTree node={child} busyPath={busyPath} onOpen={onOpen} />
-          </details>
-        </li>
-      ))}
-      {node.files.map(file => {
+    <ul className="git-history-files" aria-label="Changed files">
+      {files.map(file => {
         const label = `${changeLabels[file.status] ?? file.status}: ${file.previousPath ? `${file.previousPath} → ` : ''}${file.path}`;
         return (
           <li key={`file:${file.path}`}>
-            <button type="button" className="git-history-file" title={label} aria-label={label}
+            <button type="button" className="git-history-file workspace-row" title={label} aria-label={label}
               aria-busy={file.path === busyPath} disabled={file.path === busyPath} onClick={() => onOpen(file)}>
-              <FileDiff size={13} />
-              <span className="git-history-name">{file.path.split('/').at(-1)}</span>
+              <FileDiff size={13} aria-hidden="true" />
+              <GitFileName path={file.path} />
               <span className="git-history-file-status" data-status={file.status} aria-hidden="true">{file.status}</span>
             </button>
           </li>
@@ -632,7 +612,7 @@ function GitHistory({ projectId, commits, onOpenDiff }: {
         const expanded = selected === commit.hash;
         return (
           <li key={commit.hash}>
-            <button type="button" className="git-history-commit" title={commit.subject}
+            <button type="button" className="git-history-commit workspace-row" title={commit.subject}
               aria-controls={expanded ? detailsId : undefined} aria-expanded={expanded} onClick={() => void selectCommit(commit)}>
               <span className="git-history-subject font-medium">{commit.subject || '(no subject)'}</span>
               <span className="git-history-meta font-mono"><span>{commit.shortHash} · {commit.author}</span><span>{commit.date}</span></span>
@@ -647,7 +627,7 @@ function GitHistory({ projectId, commits, onOpenDiff }: {
                     {details.omitted && <p className="git-history-note">Some Git paths could not be displayed.</p>}
                     {details.truncated && <p className="git-history-note">Only the first {details.files.length} changed files are listed.</p>}
                     {details.files.length > 0
-                      ? <HistoryTree node={historyTree(details.files)} busyPath={busyPath} onOpen={file => void viewDiff(commit, file)} />
+                      ? <HistoryFileList files={details.files} busyPath={busyPath} onOpen={file => void viewDiff(commit, file)} />
                       : <p className="git-history-note">No changed files to display.</p>}
                   </>
                 )}

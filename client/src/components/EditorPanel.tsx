@@ -285,9 +285,8 @@ function FileDiff({ diff, theme, isNarrow, onClose }: { diff: Diff; theme: strin
         <span className="agy-editor-separator" aria-hidden="true" />
         <ToolButton label="Prefer side-by-side diff" title="Prefer side-by-side diff when space permits" pressed={split} onClick={() => setSplit(value => !value)}><Columns2 size={15} /></ToolButton>
         <ToolButton label="Hide unchanged lines" pressed={collapse} onClick={() => setCollapse(value => !value)}><ListCollapse size={15} /></ToolButton>
-        <span className="agy-editor-separator" aria-hidden="true" />
-        <ToolButton label="Close diff" onClick={onClose}><X size={15} /></ToolButton>
       </div>
+      <ToolButton label="Close diff" onClick={onClose}><X size={15} /><span>Close</span></ToolButton>
     </div>
     <div className="agy-editor-diff-meta">
       <span className="agy-editor-diff-context" title={diff.context}><GitCompare size={14} aria-hidden="true" /><span className="agy-editor-truncate">{diff.context || 'Diff'}</span></span>
@@ -373,6 +372,7 @@ export function EditorPanel({ theme, tabs, activeTabPath, diffView, savingPath, 
       })}
       {diffView && <div className="agy-editor-tab agy-editor-current-diff" ref={currentRef} data-active="true" title={diffView.path}>
         <span className="agy-editor-select" aria-current="true"><GitCompare size={14} aria-hidden="true" /><span className="agy-editor-truncate">{diffView.path.split(/[\\/]/).at(-1)} (diff)</span></span>
+        <ToolButton label="Close diff tab" onClick={onCloseDiff}><X size={13} /></ToolButton>
       </div>}
     </div>}
     {activeTab && <FileEditor tab={activeTab} tabs={tabs} theme={monacoTheme} hidden={Boolean(diffView)} saving={saving} saveBusy={saveBusy}

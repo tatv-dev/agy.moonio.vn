@@ -230,15 +230,12 @@ export function ProjectSidebar({
       return (
         <div key={entry.path}>
           <div
-            className="explorer-node group"
+            className="explorer-node workspace-row group"
             data-git={decoration?.kind}
-            style={{
-              paddingLeft: `${Math.min(10 + depth * 14, 132)}px`,
-              backgroundColor: isSelected ? 'var(--surface-2)' : 'transparent',
-              color: isSelected ? 'var(--text)' : 'var(--muted)',
-            }}
+            data-selected={isSelected || undefined}
+            style={{ paddingInlineStart: `${Math.min(10 + depth * 14, 132)}px` }}
           >
-            <button type="button" className="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer" aria-expanded={entry.isDir ? isExpanded : undefined} aria-current={isSelected || undefined} title={decoration ? `${entry.name} — ${decoration.label}` : entry.name}
+            <button type="button" className="explorer-node-open workspace-row-main flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer" aria-expanded={entry.isDir ? isExpanded : undefined} aria-current={isSelected || undefined} title={decoration ? `${entry.name} — ${decoration.label}` : entry.name}
               aria-label={decoration ? `${entry.name}, ${decoration.label}` : undefined} onClick={() => {
               if (entry.isDir) void toggleDir(entry.path);
               else onOpenFile(entry.path);
@@ -267,8 +264,8 @@ export function ProjectSidebar({
                 e.stopPropagation();
                 requestConfirm({ message: `Delete ${entry.path} from disk?`, label: 'Delete', run: () => void handleDeleteEntry(entry) });
               }}
-              className="file-delete-action p-0.5 cursor-pointer"
-              style={{ color: 'var(--danger)' }}
+              className="file-delete-action workspace-row-action"
+              data-danger
               aria-label={`Delete ${entry.name}`} title="Delete"
             >
               <Trash2 size={12} />
@@ -299,9 +296,9 @@ export function ProjectSidebar({
           {projects.length > 4 && <label className="explorer-field"><span className="sr-only">Search projects</span><input type="search" placeholder="Search projects…" value={query} onChange={event => setQuery(event.target.value)} /></label>}
           <p className="explorer-label">Your projects</p>
           {!matching.length && <p className="explorer-empty">{projects.length ? 'No matching projects.' : 'Open an existing folder on this server to get started.'}</p>}
-          {matching.map(project => <div className="explorer-project-row" key={project.id}>
-            <button type="button" className="explorer-project-entry" aria-current={activeProject?.id === project.id || undefined} title={project.root_path} onClick={() => { setProjectsOpen(false); setQuery(''); onSelectProject(project); }}><Folder size={15} /><span><strong>{project.name}</strong><small>{project.root_path}</small></span></button>
-            <button className="ui-button explorer-remove" type="button" aria-label={`Remove ${project.name} from workspace`} title="Remove from workspace" onClick={() => requestConfirm({ message: `Remove ${project.name} from the workspace? Files on disk will be kept.`, label: 'Remove project', run: () => void handleDeleteProject(project) })}><Trash2 size={13} /></button>
+          {matching.map(project => <div className="explorer-project-row workspace-row" key={project.id} data-selected={activeProject?.id === project.id || undefined}>
+            <button type="button" className="explorer-project-entry workspace-row-main" aria-current={activeProject?.id === project.id || undefined} title={project.root_path} onClick={() => { setProjectsOpen(false); setQuery(''); onSelectProject(project); }}><Folder size={15} /><span><strong>{project.name}</strong><small>{project.root_path}</small></span></button>
+            <button className="workspace-row-action" data-danger type="button" aria-label={`Remove ${project.name} from workspace`} title="Remove from workspace" onClick={() => requestConfirm({ message: `Remove ${project.name} from the workspace? Files on disk will be kept.`, label: 'Remove project', run: () => void handleDeleteProject(project) })}><Trash2 size={13} /></button>
           </div>)}
         </>}
       </section>}
