@@ -107,10 +107,11 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage, onQuotaUsage, onOpenAccounts, codexConnected, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange }: {
+export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, isAdmin = false, quotaUsage, onQuotaUsage, onOpenAccounts, codexConnected, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange }: {
   project: Project;
   onOpenProjects: () => void;
   canViewQuota: boolean;
+  isAdmin?: boolean;
   quotaUsage: AgyQuotaUsage | undefined;
   onQuotaUsage: (usage: AgyQuotaUsage) => void;
   onOpenAccounts?: () => void;
@@ -822,13 +823,15 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     }
   }
 
-  async function remove() {
-    if (!session || pendingConversation.current.id !== session.id || pendingConversation.current.running) return;
-    git.cancel();
+  async function remove(targetId: string) {
+    if (!isAdmin) return;
+    const isActive = pendingConversation.current.id === targetId;
+    if (isActive && pendingConversation.current.running) return;
+    if (isActive) git.cancel();
     try {
-      await api(`/api/sessions/${session.id}`, { method: 'DELETE' });
-      setSessions(prev => prev.filter(item => item.id !== session.id));
-      setSession(current => current?.id === session.id ? undefined : current);
+      await api(`/api/sessions/${encodeURIComponent(targetId)}`, { method: 'DELETE' });
+      setSessions(prev => prev.filter(item => item.id !== targetId));
+      setSession(current => current?.id === targetId ? undefined : current);
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not delete conversation.'); }
   }
 
@@ -1064,17 +1067,27 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     </header>
     {historyOpen && historyTarget && createPortal(<>
       <header className="ide-pane-bar"><strong>History</strong><div className="chat-history-actions">
-        {session && <button type="button" className="ui-button" aria-label="Delete active conversation" title="Delete active conversation" disabled={running} onClick={() => requestConfirm({ message: 'Delete this conversation and its history?', label: 'Delete conversation', run: () => void remove() })}><Trash2 size={14} /></button>}
         <button type="button" className="ui-button" aria-label="Close conversation history" title="Close history" onClick={onCloseHistory}><X size={16} /></button>
       </div></header>
       <div className="chat-history">
         {!sessions.length && <p>No conversations with messages for this project yet.</p>}
         {sessions.map(item => {
           const itemRunning = item.id === session?.id ? running : item.status === 'running';
-          return <button type="button" key={item.id} className="history-item" aria-current={item.id === session?.id} disabled={!canStartNew} onClick={() => { if (item.id !== session?.id) git.cancel(); if (isLocal && item.mode !== 'local') { setPrompt(''); setSkillTrigger(null); } setError(''); setProviderNotice(''); setMode(chatProvider(item.mode)); setSession(item); onCloseHistory(); }}>
-            <span className="history-item-title">{itemRunning && <span className="history-running-dot" aria-label="Running" title="Working in background" />}{item.title}</span>
-            <small>{itemRunning ? 'Working' : new Date(item.updated_at).toLocaleDateString()}</small>
-          </button>;
+          const isCurrent = item.id === session?.id;
+          return <div key={item.id} className="history-row" data-current={isCurrent || undefined}>
+            <button type="button" className="history-item" aria-current={isCurrent} disabled={!canStartNew} onClick={() => { if (!isCurrent) git.cancel(); if (isLocal && item.mode !== 'local') { setPrompt(''); setSkillTrigger(null); } setError(''); setProviderNotice(''); setMode(chatProvider(item.mode)); setSession(item); onCloseHistory(); }}>
+              <span className="history-item-title">{itemRunning && <span className="history-running-dot" aria-label="Running" title="Working in background" />}{item.title}</span>
+              <small>{itemRunning ? 'Working' : new Date(item.updated_at).toLocaleDateString()}</small>
+            </button>
+            {isAdmin && <button
+              type="button"
+              className="ui-button history-item-delete"
+              aria-label={`Delete ${item.title}`}
+              title={itemRunning ? 'Wait for this conversation to finish before deleting' : 'Delete conversation'}
+              disabled={itemRunning}
+              onClick={() => requestConfirm({ message: `Delete "${item.title}" and its history?`, label: 'Delete conversation', run: () => void remove(item.id) })}
+            ><Trash2 size={14} /></button>}
+          </div>;
         })}
       </div>
     </>, historyTarget)}

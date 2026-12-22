@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { canAccessCodex, requireAuth } from '../auth/session.js';
+import { canAccessCodex, requireAdmin, requireAuth } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import { canUserAccessProject } from '../projects/access.js';
 import { acpManager } from './acp-bridge.js';
@@ -245,7 +245,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { session };
   });
 
-  app.delete('/api/sessions/:sessionId', { preHandler: requireAuth }, async (req, reply) => {
+  app.delete('/api/sessions/:sessionId', { preHandler: requireAdmin }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
     const existing = db.prepare('SELECT id, project_id FROM agent_sessions WHERE id = ? AND user_id = ?').get(sessionId, req.authUser!.id) as { id: string; project_id: string } | undefined;
