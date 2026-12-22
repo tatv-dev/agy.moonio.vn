@@ -13,7 +13,7 @@ export class GitSkillError extends Error {
   constructor(message: string, readonly statusCode = 409) { super(message); }
 }
 
-async function git(root: string, args: string[], message: string, timeout = 10_000): Promise<string> {
+async function git(root: string, args: string[], message: string, timeout = 10_000, input?: string): Promise<string> {
   // Do not inherit alternate index/worktree/repository, config, or trace settings.
   // Retain inherited protocol restrictions, which can narrow access further.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -24,9 +24,14 @@ async function git(root: string, args: string[], message: string, timeout = 10_0
     GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1',
   });
   try {
-    const { stdout } = await exec('git', ['-c', 'core.fsmonitor=false', '-c', 'credential.helper=', '-c', 'protocol.ext.allow=never', ...args], {
+    const pending = exec('git', ['-c', 'core.fsmonitor=false', '-c', 'credential.helper=', '-c', 'protocol.ext.allow=never', ...args], {
       cwd: root, env, windowsHide: true, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout,
     });
+    if (input !== undefined) {
+      pending.child.stdin?.on('error', () => {});
+      pending.child.stdin?.end(input);
+    }
+    const { stdout } = await pending;
     return stdout.replace(/\r?\n$/, '');
   } catch {
     // Neither the original error (which includes argv) nor either Git stream may escape.
@@ -105,7 +110,7 @@ async function target(root: string, localRef: string) {
   return { upstream, remote, targetRef, destination: createHash('sha256').update(effectiveUrl).digest('hex') };
 }
 
-export async function inspectGitSkill(root: string) {
+export async function inspectGitSkill(root: string, beforeStage?: () => void) {
   const repository = await repoState(root);
   await policy(root);
   const localRef = await git(root, ['symbolic-ref', '--quiet', 'HEAD'], 'Check out a local branch before committing.');
@@ -113,9 +118,22 @@ export async function inspectGitSkill(root: string) {
   const head = await git(root, ['rev-parse', '--verify', `${localRef}^{commit}`], 'The checked-out branch must already have a commit.');
   const baseTree = await git(root, ['rev-parse', '--verify', `${head}^{tree}`], 'Could not read the current commit tree.');
   const pushTarget = await target(root, localRef);
+  if (beforeStage) {
+    const keys = await git(root, ['config', '--null', '--name-only', '--list'], 'Could not inspect Git filters.');
+    const drivers = new Set(keys.split('\0').flatMap(key => /^filter\.(.+)\.(?:clean|process)$/i.exec(key)?.[1] ?? []));
+    if (drivers.size) {
+      const files = await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], 'Could not inspect project files for Git filters.');
+      const attrs = (await git(root, ['check-attr', '-z', '--stdin', 'filter'], 'Could not inspect Git filter attributes.', 10_000, files)).split('\0');
+      if (attrs.some((value, i) => i % 3 === 2 && drivers.has(value))) {
+        throw new GitSkillError('Project files use a Git clean filter. Use the regular Git workflow.');
+      }
+    }
+    beforeStage();
+    await git(root, ['add', '--', '.'], 'Could not stage project changes. Check the Git index and project files.');
+  }
   const tree = await git(root, ['write-tree'], 'Resolve unmerged index entries before committing.');
   if (![head, baseTree, tree].every(value => oid.test(value))) throw new GitSkillError('Could not verify the staged Git tree.');
-  if (tree === baseTree) throw new GitSkillError('Stage at least one change before using commit and push.');
+  if (tree === baseTree) throw new GitSkillError('No changes to commit.');
   return { ...repository, localRef, branch: localRef.slice('refs/heads/'.length), head, baseTree, tree, ...pushTarget };
 }
 
@@ -143,8 +161,24 @@ export async function stagedGitSkillSummary(root: string, snapshot: GitSkillSnap
     }
   }
   const stagedCount = Object.values(counts).reduce((sum, count) => sum + count, 0);
-  if (!stagedCount) throw new GitSkillError('Stage at least one change before using commit and push.');
+  if (!stagedCount) throw new GitSkillError('No changes to commit.');
   return { stagedCount, ...counts };
+}
+
+export async function gitSkillChangeContext(root: string, snapshot: GitSkillSnapshot): Promise<string> {
+  const range = [snapshot.baseTree, snapshot.tree, '--'];
+  const names = await git(root, ['diff-tree', '--no-commit-id', '--no-renames', '--name-only', '--diff-filter=ACMT', '-r', '-z', ...range], 'Could not inspect staged project files.');
+  if (names.split('\0').some(file => {
+    const name = file.split('/').at(-1) ?? '';
+    return (/^\.env(?:\.|$)/i.test(name) && !/\.(?:example|sample|template)$/i.test(name)) ||
+      /\.(?:pem|key|p12|pfx)$/i.test(name) || /^(?:\.npmrc|\.netrc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519))$/i.test(name);
+  })) throw new GitSkillError('A staged file may contain credentials. Remove it from the changes or use the regular Git workflow.');
+
+  const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--ignore-submodules=none'];
+  const stat = await git(root, [...diffArgs, '--stat', '--stat-count=14', ...range], 'Could not summarize project changes.');
+  const patch = await git(root, [...diffArgs, '--unified=1', ...range], 'Could not read the diff sample.').catch(() => '');
+  const excerpt = (value: string, limit: number) => new TextDecoder('utf-8').decode(Buffer.from(value.replace(/\0/g, '')).subarray(0, limit));
+  return `Files:\n${excerpt(stat, 700)}\nPatch excerpt:\n${excerpt(patch, 2500)}`;
 }
 
 export function validateGitSkillSubject(raw: string): string {
@@ -156,7 +190,7 @@ export function validateGitSkillSubject(raw: string): string {
 }
 
 export async function commitGitSkill(root: string, approved: GitSkillSnapshot, message: string, beforeWrite: () => void): Promise<string> {
-  const stale = 'Git state changed after preview. Create a new preview.';
+  const stale = 'Git state changed before commit. Run the skill again.';
   if (!matchesGitSkill(approved, await inspectGitSkill(root))) throw new GitSkillError(stale);
   // Build from immutable reviewed objects; the worktree and live index cannot change this commit.
   const commit = await git(root, ['commit-tree', approved.tree, '-p', approved.head, '-m', validateGitSkillSubject(message)], 'Could not create the Git commit. Check the repository commit identity.');
@@ -164,7 +198,7 @@ export async function commitGitSkill(root: string, approved: GitSkillSnapshot, m
   if (!matchesGitSkill(approved, await inspectGitSkill(root))) throw new GitSkillError(stale);
   beforeWrite();
   // Compare-and-swap the explicit branch; never overwrite a change to its tip.
-  await git(root, ['update-ref', '-m', 'commit: local commit and push', approved.localRef, commit, approved.head], 'Could not update the Git branch. Create a new preview.');
+  await git(root, ['update-ref', '-m', 'commit: local commit and push', approved.localRef, commit, approved.head], 'Could not update the Git branch. Check Git status before retrying.');
   return commit;
 }
 

@@ -62,7 +62,7 @@ void test('rejects changed index and effective push URLs without advancing HEAD'
   const preview = await inspectGitSkill(root);
   write('a.txt', 'replacement');
   git('add', 'a.txt');
-  await assert.rejects(commitGitSkill(root, preview, 'Update content', () => assert.fail('must not commit')), /changed after preview/);
+  await assert.rejects(commitGitSkill(root, preview, 'Update content', () => assert.fail('must not commit')), /changed before commit/);
   assert.equal(git('rev-parse', 'HEAD'), preview.head);
 
   const secondPreview = await inspectGitSkill(root);
@@ -72,7 +72,7 @@ void test('rejects changed index and effective push URLs without advancing HEAD'
   assert.equal(rewritten.upstream, secondPreview.upstream);
   assert.equal(rewritten.targetRef, secondPreview.targetRef);
   assert.equal(matchesGitSkill(secondPreview, rewritten), false);
-  await assert.rejects(commitGitSkill(root, secondPreview, 'Update content', () => assert.fail('must not commit')), /changed after preview/);
+  await assert.rejects(commitGitSkill(root, secondPreview, 'Update content', () => assert.fail('must not commit')), /changed before commit/);
   git('config', '--add', 'remote.origin.pushurl', alternate);
   git('config', '--add', 'remote.origin.pushurl', remote);
   await assert.rejects(inspectGitSkill(root), /exactly one push destination/);
@@ -84,7 +84,7 @@ void test('declines non-root, unstaged, detached, merge-in-progress, and missing
   const child = path.join(root, 'nested');
   fs.mkdirSync(child);
   await assert.rejects(inspectGitSkill(child), /registered project root/);
-  await assert.rejects(inspectGitSkill(root), /Stage at least one/);
+  await assert.rejects(inspectGitSkill(root), /No changes to commit/);
   write('a.txt', 'staged');
   git('add', 'a.txt');
   git('checkout', '--quiet', '--detach');
@@ -95,6 +95,15 @@ void test('declines non-root, unstaged, detached, merge-in-progress, and missing
   fs.unlinkSync(path.join(root, '.git', 'MERGE_HEAD'));
   git('branch', '--unset-upstream');
   await assert.rejects(inspectGitSkill(root), /Configure a single named upstream/);
+});
+
+void test('does not stage files that use a configured clean filter', async t => {
+  const { root, git, write } = fixture(t);
+  git('config', 'filter.fixture.clean', 'cat');
+  write('.gitattributes', '*.txt filter=fixture\n');
+  write('a.txt', 'working change');
+  await assert.rejects(inspectGitSkill(root, () => assert.fail('must not stage')), /use a Git clean filter/);
+  assert.equal(git('diff', '--cached', '--name-only'), '');
 });
 
 void test('reports a rejected non-fast-forward push without leaking the remote path or removing the local commit', async t => {
@@ -119,7 +128,7 @@ void test('validates model output as a short, plain, single-line subject', () =>
   }
 });
 
-void test('routes bind confirmation to its owner and session, recheck permission, and consume it once', async t => {
+void test('direct skill stages the session project, uses local diff context, and pushes once', async t => {
   const { dir, root, git, write, remote } = fixture(t);
   const socketPath = process.platform === 'win32'
     ? `\\\\.\\pipe\\agy-git-skill-${path.basename(dir)}`
@@ -131,13 +140,15 @@ void test('routes bind confirmation to its owner and session, recheck permission
   const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   Object.assign(process.env, env);
   const received: Array<{ modelId: string; prompt: string }> = [];
+  let onGenerate = () => {};
   const model = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/models') return res.end(JSON.stringify({ models: [{ id: 'first-model', name: 'First' }] }));
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     received.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-    return res.end(JSON.stringify({ text: 'Update staged content' }));
+    onGenerate();
+    return res.end(JSON.stringify({ text: 'Update project content' }));
   });
   const [{ default: Fastify }, { default: cookie }, { getDb, closeDb }, { hashToken }, { registerLocalGitSkillRoutes }] = await Promise.all([
     import('fastify'), import('@fastify/cookie'), import('../src/db/index.js'), import('../src/auth/crypto.js'), import('../src/local/git-skill.js'),
@@ -164,37 +175,45 @@ void test('routes bind confirmation to its owner and session, recheck permission
       db.prepare('INSERT INTO agent_sessions (id, project_id, user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run(id, 'project', 'owner', id, now, now);
     }
-    const post = (kind: 'preview' | 'confirm', payload: object, session = 'session', token = ownerToken) => app.inject({
-      method: 'POST', url: `/api/sessions/${session}/local-skills/commit-push/${kind}`,
+    const post = (payload: object, session = 'session', token = ownerToken) => app.inject({
+      method: 'POST', url: `/api/sessions/${session}/local-skills/commit-push`,
       headers: { cookie: `agy_session=${token}` }, payload,
     });
-    write('private-filename.txt', 'private staged contents');
-    git('add', 'private-filename.txt');
-    assert.equal((await post('preview', {}, 'session', otherToken)).statusCode, 404);
-    const first = await post('preview', {});
-    assert.equal(first.statusCode, 200, first.body);
-    const { previewId } = first.json();
-    assert.match(previewId, /^[a-f0-9]{64}$/);
-    assert.equal(first.json().stagedCount, 1);
-    assert.equal(received[0].modelId, 'first-model');
-    assert.doesNotMatch(received[0].prompt, /private|reviewed|origin/);
-    assert(!received[0].prompt.includes(remote));
-    assert.equal((await post('confirm', { previewId }, 'other-session')).statusCode, 409);
-    assert.equal((await post('confirm', { previewId }, 'session', otherToken)).statusCode, 409);
-    db.prepare('DELETE FROM user_project_access WHERE user_id = ?').run('owner');
-    assert.equal((await post('confirm', { previewId })).statusCode, 403);
-    grant.run('owner', 'project', now);
-    assert.equal((await post('confirm', { previewId })).statusCode, 409);
+    write('.gitignore', 'local-only.txt\n');
+    write('local-only.txt', 'ignored evidence');
+    write('notes.txt', 'Document deployment steps');
+    write('a.txt', 'Revised default copy');
+    assert.equal((await post({}, 'session', otherToken)).statusCode, 404);
+    assert.equal((await post({ root: dir })).statusCode, 400);
+    assert.equal(git('diff', '--cached', '--name-only'), '');
 
-    const second = await post('preview', { modelId: 'explicit-model' });
-    assert.equal(second.statusCode, 200, second.body);
-    assert.equal(received[1].modelId, 'explicit-model');
-    const attempts = await Promise.all([post('confirm', { previewId: second.json().previewId }), post('confirm', { previewId: second.json().previewId })]);
+    onGenerate = () => db.prepare('DELETE FROM user_project_access WHERE user_id = ?').run('owner');
+    assert.equal((await post({})).statusCode, 403);
+    assert.equal(git('rev-list', '--count', 'HEAD'), '1');
+    assert.equal(received[0].modelId, 'first-model');
+    assert.match(received[0].prompt, /\+Document deployment steps/);
+    assert.doesNotMatch(received[0].prompt, /ignored evidence/);
+    assert(!received[0].prompt.includes(remote));
+    onGenerate = () => {};
+    grant.run('owner', 'project', now);
+
+    write('.env', 'EXAMPLE=test-only');
+    const sensitive = await post({});
+    assert.equal(sensitive.statusCode, 409);
+    assert.match(sensitive.json().error, /may contain credentials/);
+    assert.equal(received.length, 1);
+    fs.unlinkSync(path.join(root, '.env'));
+    const attempts = await Promise.all([post({ modelId: 'explicit-model' }), post({ modelId: 'explicit-model' })]);
     assert.deepEqual(attempts.map(res => res.statusCode).sort(), [200, 409]);
-    assert.deepEqual(attempts.find(res => res.statusCode === 200)?.json(), { committed: true, pushed: true, message: 'Committed and pushed.' });
+    assert.deepEqual(attempts.find(res => res.statusCode === 200)?.json(), { committed: true, pushed: true, subject: 'Update project content', message: 'Committed and pushed.' });
+    assert.equal(received[1].modelId, 'explicit-model');
     assert.equal(git('rev-list', '--count', 'HEAD'), '2');
+    assert.equal(git('show', 'HEAD:notes.txt'), 'Document deployment steps');
+    assert.equal(git('show', 'HEAD:a.txt'), 'Revised default copy');
+    assert.equal(git('ls-tree', '--name-only', 'HEAD', 'local-only.txt'), '');
+    assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/reviewed'), git('rev-parse', 'HEAD'));
+    assert.equal((await post({})).statusCode, 409);
     assert.deepEqual(db.prepare('SELECT action FROM audit_logs WHERE action LIKE ? ORDER BY rowid').all('local_git.%'), [
-      { action: 'local_git.preview' }, { action: 'local_git.confirm_failed' }, { action: 'local_git.preview' },
       { action: 'local_git.commit' }, { action: 'local_git.push' },
     ]);
   } finally {
