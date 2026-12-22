@@ -6,8 +6,10 @@ import {
   logAudit,
   parseCookieHeader,
   SESSION_COOKIE_NAME,
+  type AuthUser,
 } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
+import { canUserAccessProject } from '../projects/access.js';
 import { acpManager, type AcpEvent, type PromptAttachment } from './acp-bridge.js';
 import { ptyManager, type PtySession } from './pty-manager.js';
 import { findCodexSession } from '../codex/provider.js';
@@ -76,11 +78,11 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     if (url.pathname === '/ws/acp') {
       acpWss.handleUpgrade(req, socket, head, (ws) => {
-        handleAcpSocket(ws, url, user.id);
+        handleAcpSocket(ws, url, user);
       });
     } else if (url.pathname === '/ws/pty') {
       ptyWss.handleUpgrade(req, socket, head, (ws) => {
-        handlePtySocket(ws, url, user.id, req.socket.remoteAddress || null);
+        handlePtySocket(ws, url, user, req.socket.remoteAddress || null);
       });
     } else {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
@@ -96,7 +98,7 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
   };
 }
 
-function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
+function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
   const sessionId = url.searchParams.get('sessionId');
   if (!sessionId) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'sessionId is required' } }));
@@ -104,17 +106,28 @@ function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
     return;
   }
 
-  const runtime = acpManager.getOrCreate(sessionId, userId) ?? findCodexSession(sessionId, userId);
+  const projectRow = getDb()
+    .prepare('SELECT s.project_id, p.root_path FROM agent_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ? AND s.user_id = ?')
+    .get(sessionId, user.id) as { project_id: string; root_path: string } | undefined;
+  if (!projectRow) {
+    ws.send(JSON.stringify({ type: 'error', payload: { message: 'Agent session not found' } }));
+    ws.close();
+    return;
+  }
+  if (!canUserAccessProject(user, projectRow.project_id)) {
+    ws.send(JSON.stringify({ type: 'error', payload: { message: 'Access denied: project is not assigned to this account' } }));
+    ws.close();
+    return;
+  }
+
+  const runtime = acpManager.getOrCreate(sessionId, user.id) ?? findCodexSession(sessionId, user.id);
   if (!runtime) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'Agent session not found' } }));
     ws.close();
     return;
   }
 
-  const projectRow = getDb()
-    .prepare('SELECT p.root_path FROM agent_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ?')
-    .get(sessionId) as { root_path: string } | undefined;
-  const projectRoot = projectRow?.root_path;
+  const projectRoot = projectRow.root_path;
 
   ws.send(
     JSON.stringify({
@@ -199,7 +212,7 @@ function handleAcpSocket(ws: WebSocket, url: URL, userId: string): void {
 function handlePtySocket(
   ws: WebSocket,
   url: URL,
-  userId: string,
+  user: AuthUser,
   ip: string | null,
 ): void {
   const projectId = url.searchParams.get('projectId');
@@ -219,12 +232,17 @@ function handlePtySocket(
     ws.close();
     return;
   }
+  if (!canUserAccessProject(user, projectId)) {
+    ws.send(JSON.stringify({ type: 'error', message: 'Access denied: project is not assigned to this account' }));
+    ws.close();
+    return;
+  }
 
   let ptySession: PtySession;
   let reattached: boolean;
   try {
     ({ session: ptySession, reattached } = ptyManager.getOrCreate(
-      userId,
+      user.id,
       projectId,
       project.root_path,
       cols,
@@ -239,7 +257,7 @@ function handlePtySocket(
   }
 
   if (!reattached) {
-    logAudit(userId, 'pty.open', project.root_path, ip);
+    logAudit(user.id, 'pty.open', project.root_path, ip);
   } else {
     const scrollback = ptySession.getScrollback();
     if (scrollback && ws.readyState === ws.OPEN) {

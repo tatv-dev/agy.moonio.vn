@@ -8,6 +8,7 @@ import type { Project } from '../lib/types';
 interface ProjectPickerPanelProps {
   projects: Project[];
   activeProject: Project | null;
+  isAdmin: boolean;
   onSelectProject: (project: Project) => void;
   onProjectsChanged: () => void;
   onClose: () => void;
@@ -17,6 +18,7 @@ interface ProjectPickerPanelProps {
 export function ProjectPickerPanel({
   projects,
   activeProject,
+  isAdmin,
   onSelectProject,
   onProjectsChanged,
   onClose,
@@ -43,7 +45,7 @@ export function ProjectPickerPanel({
   return (
     <div className="projects-panel">
       {actionError && <p className="ide-inline-error" role="alert">{actionError}</p>}
-      {addMode ? (
+      {addMode && isAdmin ? (
         <ProjectImport
           mode={addMode}
           onCancel={() => setAddMode(null)}
@@ -57,14 +59,16 @@ export function ProjectPickerPanel({
         />
       ) : (
         <>
-          <div className="projects-panel-actions">
-            <button type="button" className="explorer-add workspace-row" onClick={() => setAddMode('new')}>
-              <Plus size={16} /> New project
-            </button>
-            <button type="button" className="explorer-add workspace-row" onClick={() => setAddMode('open')}>
-              <FolderOpen size={16} /> Open a folder
-            </button>
-          </div>
+          {isAdmin && (
+            <div className="projects-panel-actions">
+              <button type="button" className="explorer-add workspace-row" onClick={() => setAddMode('new')}>
+                <Plus size={16} /> New project
+              </button>
+              <button type="button" className="explorer-add workspace-row" onClick={() => setAddMode('open')}>
+                <FolderOpen size={16} /> Open a folder
+              </button>
+            </div>
+          )}
           {projects.length > 4 && (
             <label className="explorer-field">
               <span className="sr-only">Search projects</span>
@@ -79,7 +83,11 @@ export function ProjectPickerPanel({
           <p className="explorer-label">Your projects</p>
           {!matching.length && (
             <p className="explorer-empty">
-              {projects.length ? 'No matching projects.' : 'Open an existing folder on this server to get started.'}
+              {projects.length
+                ? 'No matching projects.'
+                : isAdmin
+                  ? 'Open an existing folder on this server to get started.'
+                  : 'No project folders have been assigned to your account yet. Contact an administrator.'}
             </p>
           )}
           <div className="projects-panel-list">
@@ -106,22 +114,24 @@ export function ProjectPickerPanel({
                     <small>{project.root_path}</small>
                   </span>
                 </button>
-                <button
-                  className="workspace-row-action"
-                  data-danger
-                  type="button"
-                  aria-label={`Remove ${project.name} from workspace`}
-                  title="Remove from workspace"
-                  onClick={() =>
-                    requestConfirm({
-                      message: `Remove ${project.name} from the workspace? Files on disk will be kept.`,
-                      label: 'Remove project',
-                      run: () => void handleDeleteProject(project),
-                    })
-                  }
-                >
-                  <Trash2 size={13} />
-                </button>
+                {isAdmin && (
+                  <button
+                    className="workspace-row-action"
+                    data-danger
+                    type="button"
+                    aria-label={`Remove ${project.name} from workspace`}
+                    title="Remove from workspace"
+                    onClick={() =>
+                      requestConfirm({
+                        message: `Remove ${project.name} from the workspace? Files on disk will be kept.`,
+                        label: 'Remove project',
+                        run: () => void handleDeleteProject(project),
+                      })
+                    }
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
               </div>
             ))}
           </div>

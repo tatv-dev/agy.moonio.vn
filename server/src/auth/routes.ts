@@ -14,6 +14,21 @@ import {
   authenticateSessionToken,
   canAccessInstance,
 } from './session.js';
+import { listUserProjectIds, setUserProjectIds } from '../projects/access.js';
+
+const CreateUserSchema = z.object({
+  username: z.string().trim().min(2).max(64).regex(/^[a-zA-Z0-9._-]+$/, 'Username may only contain letters, numbers, ".", "_", and "-"'),
+  password: z.string().min(8).max(256),
+  role: z.enum(['admin', 'viewer']).default('viewer'),
+  projectIds: z.array(z.string().trim().min(1).max(128)).max(200).optional().default([]),
+});
+
+const UpdateUserSchema = z.object({
+  role: z.enum(['admin', 'viewer']).optional(),
+  isActive: z.boolean().optional(),
+  password: z.string().min(8).max(256).optional(),
+  projectIds: z.array(z.string().trim().min(1).max(128)).max(200).optional(),
+});
 
 const LoginSchema = z.object({
   username: z.string().trim().min(1).max(64),
@@ -192,5 +207,138 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       )
       .all();
     return { logs };
+  });
+
+  app.get('/api/admin/users', { preHandler: requireAdmin }, async () => {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        'SELECT id, username, role, is_active, created_at, updated_at FROM users ORDER BY created_at ASC',
+      )
+      .all() as Array<{
+        id: string;
+        username: string;
+        role: 'admin' | 'viewer';
+        is_active: number;
+        created_at: number;
+        updated_at: number;
+      }>;
+    return {
+      codexOwnerRestricted: Boolean(config.codex.owner),
+      codexOwner: config.codex.owner || null,
+      users: rows.map((u) => ({
+        id: u.id,
+        username: u.username,
+        role: u.role,
+        isActive: u.is_active === 1,
+        projectIds: u.role === 'admin' ? [] : listUserProjectIds(u.id),
+        createdAt: u.created_at,
+        updatedAt: u.updated_at,
+      })),
+    };
+  });
+
+  app.post('/api/admin/users', { preHandler: requireAdmin }, async (req, reply) => {
+    const parsed = CreateUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const msg = parsed.error.issues[0]?.message || 'Invalid user payload';
+      return reply.code(400).send({ error: msg });
+    }
+    const { username, password, role, projectIds } = parsed.data;
+    const db = getDb();
+    const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
+    if (existing) {
+      return reply.code(409).send({ error: 'Username already exists' });
+    }
+
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    const passwordHash = hashPassword(password);
+    db.prepare(
+      'INSERT INTO users (id, username, password_hash, role, is_active, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 0, NULL, ?, ?)',
+    ).run(id, username, passwordHash, role, now, now);
+
+    const assigned = role === 'admin' ? [] : setUserProjectIds(id, projectIds);
+    logAudit(req.authUser!.id, 'auth.user_create', `${username} (${role}, projects=${assigned.length})`, req.ip);
+
+    return reply.code(201).send({
+      user: {
+        id,
+        username,
+        role,
+        isActive: true,
+        projectIds: assigned,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+  });
+
+  app.put('/api/admin/users/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = UpdateUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const msg = parsed.error.issues[0]?.message || 'Invalid update payload';
+      return reply.code(400).send({ error: msg });
+    }
+
+    const db = getDb();
+    const target = db
+      .prepare('SELECT id, username, role, is_active, created_at FROM users WHERE id = ?')
+      .get(id) as { id: string; username: string; role: 'admin' | 'viewer'; is_active: number; created_at: number } | undefined;
+    if (!target) return reply.code(404).send({ error: 'User not found' });
+
+    const isSelf = req.authUser!.id === id;
+    const nextRole = parsed.data.role ?? target.role;
+    const nextActive = parsed.data.isActive !== undefined ? parsed.data.isActive : target.is_active === 1;
+    if (isSelf && (!nextActive || nextRole !== 'admin')) {
+      return reply.code(400).send({ error: 'You cannot demote or deactivate your own admin account' });
+    }
+
+    const now = Date.now();
+    if (parsed.data.password) {
+      const newHash = hashPassword(parsed.data.password);
+      db.prepare('UPDATE users SET role = ?, is_active = ?, password_hash = ?, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?')
+        .run(nextRole, nextActive ? 1 : 0, newHash, now, id);
+      if (!isSelf) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    } else {
+      db.prepare('UPDATE users SET role = ?, is_active = ?, updated_at = ? WHERE id = ?')
+        .run(nextRole, nextActive ? 1 : 0, now, id);
+      if (!nextActive) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    }
+
+    const assigned = nextRole === 'admin'
+      ? (setUserProjectIds(id, []), [])
+      : parsed.data.projectIds !== undefined
+        ? setUserProjectIds(id, parsed.data.projectIds)
+        : listUserProjectIds(id);
+
+    logAudit(req.authUser!.id, 'auth.user_update', `${target.username} (${nextRole}, active=${nextActive}, projects=${assigned.length})`, req.ip);
+
+    return {
+      user: {
+        id: target.id,
+        username: target.username,
+        role: nextRole,
+        isActive: nextActive,
+        projectIds: assigned,
+        createdAt: target.created_at,
+        updatedAt: now,
+      },
+    };
+  });
+
+  app.delete('/api/admin/users/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (req.authUser!.id === id) {
+      return reply.code(400).send({ error: 'You cannot delete your own account' });
+    }
+    const db = getDb();
+    const target = db.prepare('SELECT id, username FROM users WHERE id = ?').get(id) as { id: string; username: string } | undefined;
+    if (!target) return reply.code(404).send({ error: 'User not found' });
+
+    db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    logAudit(req.authUser!.id, 'auth.user_delete', target.username, req.ip);
+    return { ok: true };
   });
 }

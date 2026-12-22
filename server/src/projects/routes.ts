@@ -8,7 +8,8 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { browseProjectFolders, requireProjectParent } from './project-browser.js';
-import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
+import { logAudit, requireAdmin, requireAuth, type AuthUser } from '../auth/session.js';
+import { canUserAccessProject } from './access.js';
 import { inspectProjectServices } from '../system/project-services.js';
 import { inspectProjectTasks } from '../system/project-tasks.js';
 import {
@@ -185,13 +186,31 @@ export function getProjectById(projectId: string): { id: string; name: string; r
   return row && isAllowedProject(row.root_path) ? row : null;
 }
 
+function requireProjectForUser(
+  projectId: string,
+  user: AuthUser,
+  reply: FastifyReply,
+): { id: string; name: string; root_path: string } | null {
+  const project = getProjectById(projectId);
+  if (!project) {
+    reply.code(404).send({ error: 'Project not found' });
+    return null;
+  }
+  if (!canUserAccessProject(user, projectId)) {
+    reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    return null;
+  }
+  return project;
+}
+
 export async function registerProjectRoutes(app: FastifyInstance): Promise<void> {
   // --- Partition Roots (Workspace Jail) ---
-  app.get('/api/roots', { preHandler: requireAuth }, async () => {
+  app.get('/api/roots', { preHandler: requireAuth }, async (req) => {
+    if (req.authUser!.role !== 'admin') return { roots: [] };
     return { roots: getAllowedRoots() };
   });
 
-  app.get('/api/roots/browse', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/roots/browse', { preHandler: requireAdmin }, async (req, reply) => {
     const { path: targetPath } = req.query as { path?: string };
     if (!targetPath) {
       return {
@@ -223,7 +242,7 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   });
 
   // --- Projects ---
-  app.get('/api/projects/browse', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/projects/browse', { preHandler: requireAdmin }, async (req, reply) => {
     const query = z.object({ path: z.string().min(1).max(1024).optional() }).safeParse(req.query);
     if (!query.success) return reply.code(400).send({ error: 'Invalid folder path' });
     try {
@@ -232,17 +251,28 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
       return handlePathError(err, reply);
     }
   });
-  app.get('/api/projects', { preHandler: requireAuth }, async () => {
+  app.get('/api/projects', { preHandler: requireAuth }, async (req) => {
     const db = getDb();
-    const projects = db
-      .prepare(
-        'SELECT id, name, root_path, description, default_model, last_opened_at, created_at FROM projects ORDER BY COALESCE(last_opened_at, created_at) DESC',
-      )
-      .all() as Array<{ root_path: string }>;
+    const user = req.authUser!;
+    const projects = (user.role === 'admin'
+      ? db
+          .prepare(
+            'SELECT id, name, root_path, description, default_model, last_opened_at, created_at FROM projects ORDER BY COALESCE(last_opened_at, created_at) DESC',
+          )
+          .all()
+      : db
+          .prepare(
+            `SELECT p.id, p.name, p.root_path, p.description, p.default_model, p.last_opened_at, p.created_at
+             FROM projects p
+             JOIN user_project_access a ON a.project_id = p.id
+             WHERE a.user_id = ?
+             ORDER BY COALESCE(p.last_opened_at, p.created_at) DESC`,
+          )
+          .all(user.id)) as Array<{ root_path: string }>;
     return { projects: projects.filter(project => isAllowedProject(project.root_path)) };
   });
 
-  app.post('/api/projects/new-folder', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/projects/new-folder', { preHandler: requireAdmin }, async (req, reply) => {
     const parsed = NewProjectFolderSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'Choose a parent folder and enter a project name.' });
     const { name, parentPath } = parsed.data;
@@ -283,7 +313,7 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     }
   });
 
-  app.post('/api/projects', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/projects', { preHandler: requireAdmin }, async (req, reply) => {
     const parsed = CreateProjectSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid project payload' });
@@ -308,10 +338,10 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     }
   });
 
-  app.delete('/api/projects/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.delete('/api/projects/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     const db = getDb();
     db.prepare('DELETE FROM projects WHERE id = ?').run(id);
     logAudit(req.authUser!.id, 'projects.delete', project.root_path, req.ip);
@@ -323,8 +353,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const { id } = req.params as { id: string };
     const parsed = ProjectSearchSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'Enter a single-line search query (1–256 characters)' });
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     if (activeSearches >= MAX_CONCURRENT_SEARCHES) {
       return reply.code(429).send({ error: 'Too many project searches. Try again shortly.' });
     }
@@ -351,8 +381,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
       path?: string;
       showHidden?: string;
     };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
 
     try {
       const targetDir = assertPathInProject(project.root_path, subPath || '.');
@@ -405,8 +435,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const { path: filePath } = req.query as { path?: string };
     if (!filePath) return reply.code(400).send({ error: 'File path is required' });
 
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
 
     try {
       const abs = assertPathInProject(project.root_path, filePath);
@@ -438,11 +468,11 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const { path: filePath, raw, scope } = req.query as { path?: string; raw?: string; scope?: string };
     if (typeof filePath !== 'string' || !filePath) return reply.code(400).send({ error: 'File path is required' });
 
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
 
     try {
-      const projectOnly = scope === 'project';
+      const projectOnly = scope === 'project' || req.authUser!.role !== 'admin';
       const resolved = projectOnly ? assertPathInProject(project.root_path, filePath) : resolvePreviewFile(project.root_path, filePath);
       if (!fs.existsSync(resolved)) return reply.code(404).send({ error: 'File not found' });
       const stat = fs.statSync(resolved);
@@ -499,8 +529,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const parsed = WriteFileSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid file payload' });
 
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
 
     try {
       const abs = assertPathInProject(project.root_path, parsed.data.path);
@@ -517,8 +547,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const parsed = CreateEntrySchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid create entry payload' });
 
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
 
     try {
       const abs = assertPathInProject(project.root_path, parsed.data.path);
@@ -542,8 +572,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const parsed = RenameEntrySchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid rename payload' });
 
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
 
     try {
       const fromAbs = assertPathInProject(project.root_path, parsed.data.fromPath);
@@ -563,8 +593,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const { path: targetPath } = req.query as { path?: string };
     if (!targetPath) return reply.code(400).send({ error: 'Path is required' });
 
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
 
     try {
       const abs = assertPathInProject(project.root_path, targetPath);
@@ -582,8 +612,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   // --- Git ---
   app.get('/api/projects/:id/git/status', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       return await getGitStatus(root);
@@ -594,8 +624,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/projects/:id/git/branches', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       return await getGitBranches(root);
@@ -608,8 +638,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const { id } = req.params as { id: string };
     const body = req.body as { branch?: string; create?: boolean };
     if (!body?.branch) return reply.code(400).send({ error: 'Branch name is required' });
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       await checkoutBranch(root, body.branch, Boolean(body.create));
@@ -622,8 +652,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   app.post('/api/projects/:id/git/stage', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = (req.body ?? {}) as { paths?: string[] };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       await stageFiles(root, body.paths);
@@ -636,8 +666,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   app.post('/api/projects/:id/git/unstage', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = (req.body ?? {}) as { paths?: string[] };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       await unstageFiles(root, body.paths);
@@ -651,8 +681,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const { id } = req.params as { id: string };
     const body = (req.body ?? {}) as { paths?: string[] };
     if (!body.paths?.length) return reply.code(400).send({ error: 'Paths are required' });
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       await discardFiles(root, body.paths);
@@ -666,8 +696,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const { id } = req.params as { id: string };
     const body = (req.body ?? {}) as { message?: string };
     if (!body.message?.trim()) return reply.code(400).send({ error: 'Commit message is required' });
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       const output = await commitChanges(root, body.message);
@@ -681,8 +711,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.post('/api/projects/:id/git/pull', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       const output = await pullRepo(root);
@@ -695,8 +725,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.post('/api/projects/:id/git/push', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       const output = await pushRepo(root);
@@ -712,8 +742,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const { id } = req.params as { id: string };
     const { path: relPath, staged = 'false' } = req.query as { path?: string; staged?: string };
     if (!relPath) return reply.code(400).send({ error: 'Path is required' });
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       return await getGitDiff(root, relPath, staged === 'true');
@@ -724,8 +754,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/projects/:id/git/commits/:hash', { preHandler: requireAuth }, async (req, reply) => {
     const { id, hash } = req.params as { id: string; hash: string };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       return await getGitCommitDetails(assertPathInAllowedRoots(project.root_path), hash);
     } catch (err) {
@@ -737,8 +767,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   app.get('/api/projects/:id/git/commits/:hash/diff', { preHandler: requireAuth }, async (req, reply) => {
     const { id, hash } = req.params as { id: string; hash: string };
     const { path: filePath } = req.query as { path?: string };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       return await getGitCommitFileDiff(assertPathInAllowedRoots(project.root_path), hash, filePath);
     } catch (err) {
@@ -750,8 +780,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   app.get('/api/projects/:id/git/log', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const { limit = '20' } = req.query as { limit?: string };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       const commits = await getGitLog(root, Number(limit) || 20);
@@ -763,8 +793,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/projects/:id/services', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       return await inspectProjectServices(root);
@@ -775,8 +805,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/projects/:id/tasks', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const project = getProjectById(id);
-    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
       return inspectProjectTasks(id, root);

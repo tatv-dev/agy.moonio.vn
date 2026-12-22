@@ -1,17 +1,19 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink, FolderLock, ScrollText, Server, Sparkles, Terminal, UserRound } from 'lucide-react';
+import { ExternalLink, FolderLock, ScrollText, Server, Sparkles, Terminal, UserRound, Users } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
 import { ServerSettings } from './ServerSettings';
 import { SkillsSettings } from './SkillsSettings';
-import type { AllowedRoot, AuthUser } from '../lib/types';
+import { UsersSettings } from './UsersSettings';
+import type { AllowedRoot, AuthUser, Project } from '../lib/types';
 
 const sections = [
   { id: 'accounts', label: 'Accounts', description: 'Your workspace profile and the provider accounts used by this server.', icon: UserRound, admin: false },
+  { id: 'users', label: 'Users', description: 'Create accounts and control which project folders each user can access.', icon: Users, admin: true },
   { id: 'skills', label: 'Skills', description: 'Reusable instructions you can call in chat with / or @.', icon: Sparkles, admin: false },
   { id: 'server', label: 'Server', description: 'Check provider readiness and manage temporary server caches.', icon: Server, admin: true },
-  { id: 'partitions', label: 'Folders', description: 'Server folders available for project operations.', icon: FolderLock, admin: false },
+  { id: 'partitions', label: 'Folders', description: 'Server folders available for project operations.', icon: FolderLock, admin: true },
   { id: 'audit', label: 'Audit', description: 'Review activity recorded by AGY Control.', icon: ScrollText, admin: true },
 ] as const;
 export type SettingsTab = typeof sections[number]['id'];
@@ -84,8 +86,8 @@ function AgyAccount() {
   </section>;
 }
 
-export function WorkspaceSettings({ user, roots, initialTab = 'accounts', onCodexChange, onSkillsChanged }: {
-  user: AuthUser; roots: AllowedRoot[]; initialTab?: SettingsTab; onCodexChange: (state: CodexAccountState) => void; onSkillsChanged?: () => void;
+export function WorkspaceSettings({ user, roots, projects = [], initialTab = 'accounts', onCodexChange, onSkillsChanged }: {
+  user: AuthUser; roots: AllowedRoot[]; projects?: Project[]; initialTab?: SettingsTab; onCodexChange: (state: CodexAccountState) => void; onSkillsChanged?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const admin = user.role === 'admin';
@@ -100,11 +102,12 @@ export function WorkspaceSettings({ user, roots, initialTab = 'accounts', onCode
       {active.id === 'accounts' && <>
         <section className="settings-card" aria-labelledby="profile-heading">
           <header className="settings-card-heading"><UserRound size={17} /><h3 id="profile-heading">Workspace account</h3></header>
-          <dl className="settings-profile"><div><dt>Signed in as</dt><dd>{user.username}</dd></div><div><dt>Role</dt><dd>{admin ? 'Administrator' : 'Viewer'}</dd></div></dl>
+          <dl className="settings-profile"><div><dt>Signed in as</dt><dd>{user.username}</dd></div><div><dt>Role</dt><dd>{admin ? 'Administrator' : 'Scoped user'}</dd></div></dl>
           <PasswordDisclosure user={user} />
         </section>
         {admin && <><AgyAccount /><CodexAccount onChange={onCodexChange} /></>}
       </>}
+      {active.id === 'users' && admin && <UsersSettings currentUser={user} projects={projects} />}
       {active.id === 'skills' && <SkillsSettings onChanged={onSkillsChanged} />}
       {active.id === 'server' && admin && <ServerSettings onOpenAccounts={() => setTab('accounts')} />}
       {active.id === 'audit' && admin && <AuditSettings />}

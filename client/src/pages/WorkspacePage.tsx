@@ -456,7 +456,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         {projectsOpen && <aside id="project-picker" className="ide-right ide-projects" aria-label="Projects">
           <header className="ide-pane-bar"><strong>Projects</strong><button type="button" className="ui-button" aria-label="Close projects panel" onClick={closeProjects}><X size={16} /></button></header>
           <div className="ide-fill ide-inspector-content">
-            <ProjectPickerPanel projects={projects} activeProject={activeProject} onSelectProject={selectProject} onProjectsChanged={loadProjects} onClose={closeProjects} requestConfirm={requestConfirm} />
+            <ProjectPickerPanel projects={projects} activeProject={activeProject} isAdmin={admin} onSelectProject={selectProject} onProjectsChanged={loadProjects} onClose={closeProjects} requestConfirm={requestConfirm} />
           </div>
         </aside>}
         {servicesOpen && activeProject && <aside id="project-services" className="ide-right ide-services" aria-label="Project services">
@@ -474,7 +474,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         {inspector && <aside className="ide-right" aria-label="Workspace inspector">
           <header className="ide-pane-bar ide-inspector-bar"><strong>Settings</strong><button type="button" className="ui-button" aria-label="Close inspector" onClick={closeInspector}><X size={16} /></button></header>
           <div className="ide-fill ide-inspector-content">
-            <WorkspaceSettings key={settingsTab} user={user} roots={roots} initialTab={settingsTab} onCodexChange={setCodex} onSkillsChanged={() => setSkillsRevision(v => v + 1)} />
+            <WorkspaceSettings key={settingsTab} user={user} roots={roots} projects={projects} initialTab={settingsTab} onCodexChange={setCodex} onSkillsChanged={() => setSkillsRevision(v => v + 1)} />
           </div>
         </aside>}
         {activeProject && terminalProject === activeProject.id && <section className="ide-bottom" data-open={terminalOpen} aria-label="Terminal dock">

@@ -4,7 +4,8 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { PromptAttachment } from '../antigravity/acp-bridge.js';
-import { logAudit, requireAuth } from '../auth/session.js';
+import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
+import { canUserAccessProject } from '../projects/access.js';
 import { getDb } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 
@@ -155,7 +156,7 @@ export async function registerSkillRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/skills', { preHandler: requireAuth }, async (req) => {
     const { projectId } = req.query as { projectId?: string };
     let projectRoot: string | undefined;
-    if (projectId) {
+    if (projectId && canUserAccessProject(req.authUser!, projectId)) {
       const row = getDb().prepare('SELECT root_path FROM projects WHERE id = ?').get(projectId) as
         | { root_path: string }
         | undefined;
@@ -164,7 +165,7 @@ export async function registerSkillRoutes(app: FastifyInstance): Promise<void> {
     return { skills: listSkills(projectRoot) };
   });
 
-  app.post('/api/skills', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/skills', { preHandler: requireAdmin }, async (req, reply) => {
     const parsed = SkillBodySchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid skill payload' });
@@ -195,7 +196,7 @@ export async function registerSkillRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.put('/api/skills/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.put('/api/skills/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const parsed = SkillBodySchema.safeParse(req.body);
     if (!parsed.success) {
@@ -232,7 +233,7 @@ export async function registerSkillRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  app.delete('/api/skills/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.delete('/api/skills/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const db = getDb();
     const existing = db.prepare('SELECT slug FROM workspace_skills WHERE id = ?').get(id) as
