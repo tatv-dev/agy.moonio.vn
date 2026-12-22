@@ -244,13 +244,16 @@ function AgyAccount({ projects }: { projects: Project[] }) {
       {routingError && <p className="chat-error" role="alert">{routingError}</p>}
       <label>
         For projects without an assigned profile
-        <select value={routing?.fallback ?? 'user'} onChange={(e) => {
-          const fallback = e.target.value === 'workspace' ? 'workspace' : 'user';
-          void saveRouting('fallback', { fallback });
-        }}>
-          <option value="user">User's assigned profile, then workspace default</option>
-          <option value="workspace">Workspace default only</option>
-        </select>
+        <span className="users-select-wrap">
+          <select value={routing?.fallback ?? 'user'} onChange={(e) => {
+            const fallback = e.target.value === 'workspace' ? 'workspace' : 'user';
+            void saveRouting('fallback', { fallback });
+          }}>
+            <option value="user">User's assigned profile, then workspace default</option>
+            <option value="workspace">Workspace default only</option>
+          </select>
+          <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+        </span>
       </label>
       {openedProjects.length ? <>
         <fieldset className="agy-routing-projects">
@@ -274,10 +277,13 @@ function AgyAccount({ projects }: { projects: Project[] }) {
         </fieldset>
         <label>
           AGY profile for selected projects
-          <select value={targetProfileId} onChange={(e) => setTargetProfileId(e.target.value)}>
-            <option value="">Use fallback</option>
-            {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
-          </select>
+          <span className="users-select-wrap">
+            <select value={targetProfileId} onChange={(e) => setTargetProfileId(e.target.value)}>
+              <option value="">Use fallback</option>
+              {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+            </select>
+            <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+          </span>
         </label>
         <button type="button" className="ui-button settings-secondary" disabled={!selectedIds.length} onClick={() => {
           void saveRouting('projects', { projectIds: selectedIds, profileId: targetProfileId || null });
