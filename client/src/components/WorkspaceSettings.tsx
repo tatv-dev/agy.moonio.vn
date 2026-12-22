@@ -404,7 +404,6 @@ function DefaultModelCard({
   return (
     <section className="settings-card" aria-labelledby="default-model-heading">
       <header className="settings-card-heading"><Cpu size={17} /><h3 id="default-model-heading">Default model</h3></header>
-      <p>Automatically applied when starting a new conversation, opening a project, or resetting a session.</p>
       <p className="settings-status" role="status">
         {defaultModel
           ? `${defaultModel.provider === 'codex' ? 'Codex' : 'Antigravity'} · ${defaultModel.label ?? defaultModel.modelId}`
