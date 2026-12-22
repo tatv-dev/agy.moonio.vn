@@ -91,6 +91,14 @@ function runMigrations(db: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_user_allowed_paths_user ON user_allowed_paths(user_id);
 
+    CREATE TABLE IF NOT EXISTS agy_profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS agent_sessions (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -159,6 +167,11 @@ function runMigrations(db: Database.Database): void {
       updated_at INTEGER NOT NULL
     );
   `);
+
+  const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  if (!userCols.some((c) => c.name === 'agy_profile_id')) {
+    db.exec('ALTER TABLE users ADD COLUMN agy_profile_id TEXT');
+  }
 }
 
 export function closeDb(): void {

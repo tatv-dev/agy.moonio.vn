@@ -8,6 +8,7 @@ import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
 import { parseAgyUsage } from './agy-usage.js';
 import { diagnosticCache } from './diagnostic-cache.js';
 import { checkAgyRuntime, checkAgyVersion, checkCodexRuntime } from './runtime-status.js';
+import { agyProfileExists, getActiveAgyProfileId, getAgyProfileEnv } from '../antigravity/agy-profiles.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -51,23 +52,33 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
     logAudit(req.authUser!.id, 'system.cache_clear', cache.id, req.ip);
     return { ...cacheState(), cleared: { id: cache.id, entries } };
   });
-  // Quota belongs to the Google account of the service profile, not the AGY Control user.
-  let quotaInFlight: Promise<{ text: string; checkedAt: string } & ReturnType<typeof parseAgyUsage>> | undefined;
-  app.get('/api/system/agy-usage', { preHandler: requireAdmin, config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (_req, reply) => {
+  // Quota belongs to the Google account of the selected AGY profile, not the AGY Control user.
+  const quotaInFlight = new Map<string, Promise<{ text: string; checkedAt: string; profileId: string } & ReturnType<typeof parseAgyUsage>>>();
+  app.get('/api/system/agy-usage', { preHandler: requireAdmin, config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    quotaInFlight ??= execFileAsync(config.agyBin, ['usage', '--output-format', 'text'], {
-      timeout: 12_000,
-      maxBuffer: 32 * 1024,
-      windowsHide: true,
-    }).then(({ stdout }) => {
-      const text = stripVTControlCharacters(stdout).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
-      if (!text) throw new Error('Empty quota response');
-      return { text, checkedAt: new Date().toISOString(), ...parseAgyUsage(text) };
-    }).finally(() => { quotaInFlight = undefined; });
+    const { profileId: requested } = req.query as { profileId?: string };
+    if (requested && !agyProfileExists(requested)) {
+      return reply.code(404).send({ error: 'AGY profile not found' });
+    }
+    const targetProfileId = requested || getActiveAgyProfileId();
+    let pending = quotaInFlight.get(targetProfileId);
+    if (!pending) {
+      pending = execFileAsync(config.agyBin, ['usage', '--output-format', 'text'], {
+        env: getAgyProfileEnv(targetProfileId),
+        timeout: 12_000,
+        maxBuffer: 32 * 1024,
+        windowsHide: true,
+      }).then(({ stdout }) => {
+        const text = stripVTControlCharacters(stdout).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+        if (!text) throw new Error('Empty quota response');
+        return { text, checkedAt: new Date().toISOString(), profileId: targetProfileId, ...parseAgyUsage(text) };
+      }).finally(() => { quotaInFlight.delete(targetProfileId); });
+      quotaInFlight.set(targetProfileId, pending);
+    }
     try {
-      return await quotaInFlight;
+      return await pending;
     } catch {
-      return reply.code(503).send({ error: 'Quota unavailable. Check that AGY CLI v1.5.22 or newer is installed and signed in to a supported Google account.' });
+      return reply.code(503).send({ error: 'Quota unavailable. Check that AGY CLI v1.5.22 or newer is installed and signed in for this profile.' });
     }
   });
 

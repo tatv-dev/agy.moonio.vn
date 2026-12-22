@@ -8,10 +8,17 @@ interface ManagedUser {
   username: string;
   role: 'admin' | 'viewer';
   isActive: boolean;
+  agyProfileId: string | null;
   projectIds: string[];
   allowedPaths: string[];
   createdAt: number;
   updatedAt: number;
+}
+
+interface AgyProfileOption {
+  id: string;
+  name: string;
+  isActive: boolean;
 }
 
 interface UsersResponse {
@@ -156,6 +163,7 @@ function AllowedPathsEditor({
 
 export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser; projects: Project[] }) {
   const [users, setUsers] = useState<ManagedUser[]>([]);
+  const [agyProfiles, setAgyProfiles] = useState<AgyProfileOption[]>([]);
   const [codexOwnerRestricted, setCodexOwnerRestricted] = useState(false);
   const [codexOwner, setCodexOwner] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -167,6 +175,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'viewer' | 'admin'>('viewer');
+  const [createAgyProfileId, setCreateAgyProfileId] = useState('');
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [createPathDraft, setCreatePathDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -176,6 +185,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   const [editRole, setEditRole] = useState<'viewer' | 'admin'>('viewer');
   const [editActive, setEditActive] = useState(true);
   const [editPassword, setEditPassword] = useState('');
+  const [editAgyProfileId, setEditAgyProfileId] = useState('');
   const [editPaths, setEditPaths] = useState<string[]>([]);
   const [editPathDraft, setEditPathDraft] = useState('');
 
@@ -183,10 +193,14 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
     setLoading(true);
     setError('');
     try {
-      const data = await api<UsersResponse>('/api/admin/users', { cache: 'no-store' });
+      const [data, profRes] = await Promise.all([
+        api<UsersResponse>('/api/admin/users', { cache: 'no-store' }),
+        api<{ profiles: AgyProfileOption[] }>('/api/agy/profiles', { cache: 'no-store' }).catch(() => ({ profiles: [] })),
+      ]);
       setUsers(data.users);
       setCodexOwnerRestricted(data.codexOwnerRestricted);
       setCodexOwner(data.codexOwner);
+      setAgyProfiles(profRes.profiles);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not load users.');
     } finally {
@@ -216,6 +230,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
           username: username.trim(),
           password,
           role,
+          agyProfileId: createAgyProfileId || null,
           allowedPaths: finalPaths,
         }),
       });
@@ -223,6 +238,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
       setUsername('');
       setPassword('');
       setRole('viewer');
+      setCreateAgyProfileId('');
       setSelectedPaths([]);
       setCreatePathDraft('');
       setCreating(false);
@@ -242,6 +258,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
     setEditRole(u.role);
     setEditActive(u.isActive);
     setEditPassword('');
+    setEditAgyProfileId(u.agyProfileId ?? '');
     const legacyPaths = u.projectIds
       .map((pid) => projectMap.get(pid)?.root_path)
       .filter((p): p is string => Boolean(p));
@@ -268,6 +285,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
         body: JSON.stringify({
           role: editRole,
           isActive: editActive,
+          agyProfileId: editAgyProfileId || null,
           ...(editPassword ? { password: editPassword } : {}),
           projectIds: [],
           allowedPaths: finalPaths,
@@ -365,6 +383,19 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
               </div>
             </label>
 
+            <label>
+              AGY account profile
+              <div className="users-select-wrap">
+                <select value={createAgyProfileId} onChange={(e) => setCreateAgyProfileId(e.target.value)} disabled={busy}>
+                  <option value="">Workspace default</option>
+                  {agyProfiles.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}{p.isActive ? ' (Active)' : ''}</option>
+                  ))}
+                </select>
+                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+              </div>
+            </label>
+
             {role === 'viewer' && (
               <AllowedPathsEditor
                 paths={selectedPaths}
@@ -407,6 +438,11 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                         <span className="settings-status" data-tone={u.role === 'admin' ? 'positive' : undefined}>
                           {u.role === 'admin' ? 'Admin' : 'Scoped user'}
                         </span>
+                        {u.agyProfileId && (
+                          <span className="settings-status">
+                            AGY: {agyProfiles.find((p) => p.id === u.agyProfileId)?.name ?? u.agyProfileId}
+                          </span>
+                        )}
                         {!u.isActive && <span className="settings-status" data-tone="warning">Disabled</span>}
                       </div>
                     </div>
@@ -475,6 +511,19 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                           maxLength={256}
                           disabled={busy}
                         />
+                      </label>
+
+                      <label>
+                        AGY account profile
+                        <div className="users-select-wrap">
+                          <select value={editAgyProfileId} onChange={(e) => setEditAgyProfileId(e.target.value)} disabled={busy}>
+                            <option value="">Workspace default</option>
+                            {agyProfiles.map((p) => (
+                              <option key={p.id} value={p.id}>{p.name}{p.isActive ? ' (Active)' : ''}</option>
+                            ))}
+                          </select>
+                          <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+                        </div>
                       </label>
 
                       {editRole === 'viewer' && (

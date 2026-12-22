@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { stripVTControlCharacters } from 'node:util';
 import { assertCodexProfileOwner, codexFileStoreArgs, codexLaunchEnv } from '../codex/rpc.js';
+import { getAgyProfileEnv } from '../antigravity/agy-profiles.js';
 import { config } from '../config.js';
 
 type CliState = 'available' | 'unavailable' | 'unknown';
@@ -47,7 +48,7 @@ export async function checkAgyVersion() {
 const UNSUPPORTED_CMD_RE = /unexpected argument|unknown (?:command|subcommand|option|flag)|unrecognized (?:command|option|flag)/i;
 const SIGNED_OUT_RE = /not (?:signed|logged) in|unauthenticated|authentication required|login required|please (?:log|sign) in|no credentials/i;
 
-export async function checkAgyRuntime(cli: CliState): Promise<RuntimeStatus> {
+export async function checkAgyRuntime(cli: CliState, profileId?: string): Promise<RuntimeStatus> {
   if (cli !== 'available') {
     return {
       id: 'agy', cli, auth: 'unknown',
@@ -56,7 +57,8 @@ export async function checkAgyRuntime(cli: CliState): Promise<RuntimeStatus> {
     };
   }
 
-  const loginStatus = await probe(config.agyBin, ['login', '--status']);
+  const env = getAgyProfileEnv(profileId);
+  const loginStatus = await probe(config.agyBin, ['login', '--status'], { env });
   if (loginStatus.code === 0) {
     return { id: 'agy', cli, auth: 'signed_in', detail: 'AGY CLI reports an active sign-in.' };
   }
@@ -65,7 +67,7 @@ export async function checkAgyRuntime(cli: CliState): Promise<RuntimeStatus> {
   }
 
   // Older AGY CLI builds (e.g. 1.5.26) do not expose `agy login --status`; fall back to `agy usage`.
-  const usage = await probe(config.agyBin, ['usage', '--output-format', 'text'], { timeout: 10_000, maxBuffer: 32 * 1024 });
+  const usage = await probe(config.agyBin, ['usage', '--output-format', 'text'], { env, timeout: 10_000, maxBuffer: 32 * 1024 });
   if (usage.code === 0 && usage.output.trim().length > 0 && !SIGNED_OUT_RE.test(usage.output)) {
     return { id: 'agy', cli, auth: 'signed_in', detail: 'AGY CLI returned account usage for the signed-in profile.' };
   }

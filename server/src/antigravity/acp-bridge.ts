@@ -8,6 +8,7 @@ import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { parseModels, type ModelState } from './acp-models.js';
 import { maybeAutoTitleSession, updateSessionTitle } from './session-title.js';
 import { consumeSessionHandoff } from './session-handoff.js';
+import { getAgyProfileEnv, getUserAgyProfileId } from './agy-profiles.js';
 
 export type AgentMode = 'acp' | 'headless';
 export type ExecutionMode = 'review' | 'turbo';
@@ -64,6 +65,7 @@ class AcpSessionRuntime extends EventEmitter {
   readonly sessionId: string;
   readonly projectRoot: string;
   readonly mode: AgentMode;
+  readonly profileId: string;
   private proc: ChildProcessWithoutNullStreams | null = null;
   private acpSessionId: string | null = null;
   private rpcSeq = 1;
@@ -84,11 +86,12 @@ class AcpSessionRuntime extends EventEmitter {
   private queue: QueuedPrompt[] = [];
   private queuedSelection: { modelId?: string; reasoningId?: string } | null = null;
 
-  constructor(sessionId: string, projectRoot: string, mode: AgentMode) {
+  constructor(sessionId: string, projectRoot: string, mode: AgentMode, profileId: string) {
     super();
     this.sessionId = sessionId;
     this.projectRoot = projectRoot;
     this.mode = mode;
+    this.profileId = profileId;
   }
 
   getStatus(): string {
@@ -314,6 +317,7 @@ class AcpSessionRuntime extends EventEmitter {
     const validRoot = assertPathInAllowedRoots(this.projectRoot);
     const proc = spawn(config.agyBin, ['acp', '--add-dir', validRoot], {
       cwd: validRoot,
+      env: getAgyProfileEnv(this.profileId),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -675,6 +679,7 @@ class AcpSessionRuntime extends EventEmitter {
       ['-p', promptText, '--output-format', 'stream-json'],
       {
         cwd: validRoot,
+        env: getAgyProfileEnv(this.profileId),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       },
@@ -773,7 +778,8 @@ class AcpManager {
     if (!row) return null;
     const existing = this.runtimes.get(sessionId);
     if (existing) return existing;
-    const runtime = new AcpSessionRuntime(row.id, row.root_path, row.mode);
+    const profileId = getUserAgyProfileId(userId);
+    const runtime = new AcpSessionRuntime(row.id, row.root_path, row.mode, profileId);
     this.runtimes.set(sessionId, runtime);
     return runtime;
   }

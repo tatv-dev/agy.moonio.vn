@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink, FolderLock, ScrollText, Server, Sparkles, Terminal, UserRound, Users } from 'lucide-react';
+import { Check, ExternalLink, FolderLock, Gauge, LogIn, Plus, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
@@ -20,17 +20,40 @@ export type SettingsTab = typeof sections[number]['id'];
 
 type AgyAuthStatus = {
   state: 'idle' | 'awaiting_auth' | 'completed' | 'failed';
+  profileId?: string;
   authUrl: string | null;
   error: string | null;
 };
 
+type AgyProfile = {
+  id: string;
+  name: string;
+  isSystem: boolean;
+  isActive: boolean;
+  createdAt: number;
+};
+
 function AgyAccount() {
   const [status, setStatus] = useState<AgyAuthStatus>();
+  const [profiles, setProfiles] = useState<AgyProfile[]>([]);
+  const [newProfileName, setNewProfileName] = useState('');
+  const [quotaByProfile, setQuotaByProfile] = useState<Record<string, string>>({});
+  const [quotaChecking, setQuotaChecking] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [callback, setCallback] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const pending = status?.state === 'awaiting_auth';
+
+  async function refreshProfiles() {
+    try {
+      const data = await api<{ profiles: AgyProfile[] }>('/api/agy/profiles', { cache: 'no-store' });
+      setProfiles(data.profiles);
+    } catch { /* Non-fatal if profiles endpoint fails transiently */ }
+  }
+
+  useEffect(() => { void refreshProfiles(); }, []);
+
   useEffect(() => {
     if (busy) return;
     const controller = new AbortController();
@@ -47,7 +70,7 @@ function AgyAccount() {
     return () => { controller.abort(); clearInterval(timer); };
   }, [pending, busy]);
 
-  async function act(kind: 'start' | 'cancel' | 'callback') {
+  async function act(kind: 'start' | 'cancel' | 'callback', profileId?: string) {
     if (busy) return;
     setBusy(true); setError(''); setNotice('');
     try {
@@ -55,34 +78,143 @@ function AgyAccount() {
         await api('/api/agy/auth/callback', { method: 'POST', body: JSON.stringify({ input: callback.trim() }) });
         setCallback(''); setNotice('Sign-in response sent. Waiting for AGY to finish.');
         setStatus(await api<AgyAuthStatus>('/api/agy/auth/status', { cache: 'no-store' }));
+      } else if (kind === 'start') {
+        setCallback('');
+        setStatus(await api<AgyAuthStatus>('/api/agy/auth/start', {
+          method: 'POST',
+          body: JSON.stringify(profileId ? { profileId } : {}),
+        }));
       } else {
         setCallback('');
-        setStatus(await api<AgyAuthStatus>(`/api/agy/auth/${kind}`, { method: 'POST' }));
+        setStatus(await api<AgyAuthStatus>('/api/agy/auth/cancel', { method: 'POST' }));
       }
     } catch (err) { setError(err instanceof Error ? err.message : 'AGY sign-in request failed.'); }
     finally { setBusy(false); }
   }
 
+  async function createProfile(e: FormEvent) {
+    e.preventDefault();
+    const name = newProfileName.trim();
+    if (!name || busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const res = await api<{ profiles: AgyProfile[] }>('/api/agy/profiles', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      });
+      setProfiles(res.profiles);
+      setNewProfileName('');
+      setNotice(`Created sandbox profile "${name}". Click Sign in next to it to link a Google account.`);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not create profile.'); }
+    finally { setBusy(false); }
+  }
+
+  async function activateProfile(id: string, name: string) {
+    if (busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const res = await api<{ profiles: AgyProfile[] }>(`/api/agy/profiles/${encodeURIComponent(id)}/activate`, { method: 'POST' });
+      setProfiles(res.profiles);
+      setNotice(`Active default AGY profile switched to "${name}". New sessions will use it.`);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not switch profile.'); }
+    finally { setBusy(false); }
+  }
+
+  async function removeProfile(id: string, name: string) {
+    if (busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const res = await api<{ profiles: AgyProfile[] }>(`/api/agy/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setProfiles(res.profiles);
+      setNotice(`Removed profile "${name}".`);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not delete profile.'); }
+    finally { setBusy(false); }
+  }
+
+  async function checkProfileQuota(id: string) {
+    if (quotaChecking) return;
+    setQuotaChecking(id); setError('');
+    try {
+      const res = await api<{ text: string }>(`/api/system/agy-usage?profileId=${encodeURIComponent(id)}`, { cache: 'no-store' });
+      const firstLine = res.text.split(/\r?\n/).find(l => l.trim()) ?? 'Signed in';
+      setQuotaByProfile(prev => ({ ...prev, [id]: firstLine.slice(0, 120) }));
+    } catch {
+      setQuotaByProfile(prev => ({ ...prev, [id]: 'Not signed in or quota unavailable' }));
+    } finally { setQuotaChecking(null); }
+  }
+
+  const signingProfileName = profiles.find(p => p.id === status?.profileId)?.name ?? status?.profileId ?? 'Default';
   const label = !status ? (error ? 'Status unavailable' : 'Checking sign-in…') : {
-    idle: 'No active sign-in request', awaiting_auth: 'Waiting for Google', completed: 'Sign-in flow completed', failed: 'Sign-in failed',
+    idle: 'No active sign-in request',
+    awaiting_auth: `Waiting for Google sign-in (${signingProfileName})`,
+    completed: `Sign-in completed (${signingProfileName})`,
+    failed: `Sign-in failed (${signingProfileName})`,
   }[status.state];
+
   return <section className="settings-card" aria-labelledby="agy-account-heading">
     <header className="settings-card-heading"><Terminal size={17} /><h3 id="agy-account-heading">Google · Antigravity</h3></header>
-    <p>AGY uses the server’s CLI profile. The CLI does not report the Google email here.</p>
+    <p>Each profile runs in its own isolated <code>HOME</code> sandbox, allowing multiple Google accounts to run independently.</p>
     <p className="settings-status" role="status">{label}</p>
     {error && <p className="chat-error" role="alert">{error}</p>}
     {status?.state === 'failed' && status.error && <p className="chat-error" role="alert">{status.error}</p>}
-    {notice && pending && <p role="status">{notice}</p>}
-    {pending ? <>
+    {notice && <p className="settings-positive" role="status">{notice}</p>}
+
+    {pending && <>
       <div className="settings-actions">
         {status.authUrl && <a href={status.authUrl} target="_blank" rel="noopener noreferrer" className="ui-button work-primary"><ExternalLink size={14} /> Open Google sign-in</a>}
         <button type="button" disabled={busy} className="ui-button settings-secondary" onClick={() => void act('cancel')}>Cancel sign-in</button>
       </div>
       {status.authUrl && <form className="settings-form" onSubmit={(e: FormEvent) => { e.preventDefault(); if (callback.trim()) void act('callback'); }}>
-        <label>Redirect URL or authorization code<input type="password" autoComplete="off" value={callback} onChange={e => setCallback(e.target.value)} disabled={busy} required /></label>
+        <label>Redirect URL or authorization code ({signingProfileName})<input type="password" autoComplete="off" value={callback} onChange={e => setCallback(e.target.value)} disabled={busy} required /></label>
         <button className="ui-button settings-secondary" disabled={busy || !callback.trim()}>Complete sign-in</button>
       </form>}
-    </> : <div className="settings-actions"><button type="button" className="ui-button settings-secondary" disabled={busy || (!status && !error)} onClick={() => void act('start')}>{busy ? 'Starting…' : 'Start AGY sign-in'}</button></div>}
+    </>}
+
+    <ul className="settings-audit-list agy-profiles-list">
+      {profiles.map(p => (
+        <li key={p.id} className="agy-profile-item">
+          <div className="settings-card-toolbar">
+            <div>
+              <strong>{p.name}</strong>
+              {p.isActive && <span className="settings-status agy-profile-badge" data-tone="positive">Active default</span>}
+            </div>
+            <div className="agy-profile-actions">
+              {!p.isActive && (
+                <button type="button" className="ui-button settings-secondary" disabled={busy} title="Set as default active profile" onClick={() => void activateProfile(p.id, p.name)}>
+                  <Check size={13} /> Use
+                </button>
+              )}
+              <button type="button" className="ui-button settings-secondary" disabled={busy || pending} title={`Sign in Google account for ${p.name}`} onClick={() => void act('start', p.id)}>
+                <LogIn size={13} /> Sign in
+              </button>
+              <button type="button" className="ui-button settings-secondary" disabled={quotaChecking === p.id} title="Check sign-in & quota" onClick={() => void checkProfileQuota(p.id)}>
+                <Gauge size={13} /> {quotaChecking === p.id ? '…' : 'Check'}
+              </button>
+              {!p.isSystem && (
+                <button type="button" className="ui-button settings-danger" disabled={busy} aria-label={`Delete profile ${p.name}`} title="Delete profile" onClick={() => void removeProfile(p.id, p.name)}>
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+          </div>
+          {quotaByProfile[p.id] && <small className="agy-profile-quota">{quotaByProfile[p.id]}</small>}
+        </li>
+      ))}
+    </ul>
+
+    <form className="agy-profile-add" onSubmit={(e) => void createProfile(e)}>
+      <input
+        type="text"
+        placeholder="New sandbox profile name (e.g. Work, Acc 2)"
+        value={newProfileName}
+        onChange={e => setNewProfileName(e.target.value)}
+        maxLength={64}
+        disabled={busy}
+      />
+      <button type="submit" className="ui-button settings-secondary" disabled={busy || !newProfileName.trim()}>
+        <Plus size={14} /> Add profile
+      </button>
+    </form>
   </section>;
 }
 

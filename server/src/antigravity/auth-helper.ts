@@ -4,17 +4,35 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { logAudit, requireAdmin } from '../auth/session.js';
+import {
+  agyProfileExists,
+  createAgyProfile,
+  deleteAgyProfile,
+  getActiveAgyProfileId,
+  getAgyProfileEnv,
+  listAgyProfiles,
+  setActiveAgyProfile,
+} from './agy-profiles.js';
 
 export type AgyAuthState = 'idle' | 'awaiting_auth' | 'completed' | 'failed';
 
 interface AuthSessionStatus {
   state: AgyAuthState;
+  profileId: string;
   authUrl: string | null;
   expectedPort: number | null;
   logs: string[];
   exitCode: number | null;
   error: string | null;
 }
+
+const CreateProfileSchema = z.object({
+  name: z.string().trim().min(1).max(64),
+});
+
+const StartAuthSchema = z.object({
+  profileId: z.string().trim().min(1).max(64).optional(),
+}).optional();
 
 const MAX_LOG_LINES = 200;
 const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
@@ -30,6 +48,7 @@ let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
 
 const status: AuthSessionStatus = {
   state: 'idle',
+  profileId: 'default',
   authUrl: null,
   expectedPort: null,
   logs: [],
@@ -102,10 +121,12 @@ export function stopAgyAuthProcess(): void {
   activeProc = null;
 }
 
-function startAgyLoginProcess(): void {
+function startAgyLoginProcess(profileId?: string): void {
   stopAgyAuthProcess();
 
+  const resolvedProfileId = profileId && agyProfileExists(profileId) ? profileId : getActiveAgyProfileId();
   status.state = 'awaiting_auth';
+  status.profileId = resolvedProfileId;
   status.authUrl = null;
   status.expectedPort = null;
   status.logs = [];
@@ -115,7 +136,7 @@ function startAgyLoginProcess(): void {
   const proc = spawn(config.agyBin, ['acp', '--login'], {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
-      ...process.env,
+      ...getAgyProfileEnv(resolvedProfileId),
       NO_BROWSER: '1',
       BROWSER: 'true',
     },
@@ -162,6 +183,7 @@ function startAgyLoginProcess(): void {
 function snapshotStatus(): AuthSessionStatus {
   return {
     state: status.state,
+    profileId: status.profileId,
     authUrl: status.authUrl,
     expectedPort: status.expectedPort,
     logs: [...status.logs],
@@ -171,13 +193,76 @@ function snapshotStatus(): AuthSessionStatus {
 }
 
 export async function registerAgyAuthRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/agy/profiles', { preHandler: requireAdmin }, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return {
+      activeProfileId: getActiveAgyProfileId(),
+      profiles: listAgyProfiles(),
+    };
+  });
+
+  app.post('/api/agy/profiles', { preHandler: requireAdmin }, async (req, reply) => {
+    const parsed = CreateProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Profile name must be 1–64 characters' });
+    }
+    try {
+      const profile = createAgyProfile(parsed.data.name);
+      logAudit(req.authUser!.id, 'agy.profile_create', `${profile.name} (${profile.id})`, req.ip);
+      return reply.code(201).send({
+        profile,
+        activeProfileId: getActiveAgyProfileId(),
+        profiles: listAgyProfiles(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not create profile';
+      return reply.code(400).send({ error: msg });
+    }
+  });
+
+  app.post('/api/agy/profiles/:id/activate', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    try {
+      const activeProfileId = setActiveAgyProfile(id);
+      logAudit(req.authUser!.id, 'agy.profile_activate', activeProfileId, req.ip);
+      return { activeProfileId, profiles: listAgyProfiles() };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not activate profile';
+      return reply.code(404).send({ error: msg });
+    }
+  });
+
+  app.delete('/api/agy/profiles/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    try {
+      if (status.state === 'awaiting_auth' && status.profileId === id) {
+        stopAgyAuthProcess();
+        status.state = 'idle';
+      }
+      deleteAgyProfile(id);
+      logAudit(req.authUser!.id, 'agy.profile_delete', id, req.ip);
+      return { activeProfileId: getActiveAgyProfileId(), profiles: listAgyProfiles() };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not delete profile';
+      return reply.code(400).send({ error: msg });
+    }
+  });
+
   app.get('/api/agy/auth/status', { preHandler: requireAdmin }, async () => {
     return snapshotStatus();
   });
 
-  app.post('/api/agy/auth/start', { preHandler: requireAdmin }, async (req) => {
-    startAgyLoginProcess();
-    logAudit(req.authUser!.id, 'agy.auth_start', config.agyBin, req.ip);
+  app.post('/api/agy/auth/start', { preHandler: requireAdmin }, async (req, reply) => {
+    const parsed = StartAuthSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid auth start payload' });
+    }
+    const requestedProfileId = parsed.data?.profileId;
+    if (requestedProfileId && !agyProfileExists(requestedProfileId)) {
+      return reply.code(404).send({ error: 'AGY profile not found' });
+    }
+    startAgyLoginProcess(requestedProfileId);
+    logAudit(req.authUser!.id, 'agy.auth_start', `${config.agyBin} (profile=${status.profileId})`, req.ip);
 
     // Wait up to 2.5s for authUrl or early exit so the UI gets the link immediately when available
     const deadline = Date.now() + 2500;

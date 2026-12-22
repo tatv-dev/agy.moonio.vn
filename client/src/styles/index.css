@@ -444,6 +444,14 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .users-path-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
 .users-path-item { display: flex; align-items: center; gap: 6px; padding: 3px 4px 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
 .users-path-item code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text); }
+.agy-profiles-list { margin-top: 4px; }
+.agy-profile-item { display: grid; gap: 4px; }
+.agy-profile-badge { margin-left: 6px; }
+.agy-profile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: none; }
+.agy-profile-actions .ui-button { min-height: 28px; padding: 3px 8px; font-size: 12px; }
+.agy-profile-quota { color: var(--muted); font: 11px ui-monospace, monospace; overflow-wrap: anywhere; }
+.agy-profile-add { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.agy-profile-add input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12.5px; }
 .explorer-project-row { display: flex; align-items: center; gap: 2px; padding-inline-end: 3px; }
 .explorer-project-entry > svg { flex: none; }
 .explorer-add { color: var(--accent); font-weight: 600; }
