@@ -452,6 +452,13 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
           case 'execution_mode':
             if (p.mode === 'review' || p.mode === 'turbo') setExecutionMode(p.mode);
             break;
+          case 'session_title':
+            if (typeof p.title === 'string' && p.title.trim()) {
+              const nextTitle = p.title.trim();
+              setSession(current => current?.id === session.id ? { ...current, title: nextTitle } : current);
+              setSessions(previous => previous.map(item => item.id === session.id ? { ...item, title: nextTitle } : item));
+            }
+            break;
           case 'turn_snapshot':
             setStream(String(p.stream ?? ''));
             setActivity(String(p.thought ?? '').slice(-16000));

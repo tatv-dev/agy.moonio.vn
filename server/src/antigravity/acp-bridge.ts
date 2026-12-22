@@ -6,6 +6,7 @@ import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { parseModels, type ModelState } from './acp-models.js';
+import { maybeAutoTitleSession, updateSessionTitle } from './session-title.js';
 
 export type AgentMode = 'acp' | 'headless';
 export type ExecutionMode = 'review' | 'turbo';
@@ -38,6 +39,7 @@ export interface AcpEvent {
     | 'models'
     | 'model_error'
     | 'execution_mode'
+    | 'session_title'
     | 'message_chunk'
     | 'thought_chunk'
     | 'tool_call'
@@ -407,6 +409,9 @@ class AcpSessionRuntime extends EventEmitter {
         if (msg.params.sessionId === undefined || msg.params.sessionId === this.acpSessionId) {
           this.applyConfigOptions(update);
         }
+      } else if (kind === 'session_info_update' && typeof update.title === 'string') {
+        const nextTitle = updateSessionTitle(this.sessionId, update.title);
+        if (nextTitle) this.emitEvent('session_title', { title: nextTitle });
       } else if (kind === 'agent_message_chunk' || kind === 'agent_message') {
         const text = String(content?.text ?? update.text ?? '');
         if (text) {
@@ -571,6 +576,8 @@ class AcpSessionRuntime extends EventEmitter {
   }
 
   private async runPrompt(trimmed: string, attachments: PromptAttachment[], fromQueue = false): Promise<void> {
+    const autoTitle = maybeAutoTitleSession(this.sessionId, trimmed, attachments.map((a) => a.name));
+    if (autoTitle) this.emitEvent('session_title', { title: autoTitle });
     this.persistMessage('user', {
       text: trimmed,
       ...(attachments.length

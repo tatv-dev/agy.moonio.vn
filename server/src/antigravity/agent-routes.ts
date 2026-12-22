@@ -6,6 +6,7 @@ import { requireAuth } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import { acpManager } from './acp-bridge.js';
 import { connectedKey, deleteCodexSession, getCodexLiveStatus } from '../codex/provider.js';
+import { deriveSessionTitle, isDefaultSessionTitle } from './session-title.js';
 
 const CreateSessionSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
@@ -43,7 +44,28 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
           ? getCodexLiveStatus(s.id)
           : acpManager.getLiveStatus(s.id);
         const status = liveStatus ?? (s.status === 'running' ? 'idle' : s.status);
-        return { ...s, status, has_messages };
+        let title = s.title;
+        if (has_messages && isDefaultSessionTitle(title)) {
+          const firstUser = db
+            .prepare("SELECT content_json FROM agent_messages WHERE agent_session_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 1")
+            .get(s.id) as { content_json?: string } | undefined;
+          if (firstUser?.content_json) {
+            try {
+              const parsed = JSON.parse(firstUser.content_json) as { text?: string; attachments?: Array<{ name?: string }> };
+              const names = Array.isArray(parsed.attachments)
+                ? parsed.attachments.map((a) => (typeof a?.name === 'string' ? a.name : '')).filter(Boolean)
+                : [];
+              const derived = deriveSessionTitle(typeof parsed.text === 'string' ? parsed.text : '', names);
+              if (derived) {
+                title = derived;
+                db.prepare('UPDATE agent_sessions SET title = ? WHERE id = ?').run(derived, s.id);
+              }
+            } catch {
+              // Keep existing title if content_json is malformed
+            }
+          }
+        }
+        return { ...s, title, status, has_messages };
       })
       .filter((s) => s.has_messages || s.status === 'running')
       .map(({ has_messages: _hm, ...s }) => s);
