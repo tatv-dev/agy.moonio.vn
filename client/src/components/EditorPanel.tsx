@@ -5,7 +5,7 @@ import {
   ArrowDown, ArrowUp, ChevronRight, Columns2, FileCode2, GitCompare, ListCollapse,
   LoaderCircle, Lock, Redo2, Replace, Save, Search, Undo2, WrapText, X,
 } from 'lucide-react';
-import type { OpenTab } from '../lib/types';
+import type { OpenTab, SearchLocation } from '../lib/types';
 import './EditorPanel.css';
 
 type Diff = { path: string; original: string; modified: string; context?: string };
@@ -16,6 +16,8 @@ interface EditorPanelProps {
   activeTabPath: string | null;
   diffView: Diff | null;
   savingPath?: string | null;
+  searchTarget: (SearchLocation & { path: string }) | null;
+  onSearchTargetRevealed: (target: null) => void;
   onCloseDiff: () => void;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
@@ -116,12 +118,15 @@ type FileEditorProps = {
   saveBusy: boolean;
   wrap: boolean;
   isNarrow: boolean;
+  searchTarget: EditorPanelProps['searchTarget'];
+  onSearchTargetRevealed: EditorPanelProps['onSearchTargetRevealed'];
   onToggleWrap: () => void;
   onChange: EditorPanelProps['onChangeContent'];
   onSave: () => void;
 };
 
-function FileEditor({ tab, tabs, theme, hidden, saving, saveBusy, wrap, isNarrow, onToggleWrap, onChange, onSave }: FileEditorProps) {
+function FileEditor({ tab, tabs, theme, hidden, saving, saveBusy, wrap, isNarrow,
+  searchTarget, onSearchTargetRevealed, onToggleWrap, onChange, onSave }: FileEditorProps) {
   const [instance, setInstance] = useState<editor.IStandaloneCodeEditor | null>(null);
   const [info, setInfo] = useState(emptyEditorInfo);
   const modelScope = useId();
@@ -179,6 +184,23 @@ function FileEditor({ tab, tabs, theme, hidden, saving, saveBusy, wrap, isNarrow
       ownedModels.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (!instance || hidden || !searchTarget || searchTarget.path !== tab.path) return;
+    const frame = window.requestAnimationFrame(() => {
+      const model = instance.getModel();
+      if (!model || model.uri.path !== `/${modelScope}/${tab.path}`) return;
+      const line = Math.min(searchTarget.line, model.getLineCount());
+      const maxColumn = model.getLineMaxColumn(line);
+      const column = Math.min(searchTarget.column, maxColumn);
+      instance.setSelection({ startLineNumber: line, startColumn: column, endLineNumber: line,
+        endColumn: Math.min(column + searchTarget.length, maxColumn) });
+      instance.revealLineInCenter(line);
+      instance.focus();
+      onSearchTargetRevealed(null);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [instance, hidden, modelScope, tab.path, searchTarget, onSearchTargetRevealed]);
 
   function runFind(action: 'actions.find' | 'editor.action.startFindReplaceAction') {
     if (!instance) return;
@@ -293,7 +315,7 @@ function FileDiff({ diff, theme, isNarrow, onClose }: { diff: Diff; theme: strin
   </div>;
 }
 
-export function EditorPanel({ theme, tabs, activeTabPath, diffView, savingPath, onCloseDiff,
+export function EditorPanel({ theme, tabs, activeTabPath, diffView, savingPath, searchTarget, onSearchTargetRevealed, onCloseDiff,
   onSelectTab, onCloseTab, onChangeContent, onSaveTab }: EditorPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -354,7 +376,7 @@ export function EditorPanel({ theme, tabs, activeTabPath, diffView, savingPath, 
       </div>}
     </div>}
     {activeTab && <FileEditor tab={activeTab} tabs={tabs} theme={monacoTheme} hidden={Boolean(diffView)} saving={saving} saveBusy={saveBusy}
-      wrap={wrap} isNarrow={isNarrow} onToggleWrap={() => setWrap(value => !value)} onChange={onChangeContent} onSave={() => onSaveTab(activeTab.path)} />}
+      wrap={wrap} isNarrow={isNarrow} searchTarget={searchTarget} onSearchTargetRevealed={onSearchTargetRevealed} onToggleWrap={() => setWrap(value => !value)} onChange={onChangeContent} onSave={() => onSaveTab(activeTab.path)} />}
     {diffView ? <FileDiff key={JSON.stringify([diffView.path, diffView.context])} diff={diffView} theme={monacoTheme} isNarrow={isNarrow} onClose={onCloseDiff} /> : !activeTab &&
       <div className="agy-editor-empty"><span><FileCode2 size={24} aria-hidden="true" /></span>
         <h2>No file open</h2><p>Choose a file from Files to start editing.</p></div>}

@@ -28,6 +28,12 @@ export interface FileEntry {
   size: number;
 }
 
+export interface SearchLocation {
+  line: number;
+  column: number;
+  length: number;
+}
+
 export interface OpenTab {
   path: string;
   name: string;

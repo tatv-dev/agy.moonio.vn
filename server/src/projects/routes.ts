@@ -33,6 +33,15 @@ import {
   unstageFiles,
 } from './git.js';
 import { getGitCommitDetails, getGitCommitFileDiff, GitHistoryError } from './git-history.js';
+import { MAX_READ_BYTES, PROJECT_IGNORED_DIRS, searchProject } from './project-search.js';
+
+const ProjectSearchSchema = z.object({
+  query: z.string().min(1).max(256).refine(value => value.trim().length > 0 && !/[\r\n\0]/.test(value)),
+  mode: z.enum(['files', 'text']),
+  showHidden: z.boolean().default(false),
+});
+const MAX_CONCURRENT_SEARCHES = 4;
+let activeSearches = 0;
 
 const CreateProjectSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -55,6 +64,8 @@ const PREVIEW_IMAGE_MIMES: Record<string, string> = {
   '.ico': 'image/x-icon',
   '.avif': 'image/avif',
 };
+
+const MAX_PREVIEW_BYTES = 15 * 1024 * 1024;
 
 const PREVIEW_SAFE_TMP_EXTS = new Set([
   ...Object.keys(PREVIEW_IMAGE_MIMES),
@@ -147,9 +158,6 @@ const RenameEntrySchema = z.object({
   fromPath: z.string().trim().min(1).max(1024),
   toPath: z.string().trim().min(1).max(1024),
 });
-
-const MAX_READ_BYTES = 2 * 1024 * 1024; // 2 MB
-const IGNORED_DIRS = new Set(['node_modules', '.git', '.next', 'dist', '__pycache__']);
 
 function handlePathError(err: unknown, reply: FastifyReply) {
   if (err instanceof PathAccessError) {
@@ -311,6 +319,32 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   });
 
   // --- Files ---
+  app.post('/api/projects/:id/search', { preHandler: requireAuth, bodyLimit: 4096 }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = ProjectSearchSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Enter a single-line search query (1–256 characters)' });
+    const project = getProjectById(id);
+    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    if (activeSearches >= MAX_CONCURRENT_SEARCHES) {
+      return reply.code(429).send({ error: 'Too many project searches. Try again shortly.' });
+    }
+
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    reply.raw.once('close', onClose);
+    activeSearches++;
+    try {
+      const root = assertPathInProject(project.root_path, '.');
+      return await searchProject(root, { ...parsed.data, signal: controller.signal });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      return handlePathError(err, reply);
+    } finally {
+      activeSearches--;
+      reply.raw.off('close', onClose);
+    }
+  });
+
   app.get('/api/projects/:id/tree', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const { path: subPath = '', showHidden = 'false' } = req.query as {
@@ -330,7 +364,7 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
       const dirents = fs.readdirSync(targetDir, { withFileTypes: true });
       const entries = dirents
         .filter((d) => {
-          if (!includeHidden && IGNORED_DIRS.has(d.name)) return false;
+          if (!includeHidden && PROJECT_IGNORED_DIRS.has(d.name)) return false;
           if (!includeHidden && d.name.startsWith('.') && d.name !== '.env.example') return false;
           return true;
         })
@@ -401,25 +435,28 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/projects/:id/preview', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const { path: filePath, raw } = req.query as { path?: string; raw?: string };
-    if (!filePath) return reply.code(400).send({ error: 'File path is required' });
+    const { path: filePath, raw, scope } = req.query as { path?: string; raw?: string; scope?: string };
+    if (typeof filePath !== 'string' || !filePath) return reply.code(400).send({ error: 'File path is required' });
 
     const project = getProjectById(id);
     if (!project) return reply.code(404).send({ error: 'Project not found' });
 
     try {
-      const resolved = resolvePreviewFile(project.root_path, filePath);
+      const projectOnly = scope === 'project';
+      const resolved = projectOnly ? assertPathInProject(project.root_path, filePath) : resolvePreviewFile(project.root_path, filePath);
+      if (!fs.existsSync(resolved)) return reply.code(404).send({ error: 'File not found' });
       const stat = fs.statSync(resolved);
+      if (!stat.isFile()) return reply.code(404).send({ error: 'File not found' });
       const name = path.basename(resolved);
       const ext = path.extname(name).toLowerCase();
       const imageMime = PREVIEW_IMAGE_MIMES[ext];
       const isMarkdown = ext === '.md' || ext === '.markdown';
-      const rawUrl = `/api/projects/${encodeURIComponent(id)}/preview?path=${encodeURIComponent(filePath)}&raw=1`;
+      const rawUrl = `/api/projects/${encodeURIComponent(id)}/preview?path=${encodeURIComponent(filePath)}&raw=1${projectOnly ? '&scope=project' : ''}`;
 
+      if ((raw === '1' || imageMime) && stat.size > MAX_PREVIEW_BYTES) {
+        return reply.code(413).send({ error: 'File exceeds 15MB preview limit' });
+      }
       if (raw === '1') {
-        if (stat.size > 15 * 1024 * 1024) {
-          return reply.code(413).send({ error: 'File exceeds 15MB preview limit' });
-        }
         const mimeType = imageMime ?? (ext === '.pdf' ? 'application/pdf' : 'text/plain; charset=utf-8');
         reply.header('Content-Type', mimeType);
         reply.header('Content-Disposition', 'inline');

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -10,12 +10,15 @@ import {
   FolderOpen,
   FolderPlus,
   Plus,
+  Search,
   Trash2,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
+import { gitDecorations } from '../lib/git-decorations';
 import { ProjectImport } from './ProjectImport';
+import { ProjectSearch } from './ProjectSearch';
 import type { RequestConfirm } from './WorkspaceConfirm';
-import type { FileEntry, Project } from '../lib/types';
+import type { FileEntry, GitStatusResult, Project, SearchLocation } from '../lib/types';
 
 interface ProjectSidebarProps {
   projectsRequest: number;
@@ -23,9 +26,11 @@ interface ProjectSidebarProps {
   activeProject: Project | null;
   onSelectProject: (project: Project) => void;
   onProjectsChanged: () => void;
-  onOpenFile: (filePath: string) => void;
+  onOpenFile: (filePath: string, location?: SearchLocation) => void;
   activeFilePath: string | null;
   refreshTrigger?: number;
+  gitStatus: GitStatusResult | null;
+  onFilesChanged: () => void;
   requestConfirm: RequestConfirm;
 }
 
@@ -48,9 +53,19 @@ export function ProjectSidebar({
   onOpenFile,
   activeFilePath,
   refreshTrigger = 0,
+  gitStatus,
+  onFilesChanged,
   requestConfirm,
 }: ProjectSidebarProps) {
+  const decorations = useMemo(() => gitStatus?.isRepo ? gitDecorations(gitStatus.files) : null, [gitStatus]);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchToggle = useRef<HTMLButtonElement>(null);
+
+  function closeSearch() {
+    setSearchOpen(false);
+    searchToggle.current?.focus();
+  }
   const [query, setQuery] = useState('');
   const [treeCache, setTreeCache] = useState<Record<string, FileEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
@@ -178,6 +193,7 @@ export function ProjectSidebar({
       await api(`/api/projects/${id}/file`, { method: 'POST', body: JSON.stringify({ path: relPath, type: creation }) });
       if (activeProjectId.current !== id) return;
       setCreation(null);
+      onFilesChanged();
       await loadDir(relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '');
       if (activeProjectId.current === id && creation === 'file') onOpenFile(relPath);
     } catch (err) {
@@ -187,11 +203,14 @@ export function ProjectSidebar({
 
   async function handleDeleteEntry(entry: FileEntry) {
     if (!activeProject) return;
+    const id = activeProject.id;
     setActionError('');
     try {
-      await api(`/api/projects/${activeProject.id}/file?path=${encodeURIComponent(entry.path)}`, { method: 'DELETE' });
+      await api(`/api/projects/${id}/file?path=${encodeURIComponent(entry.path)}`, { method: 'DELETE' });
+      if (activeProjectId.current !== id) return;
+      onFilesChanged();
       await loadDir(entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : '');
-    } catch (err) { setActionError(err instanceof ApiError ? err.message : 'Failed to delete'); }
+    } catch (err) { if (activeProjectId.current === id) setActionError(err instanceof ApiError ? err.message : 'Failed to delete'); }
   }
 
   async function handleDeleteProject(proj: Project) {
@@ -207,17 +226,20 @@ export function ProjectSidebar({
     return entries.map((entry) => {
       const isExpanded = Boolean(expandedDirs[entry.path]);
       const isSelected = activeFilePath === entry.path;
+      const decoration = (entry.isDir ? decorations?.folders : decorations?.files)?.get(entry.path);
       return (
         <div key={entry.path}>
           <div
             className="explorer-node group"
+            data-git={decoration?.kind}
             style={{
               paddingLeft: `${Math.min(10 + depth * 14, 132)}px`,
               backgroundColor: isSelected ? 'var(--surface-2)' : 'transparent',
               color: isSelected ? 'var(--text)' : 'var(--muted)',
             }}
           >
-            <button type="button" className="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer" aria-expanded={entry.isDir ? isExpanded : undefined} aria-current={isSelected || undefined} onClick={() => {
+            <button type="button" className="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer" aria-expanded={entry.isDir ? isExpanded : undefined} aria-current={isSelected || undefined} title={decoration ? `${entry.name} — ${decoration.label}` : entry.name}
+              aria-label={decoration ? `${entry.name}, ${decoration.label}` : undefined} onClick={() => {
               if (entry.isDir) void toggleDir(entry.path);
               else onOpenFile(entry.path);
             }}>
@@ -225,20 +247,19 @@ export function ProjectSidebar({
                 <>
                   {isExpanded ? <ChevronDown size={13} className="shrink-0" /> : <ChevronRight size={13} className="shrink-0" />}
                   {isExpanded ? (
-                    <FolderOpen size={13} className="shrink-0" style={{ color: 'var(--accent)' }} />
+                    <FolderOpen size={13} className="explorer-node-icon explorer-folder-icon shrink-0" />
                   ) : (
-                    <Folder size={13} className="shrink-0" style={{ color: 'var(--accent)' }} />
+                    <Folder size={13} className="explorer-node-icon explorer-folder-icon shrink-0" />
                   )}
                 </>
               ) : (
                 <>
                   <span className="w-[13px] shrink-0" />
-                  <File size={13} className="shrink-0" />
+                  <File size={13} className="explorer-node-icon shrink-0" />
                 </>
               )}
-              <span className="truncate" style={{ color: isSelected ? 'var(--text)' : undefined }}>
-                {entry.name}
-              </span>
+              <span className="explorer-node-name truncate">{entry.name}</span>
+              {decoration && <span className="explorer-git-badge" aria-hidden="true">{decoration.badge}</span>}
             </button>
             <button
               type="button"
@@ -285,11 +306,14 @@ export function ProjectSidebar({
         </>}
       </section>}
       {activeProject && !((projectsOpen || !activeProject) && addMode) && <section className="explorer-files" aria-label="Project files">
-        <header className="explorer-files-bar"><strong className="explorer-label">Files</strong><div>
+        <header className="explorer-files-bar"><strong className="explorer-label">{searchOpen ? 'Project Search' : 'Files'}</strong><div>
+          <button ref={searchToggle} className="ui-button" type="button" aria-label={searchOpen ? 'Close project search' : 'Search project'} title={searchOpen ? 'Close project search' : 'Search project'} aria-pressed={searchOpen} onClick={() => setSearchOpen(value => !value)}><Search size={15} /></button>
+          {!searchOpen && <>
           <button className="ui-button" type="button" aria-label="New file" title="New file" disabled={creating} onClick={() => showCreation('file')}><FilePlus size={15} /></button>
-          <button className="ui-button" type="button" aria-label="New folder" title="New folder" disabled={creating} onClick={() => showCreation('dir')}><FolderPlus size={15} /></button>
+          <button className="ui-button" type="button" aria-label="New folder" title="New folder" disabled={creating} onClick={() => showCreation('dir')}><FolderPlus size={15} /></button></>}
           <button className="ui-button" type="button" aria-label={showHidden ? 'Hide hidden files' : 'Show hidden files'} title={showHidden ? 'Hide hidden files' : 'Show hidden files'} aria-pressed={showHidden} onClick={toggleShowHidden}>{showHidden ? <Eye size={15} /> : <EyeOff size={15} />}</button>
         </div></header>
+        {searchOpen ? <ProjectSearch key={activeProject.id} projectId={activeProject.id} showHidden={showHidden} onOpenFile={onOpenFile} onClose={closeSearch} /> : <>
         {creation && <form className="ide-create-entry" onSubmit={handleCreateEntry} onKeyDown={event => { if (event.key === 'Escape' && !creating) setCreation(null); }}>
           <label htmlFor="new-project-entry">New {creation === 'file' ? 'file' : 'folder'}</label>
           <input id="new-project-entry" key={creation} autoFocus value={entryPath} onChange={event => setEntryPath(event.target.value)} placeholder="Path relative to project" required maxLength={1024} disabled={creating} />
@@ -299,6 +323,7 @@ export function ProjectSidebar({
         {!treeCache[''] && !treeError && <p className="explorer-empty" role="status">Loading files…</p>}
         {treeCache['']?.length === 0 && <p className="explorer-empty">This folder is empty.</p>}
         {renderTree('', 0)}
+        </>}
       </section>}
     </div>
   </section>;

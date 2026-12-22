@@ -148,7 +148,7 @@ export function ProjectServicesPanel({ project }: { project: Project }) {
                   <dl className="services-meta">
                     {item.matchReason && <div><dt>Matched by</dt><dd>{item.matchReason}</dd></div>}
                     {item.listens.length > 0 && <div><dt>Listen</dt><dd>{item.listens.join(', ')}</dd></div>}
-                    {item.roots.length > 0 && <div><dt>Root</dt><dd>{item.roots.join(', ')}</dd></div>}
+                    {item.roots.length > 0 && <div><dt>Root / alias</dt><dd>{item.roots.join(', ')}</dd></div>}
                     {item.proxyPasses.length > 0 && <div><dt>Proxy</dt><dd>{item.proxyPasses.join(', ')}</dd></div>}
                   </dl>
                   <details className="chat-detail services-config">

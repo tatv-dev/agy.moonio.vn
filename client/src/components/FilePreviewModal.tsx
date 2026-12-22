@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Code2, Download, Eye, FileText, Image as ImageIcon, X } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { api } from '../lib/api';
@@ -23,40 +23,51 @@ export function FilePreviewModal({
   projectId,
   filePath,
   title,
+  scope,
   onClose,
 }: {
   projectId: string;
   filePath: string;
   title?: string;
+  scope?: 'project';
   onClose: () => void;
 }) {
   const [data, setData] = useState<PreviewPayload | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [rawMarkdown, setRawMarkdown] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const closeButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    let active = true;
+    const previous = document.activeElement;
+    closeButton.current?.focus();
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+  }, []);
+
+  useEffect(() => {
+    const request = new AbortController();
     setLoading(true);
     setError('');
     setData(null);
     setRawMarkdown(false);
-    api<PreviewPayload>(`/api/projects/${encodeURIComponent(projectId)}/preview?path=${encodeURIComponent(filePath)}`, {
-      cache: 'no-store',
+    setImageFailed(false);
+    const params = new URLSearchParams({ path: filePath });
+    if (scope) params.set('scope', scope);
+    api<PreviewPayload>(`/api/projects/${encodeURIComponent(projectId)}/preview?${params}`, {
+      cache: 'no-store', signal: request.signal,
     })
       .then((res) => {
-        if (active) setData(res);
+        if (!request.signal.aborted) setData(res);
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Could not preview this file.');
+        if (!request.signal.aborted) setError(err instanceof Error ? err.message : 'Could not preview this file.');
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (!request.signal.aborted) setLoading(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [projectId, filePath]);
+    return () => request.abort();
+  }, [projectId, filePath, scope]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -114,7 +125,7 @@ export function FilePreviewModal({
                 <span>Open</span>
               </a>
             )}
-            <button type="button" className="ui-button" aria-label="Close preview" onClick={onClose}>
+            <button type="button" ref={closeButton} className="ui-button" aria-label="Close preview" onClick={onClose}>
               <X size={16} />
             </button>
           </div>
@@ -123,11 +134,13 @@ export function FilePreviewModal({
         <div className="file-preview-body">
           {loading && <p className="work-loading" role="status">Loading preview…</p>}
           {error && <p className="chat-error" role="alert">{error}</p>}
-          {data && data.kind === 'image' && (
+          {data?.kind === 'image' && (imageFailed ? (
+            <p className="chat-error" role="alert">Could not display this image.</p>
+          ) : (
             <div className="file-preview-image-wrap">
-              <img src={data.rawUrl} alt={displayName} className="file-preview-image" />
+              <img src={data.rawUrl} alt={displayName} className="file-preview-image" onError={() => setImageFailed(true)} />
             </div>
-          )}
+          ))}
           {data && data.kind === 'markdown' && (
             rawMarkdown ? (
               <pre className="file-preview-code">{data.content ?? ''}</pre>

@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Activity, Bot, ChevronDown, ChevronRight, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeft, PanelRight, Server, Settings, Sun, Terminal, X } from 'lucide-react';
 import { api } from '../lib/api';
-import type { AllowedRoot, AuthUser, OpenTab, Project, SystemStatus } from '../lib/types';
+import type { AllowedRoot, AuthUser, GitStatusResult, OpenTab, Project, SearchLocation, SystemStatus } from '../lib/types';
 import { ProjectSidebar } from '../components/ProjectSidebar';
+import { FilePreviewModal } from '../components/FilePreviewModal';
 import { ProjectServicesPanel } from '../components/ProjectServicesPanel';
 import { ProjectTasksPanel } from '../components/ProjectTasksPanel';
 import { SidebarSplitter, clamp } from '../components/SidebarSplitter';
@@ -67,6 +68,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const sidebarStack = useRef<HTMLDivElement>(null);
   const [sidebarRequest, requestSidebar] = useState(0);
   const [filesRevision, setFilesRevision] = useState(0);
+  const [gitSnapshot, setGitSnapshot] = useState<{ projectId: string; status: GitStatusResult } | null>(null);
   const [skillsRevision, setSkillsRevision] = useState(0);
   const [taskCount, setTaskCount] = useState<number | null>(null);
   const [center, setCenter] = useState<'chat' | 'editor'>('chat');
@@ -77,6 +79,9 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalProject, setTerminalProject] = useState<string | null>(null);
   const [tabs, setTabs] = useState<OpenTab[]>([]);
+  const [searchTarget, setSearchTarget] = useState<(SearchLocation & { path: string }) | null>(null);
+  const [imagePreview, setImagePreview] = useState<{ projectId: string; path: string } | null>(null);
+  const closeImagePreview = useCallback(() => setImagePreview(null), []);
   const [activeTab, setActiveTab] = useState<string | null>(null);
   const [diff, setDiff] = useState<Diff | null>(null);
   const [savingPath, setSavingPath] = useState<string>();
@@ -91,6 +96,41 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const servicesOpen = right === 'services' && Boolean(activeProject) && admin;
   const tasksOpen = right === 'tasks' && Boolean(activeProject) && admin;
   const chatDocked = center === 'editor' && right === 'chat';
+  const activeProjectId = activeProject?.id;
+  const explorerGitStatus = gitSnapshot && gitSnapshot.projectId === activeProjectId ? gitSnapshot.status : null;
+  const filesChanged = useCallback(() => setFilesRevision(value => value + 1), []);
+  const onGitStatusChange = useCallback((id: string, next: GitStatusResult) => {
+    if (scope.current === id) setGitSnapshot({ projectId: id, status: next });
+  }, []);
+
+  // While the source-control pane is open it supplies status updates, including actions.
+  // Otherwise poll just the status endpoint (not branches or history) for Explorer.
+  useEffect(() => {
+    if (showGit || !activeProjectId) return;
+    const controller = new AbortController();
+    let pending = false;
+    const poll = async () => {
+      if (pending || document.visibilityState !== 'visible') return;
+      pending = true;
+      try {
+        const next = await api<GitStatusResult>(`/api/projects/${activeProjectId}/git/status`, {
+          cache: 'no-store', signal: controller.signal,
+        });
+        if (!controller.signal.aborted) onGitStatusChange(activeProjectId, next);
+      } catch { /* Status decorations are optional; retry on the next refresh. */ }
+      finally { pending = false; }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 5000);
+    window.addEventListener('focus', poll);
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', poll);
+      document.removeEventListener('visibilitychange', poll);
+    };
+  }, [showGit, activeProjectId, filesRevision, onGitStatusChange]);
 
   useEffect(() => {
     const resize = () => setWidthLimit(maxSidebarWidth());
@@ -144,7 +184,8 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     setCenter('chat');
     setRight(prev => prev === 'chat' || prev === 'history' || prev === 'services' || prev === 'tasks' ? null : prev);
     setTaskCount(null);
-    setTerminalOpen(false); setTerminalProject(null); setTabs([]); setActiveTab(null); setDiff(null);
+    setTerminalOpen(false); setTerminalProject(null); setTabs([]); setActiveTab(null); setDiff(null); setSearchTarget(null);
+    setImagePreview(null);
     setConfirmation(null);
     saving.current = null; setSavingPath(undefined);
     setCompactView(prev => prev === 'editor' || prev === 'terminal' || prev === 'history' || prev === 'services' || prev === 'tasks' ? 'chat' : prev === 'git' && !projectId ? 'explorer' : prev);
@@ -277,18 +318,25 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     }
   }
 
-  async function openFile(filePath: string) {
+  async function openFile(filePath: string, location?: SearchLocation) {
     if (!activeProject) return;
     const id = activeProject.id;
     setError('');
+    // Text-search results (e.g. an SVG match) still open at the matching line.
+    if (!location && /\.(?:png|jpe?g|ico|svg|gif|webp|avif)$/i.test(filePath)) {
+      setImagePreview({ projectId: id, path: filePath });
+      return;
+    }
     try {
-      if (tabs.some(tab => tab.path === filePath)) setActiveTab(filePath);
-      else {
+      let path = filePath;
+      if (!tabs.some(tab => tab.path === filePath)) {
         const data = await api<{ path: string; content: string }>(`/api/projects/${id}/file?path=${encodeURIComponent(filePath)}`);
         if (scope.current !== id) return;
         setTabs(prev => prev.some(tab => tab.path === data.path) ? prev : [...prev, { path: data.path, name: data.path.split('/').pop() ?? data.path, content: data.content, savedContent: data.content }]);
-        setActiveTab(data.path);
+        path = data.path;
       }
+      setActiveTab(path);
+      setSearchTarget(location ? { path, ...location } : null);
       setDiff(null); openEditor();
     } catch (err) { if (scope.current === id) setError(message(err)); }
   }
@@ -301,7 +349,10 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     saving.current = request; setSavingPath(path); setError('');
     try {
       await api(`/api/projects/${id}/file`, { method: 'PUT', body: JSON.stringify({ path, content: tab.content }) });
-      if (scope.current === id) setTabs(prev => prev.map(item => item.path === path ? { ...item, savedContent: tab.content } : item));
+      if (scope.current === id) {
+        setTabs(prev => prev.map(item => item.path === path ? { ...item, savedContent: tab.content } : item));
+        filesChanged();
+      }
     } catch (err) { if (scope.current === id) setError(message(err)); }
     finally { if (saving.current === request) { saving.current = null; setSavingPath(undefined); } }
   }
@@ -343,13 +394,13 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
         <div className="workspace-sidebar-stack" ref={sidebarStack} data-git={showGit && Boolean(activeProject)} style={{ '--explorer-share': `${fileShare}fr`, '--git-share': `${100 - fileShare}fr` } as CSSProperties}>
           <section id="workspace-explorer" className="workspace-sidebar-pane workspace-files-pane" aria-label="Explorer">
             <header className="ide-pane-bar"><strong>Explorer</strong>{activeProject && <button className="ui-button" type="button" aria-label={showGit ? 'Hide source control' : 'Show source control'} title={showGit ? 'Hide source control' : 'Show source control'} aria-pressed={showGit} onClick={toggleGit}><GitBranch size={15} /><span>Git</span></button>}</header>
-            <ProjectSidebar projects={projects} activeProject={activeProject} onSelectProject={selectProject} onProjectsChanged={loadProjects} onOpenFile={path => void openFile(path)} activeFilePath={diff ? diff.path : activeTab} projectsRequest={sidebarRequest} refreshTrigger={filesRevision} requestConfirm={requestConfirm} />
+            <ProjectSidebar projects={projects} activeProject={activeProject} onSelectProject={selectProject} onProjectsChanged={loadProjects} onOpenFile={(path, location) => void openFile(path, location)} activeFilePath={diff ? diff.path : activeTab} projectsRequest={sidebarRequest} refreshTrigger={filesRevision} gitStatus={explorerGitStatus} onFilesChanged={filesChanged} requestConfirm={requestConfirm} />
           </section>
           {showGit && activeProject && <>
             <SidebarSplitter axis="y" controls="workspace-explorer" label="Resize Explorer and Git panes" min={25} max={75} step={5} value={fileShare} scale={() => 100 / Math.max(1, (sidebarStack.current?.clientHeight ?? 0) - 7)} onChange={setFileShare} />
             <section className="workspace-sidebar-pane workspace-git-pane" aria-label="Source control">
               <header className="ide-pane-bar"><strong>Source Control</strong><button type="button" className="ui-button" aria-label="Hide source control" title="Hide source control" onClick={toggleGit}><ChevronDown size={15} /></button></header>
-              <div className="ide-fill"><Suspense fallback={<p className="work-loading">Loading source control…</p>}><GitPanel key={activeProject.id} project={activeProject} refreshTrigger={filesRevision} requestConfirm={requestConfirm} onOpenDiff={(path, original, modified, context) => { setDiff({ path, original, modified, context }); setCenter('editor'); setCompactView('editor'); }} /></Suspense></div>
+              <div className="ide-fill"><Suspense fallback={<p className="work-loading">Loading source control…</p>}><GitPanel key={activeProject.id} project={activeProject} refreshTrigger={filesRevision} onStatusChange={onGitStatusChange} requestConfirm={requestConfirm} onOpenDiff={(path, original, modified, context) => { setDiff({ path, original, modified, context }); setCenter('editor'); setCompactView('editor'); }} /></Suspense></div>
             </section>
           </>}
         </div>
@@ -357,10 +408,10 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
       <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
-          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={next => setSessionId(next ?? '')} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={toggleHistory} onCloseHistory={closeHistory} onFilesChanged={() => setFilesRevision(v => v + 1)} skillsRevision={skillsRevision} onOpenSkills={() => showSettings('skills')} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
+          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={next => setSessionId(next ?? '')} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={toggleHistory} onCloseHistory={closeHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={() => showSettings('skills')} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
-          {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
+          {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} searchTarget={searchTarget} onSearchTargetRevealed={setSearchTarget} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
         </section>}
         {historyOpen && <aside id="conversation-history" className="ide-right ide-history" aria-label="Conversation history" ref={setHistoryTarget} />}
         {servicesOpen && activeProject && <aside id="project-services" className="ide-right ide-services" aria-label="Project services">
@@ -387,6 +438,9 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
         </section>}
       </main>
     </div>
+    {imagePreview && imagePreview.projectId === activeProjectId && (
+      <FilePreviewModal projectId={imagePreview.projectId} filePath={imagePreview.path} scope="project" onClose={closeImagePreview} />
+    )}
     {confirmation && <WorkspaceConfirm action={confirmation} onCancel={dismissConfirmation} onConfirm={() => { const action = confirmation; dismissConfirmation(); action.run(); }} />}
     <footer className="ide-status ide-desktop" aria-label="Workspace status">
       <span><FolderOpen size={12} /> {activeProject?.name ?? 'No open project'}</span>

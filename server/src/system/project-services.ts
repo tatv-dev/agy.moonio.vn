@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { inspectNginxPaths } from './nginx-paths.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -148,11 +149,10 @@ function parseNginxConfig(
   enabled: boolean,
   matchReason: string,
   content: string,
-  matchedLines: MatchedLine[],
+  { roots, matchedLines }: ReturnType<typeof inspectNginxPaths>,
 ): NginxProjectConfig {
   const serverNames = new Set<string>();
   const listens = new Set<string>();
-  const roots = new Set<string>();
   const proxyPasses = new Set<string>();
 
   for (const rawLine of content.split(/\r?\n/)) {
@@ -166,8 +166,6 @@ function parseNginxConfig(
     }
     const listenMatch = line.match(/^listen\s+([^;]+);/);
     if (listenMatch) listens.add(listenMatch[1].trim());
-    const rootMatch = line.match(/^root\s+([^;]+);/);
-    if (rootMatch) roots.add(rootMatch[1].trim());
     const proxyMatch = line.match(/^proxy_pass\s+([^;]+);/);
     if (proxyMatch) proxyPasses.add(proxyMatch[1].trim());
   }
@@ -178,7 +176,7 @@ function parseNginxConfig(
     matchReason,
     serverNames: [...serverNames].slice(0, 12),
     listens: [...listens].slice(0, 6),
-    roots: [...roots].slice(0, 6),
+    roots: roots.slice(0, 6),
     proxyPasses: [...proxyPasses].slice(0, 6),
     matchedLines,
     content: clipContent(content),
@@ -259,18 +257,21 @@ async function scanNginx(
     }
   }
 
-  const candidateDirs: Array<{ dir: string; defaultEnabled: boolean }> = [
+  const candidateDirs: Array<{ dir: string; defaultEnabled: boolean; mainConfigOnly?: boolean }> = [
     { dir: '/etc/nginx/sites-enabled', defaultEnabled: true },
     { dir: '/etc/nginx/conf.d', defaultEnabled: true },
     { dir: '/etc/nginx/default.d', defaultEnabled: true },
     { dir: '/usr/local/etc/nginx/servers', defaultEnabled: true },
+    { dir: '/etc/nginx', defaultEnabled: true, mainConfigOnly: true },
+    { dir: '/usr/local/etc/nginx', defaultEnabled: true, mainConfigOnly: true },
     { dir: '/etc/nginx/sites-available', defaultEnabled: false },
   ];
 
   const items: NginxProjectConfig[] = [];
-  for (const { dir, defaultEnabled } of candidateDirs) {
-    for (const d of listDirFiles(dir)) {
-      const full = path.join(dir, d.name);
+  for (const { dir, defaultEnabled, mainConfigOnly } of candidateDirs) {
+    const names = mainConfigOnly ? ['nginx.conf'] : listDirFiles(dir).map(entry => entry.name);
+    for (const name of names) {
+      const full = path.join(dir, name);
       let real = full;
       try {
         real = fs.realpathSync(full);
@@ -284,12 +285,12 @@ async function scanNginx(
       if (!content) continue;
 
       const enabled = defaultEnabled || enabledRealPaths.has(real);
-      const matchedLines = matchesProjectPath(content, targets);
-      const parsed = parseNginxConfig(full, enabled, 'path', content, matchedLines);
+      const paths = inspectNginxPaths(content, targets);
+      const parsed = parseNginxConfig(full, enabled, '', content, paths);
 
       let matchReason = '';
-      if (matchedLines.length > 0) {
-        matchReason = 'path';
+      if (paths.matchedLines.length > 0) {
+        matchReason = 'root / alias path';
       } else {
         const matchedPort = matchNginxProxyPort(parsed.proxyPasses, projectPorts);
         if (matchedPort) {

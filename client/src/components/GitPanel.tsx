@@ -20,12 +20,17 @@ import './git-history.css';
 interface GitPanelProps {
   project: Project | null;
   refreshTrigger?: number;
+  onStatusChange: (projectId: string, status: GitStatusResult) => void;
   onOpenDiff: (path: string, original: string, modified: string, context?: string) => void;
   requestConfirm: RequestConfirm;
 }
 
-export function GitPanel({ project, refreshTrigger = 0, onOpenDiff, requestConfirm }: GitPanelProps) {
-  const [status, setStatus] = useState<GitStatusResult | null>(null);
+export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDiff, requestConfirm }: GitPanelProps) {
+  const [status, setLocalStatus] = useState<GitStatusResult | null>(null);
+  const setStatus = useCallback((next: GitStatusResult) => {
+    setLocalStatus(next);
+    if (project?.id) onStatusChange(project.id, next);
+  }, [project?.id, onStatusChange]);
   const [branches, setBranches] = useState<string[]>([]);
   const [commits, setCommits] = useState<GitCommit[]>([]);
   const [view, setView] = useState<'changes' | 'history'>('changes');
@@ -67,10 +72,10 @@ export function GitPanel({ project, refreshTrigger = 0, onOpenDiff, requestConfi
     } finally {
       inFlightRef.current = false;
     }
-  }, []);
+  }, [setStatus]);
 
   useEffect(() => {
-    setStatus(null);
+    setLocalStatus(null);
     setBranches([]);
     setCommits([]);
     setOutput('');

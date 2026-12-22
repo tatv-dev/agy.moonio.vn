@@ -86,21 +86,25 @@ function classifyGitCheckFailure(spawnCode: string | undefined, stderr: string):
 }
 
 export async function getGitStatus(projectRoot: string): Promise<GitStatusResult> {
-  const check = await runGit(projectRoot, ['rev-parse', '--is-inside-work-tree'], true);
-  if (check.code !== 0 || check.stdout.trim() !== 'true') {
+  const check = await runGit(projectRoot, ['rev-parse', '--is-inside-work-tree', '--show-prefix'], true);
+  const newline = check.stdout.indexOf('\n');
+  if (check.code !== 0 || newline < 0 || check.stdout.slice(0, newline).trim() !== 'true') {
     const { reason, error } = classifyGitCheckFailure(check.spawnCode, check.stderr);
     return { isRepo: false, branch: '', ahead: 0, behind: 0, files: [], reason, ...(error ? { error } : {}) };
   }
 
-  const { stdout } = await runGit(projectRoot, ['status', '--porcelain=v1', '-b']);
-  const lines = stdout.split(/\r?\n/).filter(Boolean);
+  // NUL-delimited porcelain preserves Unicode, whitespace and literal arrows in paths.
+  const prefix = check.stdout.slice(newline + 1).replace(/\r?\n$/, '');
+  const { stdout } = await runGit(projectRoot, ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '-b', '--untracked-files=all', '--', '.']);
+  const records = stdout.split('\0');
 
   let branch = 'HEAD';
   let ahead = 0;
   let behind = 0;
   const files: GitFileChange[] = [];
 
-  for (const line of lines) {
+  for (let i = 0; i < records.length; i++) {
+    const line = records[i];
     if (line.startsWith('## ')) {
       const header = line.slice(3);
       const bracketMatch = header.match(/\[(.*?)\]$/);
@@ -111,7 +115,7 @@ export async function getGitStatus(projectRoot: string): Promise<GitStatusResult
         if (aMatch) ahead = Number(aMatch[1]);
         if (bMatch) behind = Number(bMatch[1]);
       }
-      const branchPart = header.split('...')[0].replace(/^No commits yet on /, '').trim();
+      const branchPart = header.split('...')[0].replace(/^(?:No commits yet on |Initial commit on )/, '').trim();
       if (branchPart) branch = branchPart;
       continue;
     }
@@ -119,13 +123,11 @@ export async function getGitStatus(projectRoot: string): Promise<GitStatusResult
     if (line.length < 4) continue;
     const x = line[0];
     const y = line[1];
-    let filePath = line.slice(3).trim();
-    if (filePath.includes(' -> ')) {
-      filePath = filePath.split(' -> ').pop()!.trim();
-    }
-    if (filePath.startsWith('"') && filePath.endsWith('"')) {
-      filePath = filePath.slice(1, -1);
-    }
+    const repoPath = line.slice(3);
+    if (/[RC]/.test(x + y)) i++; // The next record is the original path; the first is the destination.
+    if (!repoPath.startsWith(prefix)) continue;
+    const filePath = repoPath.slice(prefix.length);
+    if (!filePath) continue;
 
     const untracked = x === '?' && y === '?';
     const staged = !untracked && x !== ' ';

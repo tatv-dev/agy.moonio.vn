@@ -418,6 +418,17 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .explorer-files-bar { justify-content: space-between; padding: 0 3px; }
 .explorer-files-bar .ui-button { padding-inline: 6px; }
 .explorer-files-bar .ui-button[aria-pressed="true"] { color: var(--accent); }
+.project-search-form { display: grid; gap: 6px; padding: 4px 8px; }
+.project-search-modes, .project-search-query { display: flex; gap: 4px; min-width: 0; }
+.project-search-modes button[aria-pressed="true"] { color: var(--accent); background: var(--surface-2); }
+.project-search-query input { flex: 1; width: 0; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-2); color: var(--text); }
+.project-search-results { list-style: none; padding: 0; margin: 0; }
+.project-search-result { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 6px 8px; text-align: left; color: var(--text); cursor: pointer; }
+.project-search-result > svg { flex: none; margin-top: 2px; }
+.project-search-result > span { min-width: 0; }
+.project-search-path, .project-search-preview { display: block; }
+.project-search-path { overflow-wrap: anywhere; }
+.project-search-preview { overflow: hidden; text-overflow: ellipsis; white-space: pre; color: var(--muted); font: 11px ui-monospace, monospace; }
 .services-panel { display: grid; gap: 12px; padding: 10px 12px; font-size: 12.5px; }
 .services-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .services-header > div { display: grid; gap: 2px; min-width: 0; }
@@ -437,6 +448,21 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .services-note { display: flex; align-items: center; gap: 6px; }
 .explorer-node { display: flex; align-items: center; min-width: 0; gap: 3px; padding-right: 3px; border-radius: 6px; }
 .explorer-node button:first-child { padding-inline: 2px; border-radius: 6px; }
+.explorer-node[data-git="modified"] { --explorer-git-color: #946200; }
+.explorer-node[data-git="added"] { --explorer-git-color: #16803c; }
+.explorer-node[data-git="untracked"] { --explorer-git-color: #08765e; }
+.explorer-node[data-git="renamed"], .explorer-node[data-git="copied"] { --explorer-git-color: #285db6; }
+.explorer-node[data-git="deleted"] { --explorer-git-color: #b7253c; }
+.explorer-node[data-git="conflict"] { --explorer-git-color: #a62988; }
+:root:not([data-theme="light"]) .explorer-node[data-git="modified"] { --explorer-git-color: #f4c66a; }
+:root:not([data-theme="light"]) .explorer-node[data-git="added"] { --explorer-git-color: #78dca0; }
+:root:not([data-theme="light"]) .explorer-node[data-git="untracked"] { --explorer-git-color: #5ee0be; }
+:root:not([data-theme="light"]) .explorer-node:is([data-git="renamed"], [data-git="copied"]) { --explorer-git-color: #91b9ff; }
+:root:not([data-theme="light"]) .explorer-node[data-git="deleted"] { --explorer-git-color: #ff929e; }
+:root:not([data-theme="light"]) .explorer-node[data-git="conflict"] { --explorer-git-color: #ff9bdf; }
+.explorer-folder-icon { color: var(--accent); }
+.explorer-node[data-git] :is(.explorer-node-name, .explorer-node-icon, .explorer-git-badge) { color: var(--explorer-git-color); }
+.explorer-git-badge { margin-left: auto; padding-inline: 4px; flex: none; font: 700 11px ui-monospace, monospace; }
 .explorer-empty, .explorer-folder-list p { padding: 8px; font-size: 12px; color: var(--muted); }
 .explorer-open { display: grid; gap: 7px; padding: 3px; }
 .explorer-open-heading strong { flex: 1; }
