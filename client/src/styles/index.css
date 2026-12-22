@@ -453,16 +453,15 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .users-row-actions .users-icon-action { inline-size: 34px; padding-inline: 0; }
 .agy-routing { min-inline-size: 0; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
 .agy-routing legend { padding-inline: 5px; font-weight: 650; }
-.agy-routing select { width: 100%; min-width: 0; min-height: 36px; appearance: none; -webkit-appearance: none; padding: 4px 32px 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: normal; }
-.agy-routing-projects { min-inline-size: 0; }
-.agy-routing-projects legend { padding-inline: 0; }
-.agy-routing-project-list { display: grid; gap: 4px; max-height: 240px; overflow: auto; }
-.agy-routing label.agy-routing-project { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px; border-radius: 6px; cursor: pointer; }
-.agy-routing-project:hover { background: var(--hover); }
-.agy-routing-project input[type='checkbox'] { width: 16px; height: 16px; min-height: 0; accent-color: var(--accent); }
-.agy-routing-project strong, .agy-routing-project small { display: block; overflow-wrap: anywhere; }
-.agy-routing-project small { color: var(--muted); font-weight: normal; }
-.agy-routing-project .settings-status { max-width: 100px; overflow-wrap: anywhere; }
+.agy-routing select { width: 100%; min-width: 0; min-height: 34px; appearance: none; -webkit-appearance: none; padding: 4px 30px 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: normal; cursor: pointer; }
+.agy-routing-project-list { display: grid; gap: 6px; max-height: 260px; overflow: auto; }
+.agy-routing-project { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 152px); align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
+.agy-routing-project-meta { min-width: 0; }
+.agy-routing-project strong, .agy-routing-project small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agy-routing-project small { color: var(--muted); font-weight: normal; font-size: 11px; }
+.agy-routing-select { min-width: 0; }
+.agy-routing-fallback { margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--border); }
+.agy-routing-status { margin: 0; color: var(--success); font-size: 12px; }
 .users-active-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .users-active-switch-track { display: inline-flex; align-items: center; flex: none; width: 30px; height: 16px; padding: 2px; box-sizing: border-box; border: 1px solid var(--muted); border-radius: 999px; background: var(--surface-2); color: var(--muted); }
 .users-active-switch-track::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }

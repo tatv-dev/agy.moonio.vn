@@ -798,6 +798,10 @@ class AcpManager {
     return this.runtimes.get(sessionId)?.getStatus() ?? null;
   }
 
+  getActiveProfileId(sessionId: string): string | null {
+    return this.runtimes.get(sessionId)?.profileId ?? null;
+  }
+
   stopSession(sessionId: string): void {
     const rt = this.runtimes.get(sessionId);
     if (rt) {

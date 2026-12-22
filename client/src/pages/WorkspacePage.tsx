@@ -60,7 +60,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [codex, setCodex] = useState<CodexAccountState>();
   const [defaultModel, setDefaultModel] = useState<DefaultModelPref | null>(() => user.defaultModel ?? null);
   const [agyCatalogEntry, setAgyCatalogEntry] = useState<{ projectId?: string; models: AgyModelsState }>();
-  const [quotaUsage, setQuotaUsage] = useState<AgyQuotaUsage>();
+  const [quotaByProject, setQuotaByProject] = useState<Record<string, AgyQuotaUsage>>({});
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -107,6 +107,15 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const setAgyCatalog = useCallback((models: AgyModelsState) => {
     setAgyCatalogEntry({ projectId: activeProjectId, models });
   }, [activeProjectId]);
+  const activeQuotaUsage = activeProjectId ? quotaByProject[activeProjectId] : undefined;
+  const handleQuotaUsage = useCallback((usage: AgyQuotaUsage) => {
+    if (!activeProjectId) return;
+    setQuotaByProject(prev => ({ ...prev, [activeProjectId]: usage }));
+  }, [activeProjectId]);
+  const handleAgyRoutingChanged = useCallback(() => {
+    setQuotaByProject({});
+    setAgyCatalogEntry(undefined);
+  }, []);
   const explorerGitStatus = gitSnapshot && gitSnapshot.projectId === activeProjectId ? gitSnapshot.status : null;
   const filesChanged = useCallback(() => setFilesRevision(value => value + 1), []);
 function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
@@ -473,7 +482,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
       <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
-          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? handleOpenAccounts : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={handleSessionChange} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={handleToggleHistory} onCloseHistory={handleCloseHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={handleOpenSkills} defaultModel={defaultModel} sharedAgyCatalog={agyCatalog} onAgyCatalogChange={setAgyCatalog} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
+          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? handleOpenAccounts : undefined} canViewQuota={admin} quotaUsage={activeQuotaUsage} onQuotaUsage={handleQuotaUsage} initialSessionId={sessionId} onSessionChange={handleSessionChange} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={handleToggleHistory} onCloseHistory={handleCloseHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={handleOpenSkills} defaultModel={defaultModel} sharedAgyCatalog={agyCatalog} onAgyCatalogChange={setAgyCatalog} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel projectId={activeProject.id} theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} searchTarget={searchTarget} onSearchTargetRevealed={setSearchTarget} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
@@ -494,7 +503,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         {inspector && <aside className="ide-right" aria-label="Workspace inspector">
           <header className="ide-pane-bar ide-inspector-bar"><strong>Settings</strong><button type="button" className="ui-button" aria-label="Close inspector" onClick={closeInspector}><X size={16} /></button></header>
           <div className="ide-fill ide-inspector-content">
-            <WorkspaceSettings key={settingsTab} user={user} roots={roots} projects={projects} codexConnected={codex?.connected ?? false} agyCatalog={agyCatalog} defaultModel={defaultModel} onDefaultModelChange={setDefaultModel} initialTab={settingsTab} onCodexChange={setCodex} onSkillsChanged={() => setSkillsRevision(v => v + 1)} />
+            <WorkspaceSettings key={settingsTab} user={user} roots={roots} projects={projects} codexConnected={codex?.connected ?? false} agyCatalog={agyCatalog} defaultModel={defaultModel} onDefaultModelChange={setDefaultModel} initialTab={settingsTab} onCodexChange={setCodex} onSkillsChanged={() => setSkillsRevision(v => v + 1)} onAgyRoutingChanged={handleAgyRoutingChanged} />
           </div>
         </aside>}
         {activeProject && terminalProject === activeProject.id && <section className="ide-bottom" data-open={terminalOpen} aria-label="Terminal dock">

@@ -8,7 +8,11 @@ import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
 import { parseAgyUsage } from './agy-usage.js';
 import { diagnosticCache } from './diagnostic-cache.js';
 import { checkAgyRuntime, checkAgyVersion, checkCodexRuntime } from './runtime-status.js';
-import { agyProfileExists, getActiveAgyProfileId, getAgyProfileEnv } from '../antigravity/agy-profiles.js';
+import { agyProfileExists, getActiveAgyProfileId, getAgyProfileEnv, getProjectAgyProfileId, listAgyProfiles } from '../antigravity/agy-profiles.js';
+import { acpManager } from '../antigravity/acp-bridge.js';
+import { getDb } from '../db/index.js';
+import { canUserAccessProject } from '../projects/access.js';
+import { getProjectById } from '../projects/routes.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -53,14 +57,47 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
     return { ...cacheState(), cleared: { id: cache.id, entries } };
   });
   // Quota belongs to the Google account of the selected AGY profile, not the AGY Control user.
-  const quotaInFlight = new Map<string, Promise<{ text: string; checkedAt: string; profileId: string } & ReturnType<typeof parseAgyUsage>>>();
+  const quotaInFlight = new Map<string, Promise<{ text: string; checkedAt: string; profileId: string; profileName: string } & ReturnType<typeof parseAgyUsage>>>();
   app.get('/api/system/agy-usage', { preHandler: requireAdmin, config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    const { profileId: requested } = req.query as { profileId?: string };
-    if (requested && !agyProfileExists(requested)) {
-      return reply.code(404).send({ error: 'AGY profile not found' });
+    const { profileId: requested, projectId, sessionId } = req.query as { profileId?: string; projectId?: string; sessionId?: string };
+    let targetProfileId: string;
+    if (requested) {
+      if (!agyProfileExists(requested)) {
+        return reply.code(404).send({ error: 'AGY profile not found' });
+      }
+      targetProfileId = requested;
+    } else if (sessionId) {
+      const sessionRow = getDb()
+        .prepare('SELECT id, project_id FROM agent_sessions WHERE id = ? AND user_id = ?')
+        .get(sessionId, req.authUser!.id) as { id: string; project_id: string } | undefined;
+      if (sessionRow) {
+        if (!canUserAccessProject(req.authUser!, sessionRow.project_id)) {
+          return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+        }
+        const liveProfileId = acpManager.getActiveProfileId(sessionRow.id);
+        targetProfileId = liveProfileId && agyProfileExists(liveProfileId)
+          ? liveProfileId
+          : getProjectAgyProfileId(req.authUser!.id, sessionRow.project_id);
+      } else if (projectId) {
+        if (!canUserAccessProject(req.authUser!, projectId)) {
+          return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+        }
+        if (!getProjectById(projectId)) return reply.code(404).send({ error: 'Project not found' });
+        targetProfileId = getProjectAgyProfileId(req.authUser!.id, projectId);
+      } else {
+        targetProfileId = getActiveAgyProfileId();
+      }
+    } else if (projectId) {
+      if (!canUserAccessProject(req.authUser!, projectId)) {
+        return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+      }
+      if (!getProjectById(projectId)) return reply.code(404).send({ error: 'Project not found' });
+      targetProfileId = getProjectAgyProfileId(req.authUser!.id, projectId);
+    } else {
+      targetProfileId = getActiveAgyProfileId();
     }
-    const targetProfileId = requested || getActiveAgyProfileId();
+    const profileName = listAgyProfiles().find(p => p.id === targetProfileId)?.name ?? targetProfileId;
     let pending = quotaInFlight.get(targetProfileId);
     if (!pending) {
       pending = execFileAsync(config.agyBin, ['usage', '--output-format', 'text'], {
@@ -71,7 +108,7 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
       }).then(({ stdout }) => {
         const text = stripVTControlCharacters(stdout).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
         if (!text) throw new Error('Empty quota response');
-        return { text, checkedAt: new Date().toISOString(), profileId: targetProfileId, ...parseAgyUsage(text) };
+        return { text, checkedAt: new Date().toISOString(), profileId: targetProfileId, profileName, ...parseAgyUsage(text) };
       }).finally(() => { quotaInFlight.delete(targetProfileId); });
       quotaInFlight.set(targetProfileId, pending);
     }

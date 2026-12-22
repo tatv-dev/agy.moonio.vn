@@ -39,13 +39,13 @@ type AgyRouting = {
   assignments: Array<{ projectId: string; profileId: string }>;
 };
 
-function AgyAccount({ projects }: { projects: Project[] }) {
+function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRoutingChanged?: () => void }) {
   const [status, setStatus] = useState<AgyAuthStatus>();
   const [profiles, setProfiles] = useState<AgyProfile[]>([]);
   const [routing, setRouting] = useState<AgyRouting>();
   const [routingError, setRoutingError] = useState('');
-  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
-  const [targetProfileId, setTargetProfileId] = useState('');
+  const [routingNotice, setRoutingNotice] = useState('');
+  const [routingBusy, setRoutingBusy] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');
   const [quotaByProfile, setQuotaByProfile] = useState<Record<string, string>>({});
   const [quotaChecking, setQuotaChecking] = useState<string | null>(null);
@@ -74,23 +74,33 @@ function AgyAccount({ projects }: { projects: Project[] }) {
   }, []);
 
   const openedProjects = projects.filter((project) => project.last_opened_at !== null);
-  const selectedIds = openedProjects.filter((project) => selectedProjectIds.includes(project.id)).map((project) => project.id);
   const assignments = new Map(routing?.assignments.map(({ projectId, profileId }) => [projectId, profileId]));
 
-  async function saveRouting(path: string, payload: { fallback: AgyRouting['fallback'] } | { projectIds: string[]; profileId: string | null }) {
-    if (busy || !routing) return;
-    setBusy(true); setRoutingError(''); setNotice('');
+  async function saveFallback(fallback: AgyRouting['fallback']) {
+    if (routingBusy || !routing) return;
+    setRoutingBusy(true); setRoutingError(''); setRoutingNotice('');
     try {
-      setRouting(await api<AgyRouting>(`/api/agy/routing/${path}`, { method: 'PUT', body: JSON.stringify(payload) }));
-      if ('projectIds' in payload) {
-        setSelectedProjectIds([]);
-        setNotice(`AGY routing saved for ${payload.projectIds.length} project(s).`);
-      } else {
-        setNotice('AGY project fallback saved.');
-      }
+      setRouting(await api<AgyRouting>('/api/agy/routing/fallback', { method: 'PUT', body: JSON.stringify({ fallback }) }));
+      setRoutingNotice('Saved');
+      onRoutingChanged?.();
     } catch (err) {
-      setRoutingError(err instanceof Error ? err.message : 'Could not save project routing.');
-    } finally { setBusy(false); }
+      setRoutingError(err instanceof Error ? err.message : 'Could not save fallback.');
+    } finally { setRoutingBusy(false); }
+  }
+
+  async function saveProjectProfile(projectId: string, profileId: string | null) {
+    if (routingBusy || !routing) return;
+    setRoutingBusy(true); setRoutingError(''); setRoutingNotice('');
+    try {
+      setRouting(await api<AgyRouting>(`/api/agy/routing/projects/${encodeURIComponent(projectId)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ profileId }),
+      }));
+      setRoutingNotice('Saved');
+      onRoutingChanged?.();
+    } catch (err) {
+      setRoutingError(err instanceof Error ? err.message : 'Could not save project account.');
+    } finally { setRoutingBusy(false); }
   }
 
   useEffect(() => {
@@ -155,6 +165,7 @@ function AgyAccount({ projects }: { projects: Project[] }) {
       const res = await api<{ profiles: AgyProfile[] }>(`/api/agy/profiles/${encodeURIComponent(id)}/activate`, { method: 'POST' });
       setProfiles(res.profiles);
       setNotice(`Workspace default switched to "${name}". Project and user overrides still apply.`);
+      onRoutingChanged?.();
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not switch profile.'); }
     finally { setBusy(false); }
   }
@@ -166,8 +177,8 @@ function AgyAccount({ projects }: { projects: Project[] }) {
       const res = await api<{ profiles: AgyProfile[]; routing: AgyRouting }>(`/api/agy/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
       setProfiles(res.profiles);
       setRouting(res.routing);
-      setTargetProfileId((current) => current === id ? '' : current);
       setNotice(`Removed profile "${name}".`);
+      onRoutingChanged?.();
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not delete profile.'); }
     finally { setBusy(false); }
   }
@@ -239,58 +250,51 @@ function AgyAccount({ projects }: { projects: Project[] }) {
       ))}
     </ul>
 
-    <fieldset className="settings-form agy-routing" disabled={busy || !routing}>
+    <fieldset className="settings-form agy-routing" disabled={busy || routingBusy || !routing}>
       <legend>Project account routing</legend>
       {routingError && <p className="chat-error" role="alert">{routingError}</p>}
-      <label>
-        For projects without an assigned profile
+      {openedProjects.length ? (
+        <div className="agy-routing-project-list">
+          {openedProjects.map((project) => {
+            const assignedId = assignments.get(project.id) ?? '';
+            return (
+              <div key={project.id} className="agy-routing-project">
+                <span className="agy-routing-project-meta">
+                  <strong>{project.name}</strong>
+                  <small>{project.root_path}</small>
+                </span>
+                <span className="users-select-wrap agy-routing-select">
+                  <select
+                    aria-label={`AGY account for ${project.name}`}
+                    value={assignedId}
+                    onChange={(e) => void saveProjectProfile(project.id, e.target.value || null)}
+                  >
+                    <option value="">Fallback</option>
+                    {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+                  </select>
+                  <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ) : <p>No previously opened projects yet.</p>}
+      <label className="agy-routing-fallback">
+        Fallback for unassigned projects
         <span className="users-select-wrap">
           <select value={routing?.fallback ?? 'user'} onChange={(e) => {
             const fallback = e.target.value === 'workspace' ? 'workspace' : 'user';
-            void saveRouting('fallback', { fallback });
+            void saveFallback(fallback);
           }}>
-            <option value="user">User's assigned profile, then workspace default</option>
+            <option value="user">User profile, then workspace default</option>
             <option value="workspace">Workspace default only</option>
           </select>
           <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
         </span>
       </label>
-      {openedProjects.length ? <>
-        <fieldset className="agy-routing-projects">
-          <legend>Previously opened projects</legend>
-          <div className="agy-routing-project-list">
-            {openedProjects.map((project) => {
-              const profileId = assignments.get(project.id);
-              const profileName = profiles.find((profile) => profile.id === profileId)?.name;
-              return (
-                <label key={project.id} className="agy-routing-project">
-                  <input type="checkbox" checked={selectedProjectIds.includes(project.id)} onChange={(e) => {
-                    const checked = e.target.checked;
-                    setSelectedProjectIds((ids) => checked ? [...ids, project.id] : ids.filter((id) => id !== project.id));
-                  }} />
-                  <span><strong>{project.name}</strong><small>{project.root_path}</small></span>
-                  <span className="settings-status">{profileName ?? (profileId ? 'Assigned profile' : 'Fallback')}</span>
-                </label>
-              );
-            })}
-          </div>
-        </fieldset>
-        <label>
-          AGY profile for selected projects
-          <span className="users-select-wrap">
-            <select value={targetProfileId} onChange={(e) => setTargetProfileId(e.target.value)}>
-              <option value="">Use fallback</option>
-              {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
-            </select>
-            <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-          </span>
-        </label>
-        <button type="button" className="ui-button settings-secondary" disabled={!selectedIds.length} onClick={() => {
-          void saveRouting('projects', { projectIds: selectedIds, profileId: targetProfileId || null });
-        }}>
-          Apply to selected projects{selectedIds.length ? ` (${selectedIds.length})` : ''}
-        </button>
-      </> : <p>No previously opened projects yet.</p>}
+      {(routingBusy || routingNotice) && (
+        <p className="agy-routing-status" role="status">{routingBusy ? 'Saving…' : routingNotice}</p>
+      )}
     </fieldset>
 
     <form className="agy-profile-add" onSubmit={(e) => void createProfile(e)}>
@@ -505,8 +509,8 @@ function DefaultModelCard({
   );
 }
 
-export function WorkspaceSettings({ user, roots, projects = [], codexConnected = false, agyCatalog, defaultModel = null, onDefaultModelChange, initialTab = 'accounts', onCodexChange, onSkillsChanged }: {
-  user: AuthUser; roots: AllowedRoot[]; projects?: Project[]; codexConnected?: boolean; agyCatalog?: AgyModelsState; defaultModel?: DefaultModelPref | null; onDefaultModelChange?: (next: DefaultModelPref | null) => void; initialTab?: SettingsTab; onCodexChange: (state: CodexAccountState) => void; onSkillsChanged?: () => void;
+export function WorkspaceSettings({ user, roots, projects = [], codexConnected = false, agyCatalog, defaultModel = null, onDefaultModelChange, initialTab = 'accounts', onCodexChange, onSkillsChanged, onAgyRoutingChanged }: {
+  user: AuthUser; roots: AllowedRoot[]; projects?: Project[]; codexConnected?: boolean; agyCatalog?: AgyModelsState; defaultModel?: DefaultModelPref | null; onDefaultModelChange?: (next: DefaultModelPref | null) => void; initialTab?: SettingsTab; onCodexChange: (state: CodexAccountState) => void; onSkillsChanged?: () => void; onAgyRoutingChanged?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const admin = user.role === 'admin';
@@ -531,7 +535,7 @@ export function WorkspaceSettings({ user, roots, projects = [], codexConnected =
           defaultModel={defaultModel}
           onDefaultModelChange={(next) => onDefaultModelChange?.(next)}
         />
-        {admin && <><AgyAccount projects={projects} /><CodexAccount onChange={onCodexChange} /></>}
+        {admin && <><AgyAccount projects={projects} onRoutingChanged={onAgyRoutingChanged} /><CodexAccount onChange={onCodexChange} /></>}
       </>}
       {active.id === 'users' && admin && <UsersSettings currentUser={user} projects={projects} />}
       {active.id === 'skills' && <SkillsSettings onChanged={onSkillsChanged} />}

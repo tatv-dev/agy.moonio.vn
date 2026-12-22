@@ -59,6 +59,8 @@ interface UnifiedModelMenuProps {
   quotaRevision: number;
   quotaUsage: AgyQuotaUsage | undefined;
   onQuotaUsage: (usage: AgyQuotaUsage) => void;
+  projectId?: string;
+  sessionId?: string;
   onSelectModel: (provider: Provider, modelId: string, reasoningId?: string) => void;
   onRefresh: () => void;
   onOpenAccounts?: () => void;
@@ -247,7 +249,7 @@ function ModelIcon({ provider, name }: { provider: Provider; name: string }) {
 export function UnifiedModelMenu({
   selectedProvider, agyModels, codexModels, activeCodexModelId, activeCodexReasoningId,
   localModels, activeLocalModelId, localCatalogStatus,
-  codexConnected, loading, canViewQuota, quotaRevision, quotaUsage, onQuotaUsage,
+  codexConnected, loading, canViewQuota, quotaRevision, quotaUsage, onQuotaUsage, projectId, sessionId,
   onSelectModel, onRefresh, onOpenAccounts, onClose,
 }: UnifiedModelMenuProps) {
   const [query, setQuery] = useState('');
@@ -578,7 +580,7 @@ export function UnifiedModelMenu({
 
       {canViewQuota && usageOpen && (
         <div id={usageId} ref={usagePanel} className="composer-usage-popup" role="dialog" aria-label="Usage" tabIndex={-1}>
-          <AgyQuota embedded revision={quotaRevision} usage={quotaUsage} onUsage={onQuotaUsage} onClose={closeUsage} />
+          <AgyQuota embedded revision={quotaRevision} usage={quotaUsage} onUsage={onQuotaUsage} onClose={closeUsage} projectId={projectId} sessionId={sessionId} />
         </div>
       )}
     </div>

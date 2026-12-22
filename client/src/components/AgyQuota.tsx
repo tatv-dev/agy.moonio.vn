@@ -3,7 +3,7 @@ import { ArrowLeft, Gauge, RefreshCw, X } from 'lucide-react';
 import { api } from '../lib/api';
 
 type Limit = { label: string; remaining: string; percent: number | null; resetsAt: string | null };
-export type AgyQuotaUsage = { text: string; checkedAt: string; groups?: { name: string; limits: Limit[] }[]; hasOtherLines?: boolean };
+export type AgyQuotaUsage = { text: string; checkedAt: string; profileId?: string; profileName?: string; groups?: { name: string; limits: Limit[] }[]; hasOtherLines?: boolean };
 const INTERVAL = 5 * 60_000;
 const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -56,13 +56,15 @@ function QuotaRing({ percent }: { percent: number }) {
   );
 }
 
-export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack }: {
+export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack, projectId, sessionId }: {
   revision: number;
   usage: AgyQuotaUsage | undefined;
   onUsage: (usage: AgyQuotaUsage) => void;
   onClose: () => void;
   embedded?: boolean;
   onBack?: () => void;
+  projectId?: string;
+  sessionId?: string;
 }) {
   const inFlight = useRef<AbortController>(null);
   const queued = useRef(false);
@@ -80,7 +82,11 @@ export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack }
     setLoading(true);
     setError('');
     try {
-      const data = await api<AgyQuotaUsage>('/api/system/agy-usage', { signal: controller.signal, cache: 'no-store' });
+      const params = new URLSearchParams();
+      if (sessionId) params.set('sessionId', sessionId);
+      if (projectId) params.set('projectId', projectId);
+      const qs = params.toString();
+      const data = await api<AgyQuotaUsage>(`/api/system/agy-usage${qs ? `?${qs}` : ''}`, { signal: controller.signal, cache: 'no-store' });
       if (!controller.signal.aborted) onUsage(data);
     } catch (err) {
       if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load quota.');
@@ -91,7 +97,7 @@ export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack }
         if (queued.current && !document.hidden) void run();
       }
     }
-  }, [onUsage]);
+  }, [onUsage, projectId, sessionId]);
 
   useEffect(() => {
     const check = () => {
@@ -132,7 +138,7 @@ export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack }
               <ArrowLeft size={15} />
             </button>
           )}
-          <strong>Usage</strong>
+          <strong>Usage{usage?.profileName ? ` · ${usage.profileName}` : ''}</strong>
           <div className="quota-actions">
             <button type="button" className="ui-button quota-refresh" title="Refresh usage" aria-label="Refresh usage" disabled={loading} data-refreshing={loading} onClick={() => void refresh()}>
               <RefreshCw size={14} aria-hidden="true" />
