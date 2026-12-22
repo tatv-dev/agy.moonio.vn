@@ -356,11 +356,14 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     setRunning(true);
   }
 
+  const prevSessionId = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const isSameSession = prevSessionId.current === session?.id;
+    prevSessionId.current = session?.id;
     streamBuf.current = '';
     activityBuf.current = '';
     if (flushTimer.current !== null) { window.clearTimeout(flushTimer.current); flushTimer.current = null; }
-    setMessages([]);
+    if (!isSameSession) setMessages([]);
     setStream('');
     setActivity('');
     setTools({});
@@ -538,7 +541,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       } catch { /* Ignore invalid events. */ }
     };
     return () => { active = false; if (reconnectTimer !== null) window.clearTimeout(reconnectTimer); if (socket.current === ws) socket.current = null; ws.close(); };
-  }, [session?.id, reconnect, canViewQuota]);
+  }, [session?.id, session?.mode, reconnect, canViewQuota]);
 
   const selectedProvider: Provider = (session?.mode ?? mode) === 'codex' ? 'codex' : 'acp';
   // Never block switching or starting a new conversation while the current one runs in the background.
@@ -669,6 +672,27 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     if (event.dataTransfer?.files?.length) void addFiles(event.dataTransfer.files);
   }
 
+  async function switchSessionProvider(targetProvider: Provider, modelId: string, reasoningId?: string) {
+    if (!session || busy) return;
+    setBusy(true); setError(''); setModelError('');
+    try {
+      pendingSelection.current = modelId ? { provider: targetProvider, modelId, reasoningId } : null;
+      const data = await api<{ session: AgentSession }>(`/api/sessions/${encodeURIComponent(session.id)}/provider`, {
+        method: 'POST',
+        body: JSON.stringify({ mode: targetProvider }),
+      });
+      setMode(targetProvider);
+      setSession(data.session);
+      setSessions(previous => previous.map(item => item.id === data.session.id ? { ...item, mode: data.session.mode, updated_at: data.session.updated_at } : item));
+      setProviderNotice(`Switched to ${targetProvider === 'codex' ? 'Codex' : 'Antigravity'} in this conversation. Context carries over on your next message.`);
+    } catch (err) {
+      pendingSelection.current = null;
+      setModelError(err instanceof Error ? err.message : 'Could not switch provider.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function handleSelectUnifiedModel(targetProvider: Provider, modelId: string, reasoningId?: string) {
     if (targetProvider === 'codex' && !codexConnected) { onOpenAccounts?.(); return; }
     setModelError('');
@@ -702,8 +726,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       }
       return;
     }
-    if (session && sessions.some(item => item.id === session.id) && targetProvider !== selectedProvider) {
-      setProviderNotice(`New ${targetProvider === 'codex' ? 'Codex' : 'Antigravity'} conversation. Previous conversation saved in History.`);
+    if (session && targetProvider !== selectedProvider) {
+      void switchSessionProvider(targetProvider, modelId, reasoningId);
+      return;
     }
     pendingSelection.current = modelId ? { provider: targetProvider, modelId, reasoningId } : null;
     void create(undefined, [], targetProvider);

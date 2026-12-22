@@ -7,6 +7,11 @@ import { getProjectById } from '../projects/routes.js';
 import { acpManager } from './acp-bridge.js';
 import { connectedKey, deleteCodexSession, getCodexLiveStatus } from '../codex/provider.js';
 import { deriveSessionTitle, isDefaultSessionTitle } from './session-title.js';
+import { clearSessionHandoff, markSessionHandoff } from './session-handoff.js';
+
+const SwitchProviderSchema = z.object({
+  mode: z.enum(['acp', 'codex']),
+});
 
 const CreateSessionSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
@@ -111,12 +116,65 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { session };
   });
 
+  app.post('/api/sessions/:sessionId/provider', { preHandler: requireAuth }, async (req, reply) => {
+    const { sessionId } = req.params as { sessionId: string };
+    const parsed = SwitchProviderSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid provider mode' });
+
+    const db = getDb();
+    const existing = db
+      .prepare('SELECT id, mode FROM agent_sessions WHERE id = ? AND user_id = ?')
+      .get(sessionId, req.authUser!.id) as { id: string; mode: string } | undefined;
+    if (!existing) return reply.code(404).send({ error: 'Session not found' });
+
+    const liveStatus = existing.mode === 'codex'
+      ? getCodexLiveStatus(sessionId)
+      : acpManager.getLiveStatus(sessionId);
+    if (liveStatus === 'running') {
+      return reply.code(409).send({ error: 'Wait for the current turn to finish before switching providers.' });
+    }
+
+    const targetMode = parsed.data.mode;
+    if (existing.mode !== targetMode) {
+      let accountKey: string | null = null;
+      if (targetMode === 'codex') {
+        if (req.authUser!.role !== 'admin') return reply.code(403).send({ error: 'Codex requires the configured admin account.' });
+        accountKey = await connectedKey().catch(() => null);
+        if (!accountKey) return reply.code(409).send({ error: 'Connect ChatGPT in Settings before switching to Codex.' });
+      }
+
+      acpManager.stopSession(sessionId);
+      deleteCodexSession(sessionId);
+
+      const now = Date.now();
+      db.transaction(() => {
+        db.prepare('UPDATE agent_sessions SET mode = ?, status = ?, acp_session_id = NULL, updated_at = ? WHERE id = ?')
+          .run(targetMode, 'idle', now, sessionId);
+        if (targetMode === 'codex' && accountKey) {
+          db.prepare('INSERT OR REPLACE INTO codex_sessions (session_id, account_key, thread_id, model_id) VALUES (?, ?, NULL, NULL)')
+            .run(sessionId, accountKey);
+        } else {
+          db.prepare('UPDATE codex_sessions SET thread_id = NULL WHERE session_id = ?').run(sessionId);
+        }
+      })();
+
+      const hasMessages = Boolean(
+        db.prepare("SELECT 1 FROM agent_messages WHERE agent_session_id = ? AND role IN ('user', 'assistant') LIMIT 1").get(sessionId),
+      );
+      if (hasMessages) markSessionHandoff(sessionId);
+    }
+
+    const session = db.prepare('SELECT * FROM agent_sessions WHERE id = ?').get(sessionId);
+    return { session };
+  });
+
   app.delete('/api/sessions/:sessionId', { preHandler: requireAuth }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
     const existing = db.prepare('SELECT id FROM agent_sessions WHERE id = ? AND user_id = ?').get(sessionId, req.authUser!.id);
     if (!existing) return reply.code(404).send({ error: 'Session not found' });
 
+    clearSessionHandoff(sessionId);
     acpManager.stopSession(sessionId);
     deleteCodexSession(sessionId);
     db.prepare('DELETE FROM agent_sessions WHERE id = ?').run(sessionId);

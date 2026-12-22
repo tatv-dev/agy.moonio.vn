@@ -6,6 +6,7 @@ import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { CodexRpc, object, type RpcObject } from './rpc.js';
 import type { ExecutionMode, PromptAttachment, QueueItemView, QueuedPrompt } from '../antigravity/acp-bridge.js';
 import { maybeAutoTitleSession } from '../antigravity/session-title.js';
+import { consumeSessionHandoff } from '../antigravity/session-handoff.js';
 
 const enabled = () => Boolean(config.codex.bin && config.codex.owner);
 type Profile = { account_key: string; identity: string };
@@ -319,6 +320,7 @@ export class CodexSession extends EventEmitter {
         getDb().prepare('UPDATE codex_sessions SET thread_id = ? WHERE session_id = ?').run(id, this.id);
       }
       if (this.cancelRequested) { this.finish(false); return; }
+      const handoffPrefix = consumeSessionHandoff(this.id);
       const autoTitle = maybeAutoTitleSession(this.id, trimmed, attachments.map((a) => a.name));
       if (autoTitle) this.event('session_title', { title: autoTitle });
       this.save('user', trimmed, attachments.length
@@ -326,8 +328,9 @@ export class CodexSession extends EventEmitter {
         : undefined);
       this.model = model;
       this.announceModels();
+      const promptText = handoffPrefix ? `${handoffPrefix}${trimmed}` : trimmed;
       const textParts = [
-        trimmed,
+        promptText,
         ...attachments
           .filter((a) => a.kind === 'text')
           .map((a) => `\n\n--- Attached file: ${a.name} ---\n${a.data}`),

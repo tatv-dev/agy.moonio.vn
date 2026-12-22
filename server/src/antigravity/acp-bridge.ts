@@ -7,6 +7,7 @@ import { getDb } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { parseModels, type ModelState } from './acp-models.js';
 import { maybeAutoTitleSession, updateSessionTitle } from './session-title.js';
+import { consumeSessionHandoff } from './session-handoff.js';
 
 export type AgentMode = 'acp' | 'headless';
 export type ExecutionMode = 'review' | 'turbo';
@@ -576,6 +577,7 @@ class AcpSessionRuntime extends EventEmitter {
   }
 
   private async runPrompt(trimmed: string, attachments: PromptAttachment[], fromQueue = false): Promise<void> {
+    const handoffPrefix = consumeSessionHandoff(this.sessionId);
     const autoTitle = maybeAutoTitleSession(this.sessionId, trimmed, attachments.map((a) => a.name));
     if (autoTitle) this.emitEvent('session_title', { title: autoTitle });
     this.persistMessage('user', {
@@ -589,9 +591,11 @@ class AcpSessionRuntime extends EventEmitter {
       this.emitEvent('status', { status: 'running', mode: this.mode, fromQueue: true });
     }
 
+    const promptText = handoffPrefix ? `${handoffPrefix}${trimmed}` : trimmed;
+
     if (this.mode === 'headless') {
       const headlessText = [
-        trimmed,
+        promptText,
         ...attachments
           .filter((att) => att.kind === 'text')
           .map((att) => `\n\n--- Attached file: ${att.name} ---\n${att.data}`),
@@ -611,8 +615,8 @@ class AcpSessionRuntime extends EventEmitter {
       await this.ensureAcpStarted();
       const promptBlocks: Record<string, unknown>[] = [];
       let hasText = false;
-      if (trimmed) {
-        promptBlocks.push({ type: 'text', text: trimmed });
+      if (promptText) {
+        promptBlocks.push({ type: 'text', text: promptText });
         hasText = true;
       }
       for (const att of attachments) {
