@@ -2,15 +2,17 @@ import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 're
 import Editor, { DiffEditor, type Monaco } from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
 import {
-  ArrowDown, ArrowUp, ChevronRight, Columns2, FileCode2, GitCompare, ListCollapse,
+  ArrowDown, ArrowUp, ChevronRight, Code2, Columns2, Eye, FileCode2, GitCompare, ListCollapse,
   LoaderCircle, Lock, Redo2, Replace, Save, Search, Undo2, WrapText, X,
 } from 'lucide-react';
+import Markdown from 'react-markdown';
 import type { OpenTab, SearchLocation } from '../lib/types';
 import './EditorPanel.css';
 
 type Diff = { path: string; original: string; modified: string; context?: string };
 
 interface EditorPanelProps {
+  projectId?: string;
   theme: 'dark' | 'light';
   tabs: OpenTab[];
   activeTabPath: string | null;
@@ -27,7 +29,7 @@ interface EditorPanelProps {
 
 const extensionLanguages: Record<string, string> = {
   ts: 'typescript', tsx: 'typescript', js: 'javascript', jsx: 'javascript', mjs: 'javascript',
-  cjs: 'javascript', json: 'json', jsonc: 'json', md: 'markdown', css: 'css', scss: 'scss',
+  cjs: 'javascript', json: 'json', jsonc: 'json', md: 'markdown', markdown: 'markdown', mdx: 'markdown', css: 'css', scss: 'scss',
   html: 'html', xml: 'xml', svg: 'xml', py: 'python', sh: 'shell', bash: 'shell', yml: 'yaml',
   yaml: 'yaml', sql: 'sql', rs: 'rust', go: 'go', java: 'java', php: 'php', rb: 'ruby',
   toml: 'ini', ini: 'ini', conf: 'ini', env: 'ini',
@@ -109,7 +111,42 @@ function Breadcrumbs({ path }: { path: string }) {
 
 const emptyEditorInfo = { line: 1, column: 1, canUndo: false, canRedo: false };
 
+function resolveMarkdownImage(projectId: string | undefined, filePath: string, src: string | undefined): string | null {
+  if (!src) return null;
+  const trimmed = src.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (!projectId || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return null;
+  let target = trimmed.split('#')[0]?.split('?')[0] ?? '';
+  if (!target) return null;
+  if (target.startsWith('/')) {
+    target = target.slice(1);
+  } else {
+    const dir = filePath.includes('/') ? filePath.slice(0, filePath.lastIndexOf('/')) : '';
+    const parts = (dir ? `${dir}/${target}` : target).split('/');
+    const resolved: string[] = [];
+    for (const part of parts) {
+      if (!part || part === '.') continue;
+      if (part === '..') resolved.pop();
+      else resolved.push(part);
+    }
+    target = resolved.join('/');
+  }
+  if (!target) return null;
+  return `/api/projects/${encodeURIComponent(projectId)}/preview?path=${encodeURIComponent(target)}&raw=1&scope=project`;
+}
+
+function safeMarkdownUrl(url: string): string {
+  const trimmed = url.trim();
+  if (/^(https?:|mailto:|#|\/|\.\.?\/)/i.test(trimmed)) return trimmed;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return '';
+  return trimmed;
+}
+
+type MarkdownView = 'preview' | 'split' | 'code';
+
 type FileEditorProps = {
+  projectId?: string;
   tab: OpenTab;
   tabs: OpenTab[];
   theme: string;
@@ -125,10 +162,11 @@ type FileEditorProps = {
   onSave: () => void;
 };
 
-function FileEditor({ tab, tabs, theme, hidden, saving, saveBusy, wrap, isNarrow,
+function FileEditor({ projectId, tab, tabs, theme, hidden, saving, saveBusy, wrap, isNarrow,
   searchTarget, onSearchTargetRevealed, onToggleWrap, onChange, onSave }: FileEditorProps) {
   const [instance, setInstance] = useState<editor.IStandaloneCodeEditor | null>(null);
   const [info, setInfo] = useState(emptyEditorInfo);
+  const [mdView, setMdView] = useState<MarkdownView>(() => (searchTarget?.path === tab.path ? 'code' : 'preview'));
   const modelScope = useId();
   const models = useRef(new Map<string, editor.ITextModel>());
   const viewStates = useRef(new Map<string, editor.ICodeEditorViewState>());
@@ -136,6 +174,14 @@ function FileEditor({ tab, tabs, theme, hidden, saving, saveBusy, wrap, isNarrow
   const path = `agy-editor://workspace/${encodeURIComponent(modelScope)}/${tab.path.split('/').map(encodeURIComponent).join('/')}`;
   const dirty = tab.content !== tab.savedContent;
   const language = detectLanguage(tab.path);
+  const isMarkdown = language === 'markdown';
+  const effectiveMdView: MarkdownView = !isMarkdown ? 'code' : (isNarrow && mdView === 'split' ? 'preview' : mdView);
+
+  useEffect(() => {
+    if (isMarkdown && searchTarget?.path === tab.path) {
+      setMdView('code');
+    }
+  }, [isMarkdown, searchTarget, tab.path]);
 
   useEffect(() => {
     if (!instance) return;
@@ -218,32 +264,70 @@ function FileEditor({ tab, tabs, theme, hidden, saving, saveBusy, wrap, isNarrow
     <div className="agy-editor-controls">
       <Breadcrumbs path={tab.path} />
       <div className="agy-editor-tools" role="group" aria-label="File actions">
-        <ToolButton label="Find" title="Find (Ctrl/⌘+F)" onClick={() => runFind('actions.find')} disabled={!instance}><Search size={15} /></ToolButton>
-        <ToolButton label="Replace" onClick={() => runFind('editor.action.startFindReplaceAction')} disabled={!instance}><Replace size={15} /></ToolButton>
-        <span className="agy-editor-separator" aria-hidden="true" />
-        <ToolButton label="Undo" onClick={() => runHistory('undo')} disabled={!info.canUndo}><Undo2 size={15} /></ToolButton>
-        <ToolButton label="Redo" onClick={() => runHistory('redo')} disabled={!info.canRedo}><Redo2 size={15} /></ToolButton>
-        <ToolButton label="Word wrap" onClick={onToggleWrap} pressed={wrap}><WrapText size={15} /></ToolButton>
-        <span className="agy-editor-separator" aria-hidden="true" />
+        {isMarkdown && <>
+          <ToolButton label="Markdown preview" title="Preview" pressed={effectiveMdView === 'preview'} onClick={() => setMdView('preview')}>
+            <Eye size={15} /><span className="agy-editor-tool-text">Preview</span>
+          </ToolButton>
+          {!isNarrow && <ToolButton label="Split preview" title="Split view" pressed={effectiveMdView === 'split'} onClick={() => setMdView('split')}>
+            <Columns2 size={15} /><span className="agy-editor-tool-text">Split</span>
+          </ToolButton>}
+          <ToolButton label="Edit Markdown source" title="Edit code" pressed={effectiveMdView === 'code'} onClick={() => setMdView('code')}>
+            <Code2 size={15} /><span className="agy-editor-tool-text">Code</span>
+          </ToolButton>
+          <span className="agy-editor-separator" aria-hidden="true" />
+        </>}
+        {effectiveMdView !== 'preview' && <>
+          <ToolButton label="Find" title="Find (Ctrl/⌘+F)" onClick={() => runFind('actions.find')} disabled={!instance}><Search size={15} /></ToolButton>
+          <ToolButton label="Replace" onClick={() => runFind('editor.action.startFindReplaceAction')} disabled={!instance}><Replace size={15} /></ToolButton>
+          <span className="agy-editor-separator" aria-hidden="true" />
+          <ToolButton label="Undo" onClick={() => runHistory('undo')} disabled={!info.canUndo}><Undo2 size={15} /></ToolButton>
+          <ToolButton label="Redo" onClick={() => runHistory('redo')} disabled={!info.canRedo}><Redo2 size={15} /></ToolButton>
+          <ToolButton label="Word wrap" onClick={onToggleWrap} pressed={wrap}><WrapText size={15} /></ToolButton>
+          <span className="agy-editor-separator" aria-hidden="true" />
+        </>}
         <ToolButton label="Save file" title="Save file (Ctrl/⌘+S)" onClick={onSave} disabled={!dirty || saveBusy}>
           {saving ? <LoaderCircle className="agy-editor-spin" size={15} /> : <Save size={15} />}
           <span className="agy-editor-tool-text">Save</span>
         </ToolButton>
       </div>
     </div>
-    <div className="agy-editor-monaco">
-      <Editor width="100%" height="100%" path={path} value={tab.content} language={language} theme={theme}
-        keepCurrentModel saveViewState={false} beforeMount={definePanelThemes} onMount={setInstance}
-        onChange={value => onChange(tab.path, value ?? '')}
-        options={{
-          ...editorOptions,
-          ...(isNarrow ? { fontSize: 12, lineHeight: 19, glyphMargin: false, folding: false, lineDecorationsWidth: 4, lineNumbersMinChars: 2 } : {}),
-          wordWrap: wrap ? 'on' : 'off',
-          tabSize: 2,
-          ariaLabel: `Editor for ${tab.path}`,
-        }}
-        loading={<span className="agy-editor-loading">Loading editor…</span>}
-      />
+    <div className="agy-editor-workspace" data-md-view={effectiveMdView}>
+      <div className="agy-editor-monaco" hidden={effectiveMdView === 'preview'}>
+        <Editor width="100%" height="100%" path={path} value={tab.content} language={language} theme={theme}
+          keepCurrentModel saveViewState={false} beforeMount={definePanelThemes} onMount={setInstance}
+          onChange={value => onChange(tab.path, value ?? '')}
+          options={{
+            ...editorOptions,
+            ...(isNarrow ? { fontSize: 12, lineHeight: 19, glyphMargin: false, folding: false, lineDecorationsWidth: 4, lineNumbersMinChars: 2 } : {}),
+            wordWrap: wrap ? 'on' : 'off',
+            tabSize: 2,
+            ariaLabel: `Editor for ${tab.path}`,
+          }}
+          loading={<span className="agy-editor-loading">Loading editor…</span>}
+        />
+      </div>
+      {isMarkdown && effectiveMdView !== 'code' && (
+        <article className="agy-editor-md-preview" aria-label={`Markdown preview for ${tab.path}`}>
+          <div className="agy-editor-md-content chat-markdown">
+            <Markdown
+              skipHtml
+              urlTransform={safeMarkdownUrl}
+              components={{
+                a: ({ href, children }) => (
+                  <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+                ),
+                img: ({ src, alt }) => {
+                  const resolved = resolveMarkdownImage(projectId, tab.path, src);
+                  if (!resolved) return null;
+                  return <img src={resolved} alt={alt || ''} loading="lazy" />;
+                },
+              }}
+            >
+              {tab.content}
+            </Markdown>
+          </div>
+        </article>
+      )}
     </div>
     <div className="agy-editor-status">
       <span role="status" className={dirty && !saving ? 'agy-editor-dirty-text' : undefined}>
@@ -314,7 +398,7 @@ function FileDiff({ diff, theme, isNarrow, onClose }: { diff: Diff; theme: strin
   </div>;
 }
 
-export function EditorPanel({ theme, tabs, activeTabPath, diffView, savingPath, searchTarget, onSearchTargetRevealed, onCloseDiff,
+export function EditorPanel({ projectId, theme, tabs, activeTabPath, diffView, savingPath, searchTarget, onSearchTargetRevealed, onCloseDiff,
   onSelectTab, onCloseTab, onChangeContent, onSaveTab }: EditorPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -375,7 +459,7 @@ export function EditorPanel({ theme, tabs, activeTabPath, diffView, savingPath, 
         <ToolButton label="Close diff tab" onClick={onCloseDiff}><X size={13} /></ToolButton>
       </div>}
     </div>}
-    {activeTab && <FileEditor tab={activeTab} tabs={tabs} theme={monacoTheme} hidden={Boolean(diffView)} saving={saving} saveBusy={saveBusy}
+    {activeTab && <FileEditor projectId={projectId} tab={activeTab} tabs={tabs} theme={monacoTheme} hidden={Boolean(diffView)} saving={saving} saveBusy={saveBusy}
       wrap={wrap} isNarrow={isNarrow} searchTarget={searchTarget} onSearchTargetRevealed={onSearchTargetRevealed} onToggleWrap={() => setWrap(value => !value)} onChange={onChangeContent} onSave={() => onSaveTab(activeTab.path)} />}
     {diffView ? <FileDiff key={JSON.stringify([diffView.path, diffView.context])} diff={diffView} theme={monacoTheme} isNarrow={isNarrow} onClose={onCloseDiff} /> : !activeTab &&
       <div className="agy-editor-empty"><span><FileCode2 size={24} aria-hidden="true" /></span>
