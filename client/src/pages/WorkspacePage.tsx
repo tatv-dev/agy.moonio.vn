@@ -22,8 +22,8 @@ const compactViews = [
   { id: 'chat', label: 'Chat', Icon: Bot }, { id: 'editor', label: 'Editor', Icon: FileCode2 },
   { id: 'terminal', label: 'Terminal', Icon: Terminal },
 ] as const;
-type View = typeof compactViews[number]['id'] | 'inspector' | 'history' | 'services' | 'tasks' | 'projects';
-type RightPane = 'chat' | 'settings' | 'history' | 'services' | 'tasks' | 'projects' | null;
+type View = typeof compactViews[number]['id'] | 'inspector' | 'history' | 'services' | 'tasks';
+type RightPane = 'chat' | 'settings' | 'history' | 'services' | 'tasks' | null;
 type Diff = { path: string; original: string; modified: string; context?: string };
 const minSidebarWidth = 244;
 const maxSidebarWidth = () => Math.max(minSidebarWidth, Math.min(560, Math.floor(window.innerWidth * 0.43)));
@@ -73,6 +73,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [taskCount, setTaskCount] = useState<number | null>(null);
   const [center, setCenter] = useState<'chat' | 'editor'>('chat');
   const [right, setRight] = useState<RightPane>(null);
+  const [projectsOpen, setProjectsOpen] = useState(false);
   const [historyTarget, setHistoryTarget] = useState<HTMLElement | null>(null);
   const [compactView, setCompactView] = useState<View>('chat');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('accounts');
@@ -97,7 +98,6 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const historyOpen = right === 'history' && Boolean(activeProject);
   const servicesOpen = right === 'services' && Boolean(activeProject) && admin;
   const tasksOpen = right === 'tasks' && Boolean(activeProject) && admin;
-  const projectsOpen = right === 'projects';
   const chatDocked = center === 'editor' && right === 'chat';
   const activeProjectId = activeProject?.id;
   const explorerGitStatus = gitSnapshot && gitSnapshot.projectId === activeProjectId ? gitSnapshot.status : null;
@@ -256,13 +256,23 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
   const centerRef = useRef(center);
   centerRef.current = center;
   const openProjects = useCallback(() => {
-    setRight(prev => prev === 'projects' ? (centerRef.current === 'editor' ? 'chat' : null) : 'projects');
-    setCompactView(prev => prev === 'projects' ? 'chat' : 'projects');
+    setProjectsOpen(prev => !prev);
   }, []);
   const closeProjects = useCallback(() => {
-    setRight(prev => prev === 'projects' ? (centerRef.current === 'editor' ? 'chat' : null) : prev);
-    setCompactView(prev => prev === 'projects' ? 'chat' : prev);
+    setProjectsOpen(false);
   }, []);
+
+  useEffect(() => {
+    if (!projectsOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setProjectsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [projectsOpen]);
   const handleCloseHistory = useCallback(() => {
     setRight(prev => prev === 'history' ? (centerRef.current === 'editor' ? 'chat' : null) : prev);
     setCompactView(prev => prev === 'history' ? 'chat' : prev);
@@ -445,7 +455,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         </div>
       </aside>
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
-      <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen || projectsOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
+      <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
           {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? handleOpenAccounts : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={handleSessionChange} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={handleToggleHistory} onCloseHistory={handleCloseHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={handleOpenSkills} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
@@ -453,12 +463,6 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel projectId={activeProject.id} theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} searchTarget={searchTarget} onSearchTargetRevealed={setSearchTarget} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
         </section>}
         {historyOpen && <aside id="conversation-history" className="ide-right ide-history" aria-label="Conversation history" ref={setHistoryTarget} />}
-        {projectsOpen && <aside id="project-picker" className="ide-right ide-projects" aria-label="Projects">
-          <header className="ide-pane-bar"><strong>Projects</strong><button type="button" className="ui-button" aria-label="Close projects panel" onClick={closeProjects}><X size={16} /></button></header>
-          <div className="ide-fill ide-inspector-content">
-            <ProjectPickerPanel projects={projects} activeProject={activeProject} isAdmin={admin} onSelectProject={selectProject} onProjectsChanged={loadProjects} onClose={closeProjects} requestConfirm={requestConfirm} />
-          </div>
-        </aside>}
         {servicesOpen && activeProject && <aside id="project-services" className="ide-right ide-services" aria-label="Project services">
           <header className="ide-pane-bar"><strong>Services</strong><button type="button" className="ui-button" aria-label="Close services" onClick={closeServices}><X size={16} /></button></header>
           <div className="ide-fill ide-inspector-content">
@@ -483,6 +487,22 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         </section>}
       </main>
     </div>
+    {projectsOpen && (
+      <div className="projects-popover-backdrop" onClick={(e) => { if (e.target === e.currentTarget) closeProjects(); }}>
+        <aside
+          id="project-picker"
+          className="projects-popover"
+          role="dialog"
+          aria-label="Projects"
+          style={{ '--projects-popover-left': `${left ? Math.min(sidebarWidth, widthLimit) + 10 : 12}px`, '--projects-popover-top': left ? '88px' : '56px' } as CSSProperties}
+        >
+          <header className="ide-pane-bar"><strong>Projects</strong><button type="button" className="ui-button" aria-label="Close projects panel" onClick={closeProjects}><X size={16} /></button></header>
+          <div className="projects-popover-body">
+            <ProjectPickerPanel projects={projects} activeProject={activeProject} isAdmin={admin} onSelectProject={selectProject} onProjectsChanged={loadProjects} onClose={closeProjects} requestConfirm={requestConfirm} />
+          </div>
+        </aside>
+      </div>
+    )}
     {imagePreview && imagePreview.projectId === activeProjectId && (
       <FilePreviewModal projectId={imagePreview.projectId} filePath={imagePreview.path} scope="project" onClose={closeImagePreview} />
     )}
