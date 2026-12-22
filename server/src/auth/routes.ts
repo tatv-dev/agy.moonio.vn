@@ -12,6 +12,7 @@ import {
   SESSION_COOKIE_NAME,
   setSessionCookie,
   authenticateSessionToken,
+  canAccessCodex,
 } from './session.js';
 import { listUserAllowedPaths, listUserProjectIds, setUserAllowedPaths, setUserProjectIds } from '../projects/access.js';
 import { PathAccessError } from '../projects/fs-safe.js';
@@ -45,6 +46,30 @@ const ChangePasswordSchema = z.object({
   newPassword: z.string().min(8).max(256),
 });
 
+const DefaultModelSchema = z.object({
+  provider: z.enum(['acp', 'codex']),
+  modelId: z.string().trim().min(1).max(256),
+  reasoningId: z.string().trim().min(1).max(256).nullable().optional(),
+  label: z.string().trim().min(1).max(160).optional(),
+}).nullable();
+
+const UpdatePreferencesSchema = z.object({
+  defaultModel: DefaultModelSchema,
+});
+
+function readUserDefaultModel(userId: string) {
+  const row = getDb()
+    .prepare('SELECT default_model_json FROM users WHERE id = ?')
+    .get(userId) as { default_model_json?: string | null } | undefined;
+  if (!row?.default_model_json) return null;
+  try {
+    const parsed = DefaultModelSchema.safeParse(JSON.parse(row.default_model_json));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
 
@@ -57,7 +82,14 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     return {
       authenticated: Boolean(user),
       hasUsers: countRow.cnt > 0,
-      user: user ? { id: user.id, username: user.username, role: user.role } : null,
+      user: user
+        ? {
+            id: user.id,
+            username: user.username,
+            role: user.role,
+            defaultModel: readUserDefaultModel(user.id),
+          }
+        : null,
     };
   });
 
@@ -198,6 +230,28 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
     logAudit(userRow.id, 'auth.password_changed', req.authUser!.username, req.ip);
     return { ok: true };
+  });
+
+  app.get('/api/auth/preferences', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return { defaultModel: readUserDefaultModel(req.authUser!.id) };
+  });
+
+  app.put('/api/auth/preferences', { preHandler: requireAuth }, async (req, reply) => {
+    const parsed = UpdatePreferencesSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid default model preference' });
+    }
+    const next = parsed.data.defaultModel;
+    if (next?.provider === 'codex' && !canAccessCodex(req.authUser!)) {
+      return reply.code(403).send({ error: 'Codex is restricted to the configured CODEX_OWNER account' });
+    }
+    const db = getDb();
+    const now = Date.now();
+    db.prepare('UPDATE users SET default_model_json = ?, updated_at = ? WHERE id = ?')
+      .run(next ? JSON.stringify(next) : null, now, req.authUser!.id);
+    logAudit(req.authUser!.id, 'auth.preferences_update', next ? `${next.provider}:${next.modelId}` : 'default', req.ip);
+    return { defaultModel: next };
   });
 
   app.get('/api/auth/audit-logs', { preHandler: requireAdmin }, async () => {

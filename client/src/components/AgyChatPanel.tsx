@@ -12,7 +12,7 @@ import { FilePreviewModal } from './FilePreviewModal';
 import { type WorkspaceSkill } from './SkillsSettings';
 import { UnifiedModelMenu, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
 import type { RequestConfirm } from './WorkspaceConfirm';
-import type { AgentMessage, AgentSession, PermissionRequest, Project } from '../lib/types';
+import type { AgentMessage, AgentSession, DefaultModelPref, PermissionRequest, Project } from '../lib/types';
 
 type LinkState = 'connecting' | 'ready' | 'offline';
 type Provider = 'acp' | 'codex';
@@ -90,7 +90,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage, onQuotaUsage, onOpenAccounts, codexConnected, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills }: {
+export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage, onQuotaUsage, onOpenAccounts, codexConnected, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange }: {
   project: Project;
   onOpenProjects: () => void;
   canViewQuota: boolean;
@@ -108,11 +108,15 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   onFilesChanged?: () => void;
   skillsRevision?: number;
   onOpenSkills?: () => void;
+  defaultModel?: DefaultModelPref | null;
+  sharedAgyCatalog?: AgyModelsState;
+  onAgyCatalogChange?: (models: AgyModelsState) => void;
 }) {
+  const preferredProvider: Provider = defaultModel?.provider === 'codex' && codexConnected ? 'codex' : 'acp';
   const [quotaRevision, setQuotaRevision] = useState(0);
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [session, setSession] = useState<AgentSession>();
-  const [mode, setMode] = useState<Provider>('acp');
+  const [mode, setMode] = useState<Provider>(preferredProvider);
   const [executionMode, setExecutionMode] = useState<ExecutionMode>(() => localStorage.getItem('agy-exec-mode') === 'turbo' ? 'turbo' : 'review');
   const [providerNotice, setProviderNotice] = useState('');
   const [messages, setMessages] = useState<AgentMessage[]>([]);
@@ -134,7 +138,13 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const [dragging, setDragging] = useState(false);
   const [link, setLink] = useState<LinkState>('offline');
   const [models, setModels] = useState<AgyModelsState>();
-  const [agyCatalog, setAgyCatalog] = useState<AgyModelsState>();
+  const [agyCatalog, setAgyCatalog] = useState<AgyModelsState | undefined>(sharedAgyCatalog);
+  useEffect(() => {
+    if (sharedAgyCatalog?.options.length) setAgyCatalog(sharedAgyCatalog);
+  }, [sharedAgyCatalog]);
+  useEffect(() => {
+    if (!session) setMode(preferredProvider);
+  }, [preferredProvider, session]);
   const [codexCatalog, setCodexCatalog] = useState<CodexCatalogModel[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [changing, setChanging] = useState(false);
@@ -457,7 +467,10 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               reasoning: Array.isArray(p.reasoning?.options) ? { options: p.reasoning.options, currentId: p.reasoning.currentId ?? null } : undefined,
             };
             setModels(nextModels);
-            if (session.mode !== 'codex' && nextModels.options.length) setAgyCatalog(nextModels);
+            if (session.mode !== 'codex' && nextModels.options.length) {
+              setAgyCatalog(nextModels);
+              onAgyCatalogChange?.(nextModels);
+            }
             setChanging(false); setModelError('');
 
             const pending = pendingSelection.current;
@@ -548,7 +561,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const canStartNew = !busy;
   const runningBgCount = sessions.filter(item => item.status === 'running' && item.id !== session?.id).length;
 
-  function startDraft(next: Provider, keepPrompt = false) {
+  function startDraft(next: Provider = preferredProvider, keepPrompt = false) {
     if (busy) return;
     queued.current = null;
     sending.current = false;
@@ -563,6 +576,13 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     if (busy || (targetProvider === 'codex' && !codexConnected)) return;
     setBusy(true); setError('');
     try {
+      if (!pendingSelection.current && defaultModel && defaultModel.provider === targetProvider) {
+        pendingSelection.current = {
+          provider: targetProvider,
+          modelId: defaultModel.modelId,
+          reasoningId: defaultModel.reasoningId ?? undefined,
+        };
+      }
       const titleSource = text || (files.length ? `Attached ${files.map(f => f.name).join(', ')}` : undefined);
       const data = await api<{ session: AgentSession }>(`/api/projects/${project.id}/sessions`, {
         method: 'POST',
@@ -757,11 +777,20 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const settingsDisabled = changing || Boolean(session && link !== 'ready') || (isCodex && !codexConnected);
 
   const effectiveAgyModels = !isCodex && models ? models : agyCatalog;
-  const activeModelId = isCodex ? (models?.currentId ?? null) : (effectiveAgyModels?.currentId ?? null);
-  const activeModelName = isCodex
-    ? (models?.options.find(m => m.id === activeModelId)?.name ?? codexCatalog.find(m => m.id === activeModelId)?.name ?? 'Codex')
-    : (effectiveAgyModels?.options.find(m => m.id === activeModelId)?.name ?? 'Antigravity');
-  const activeReasoningName = models?.reasoning?.options.find(r => r.id === models.reasoning?.currentId)?.name;
+  const draftDefaultMatches = !session && defaultModel && defaultModel.provider === selectedProvider;
+  const activeModelId = draftDefaultMatches
+    ? defaultModel.modelId
+    : isCodex
+      ? (models?.currentId ?? null)
+      : (effectiveAgyModels?.currentId ?? null);
+  const activeModelName = draftDefaultMatches && defaultModel.label
+    ? defaultModel.label
+    : isCodex
+      ? (models?.options.find(m => m.id === activeModelId)?.name ?? codexCatalog.find(m => m.id === activeModelId)?.name ?? 'Codex')
+      : (effectiveAgyModels?.options.find(m => m.id === activeModelId)?.name ?? 'Antigravity');
+  const activeReasoningName = draftDefaultMatches && defaultModel.label
+    ? undefined
+    : models?.reasoning?.options.find(r => r.id === models.reasoning?.currentId)?.name;
 
   const matchingSkills = skillTrigger
     ? skills.filter((s) => {
@@ -820,7 +849,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {isCodex ? 'Codex' : 'Antigravity'}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
         <button type="button" className="ui-button" aria-label="Conversation history" aria-expanded={historyOpen} aria-controls={historyOpen ? 'conversation-history' : undefined} onClick={onToggleHistory}><History size={16} /><span className="chat-action-label">History</span>{runningBgCount > 0 && <span className="history-bg-badge" title={`${runningBgCount} running in background`}>{runningBgCount}</span>}</button>
-        <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { setProviderNotice(''); startDraft(selectedProvider); input.current?.focus(); }} disabled={!canStartNew}><Plus size={17} /><span className="chat-action-label">New</span></button>
+        <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { setProviderNotice(''); startDraft(preferredProvider); input.current?.focus(); }} disabled={!canStartNew}><Plus size={17} /><span className="chat-action-label">New</span></button>
       </div>
     </header>
     {historyOpen && historyTarget && createPortal(<>

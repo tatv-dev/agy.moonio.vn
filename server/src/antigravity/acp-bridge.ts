@@ -61,6 +61,8 @@ interface PendingRpc {
   reject: (err: Error) => void;
 }
 
+const cachedAgyModelsByProfile = new Map<string, ModelState>();
+
 class AcpSessionRuntime extends EventEmitter {
   readonly sessionId: string;
   readonly projectRoot: string;
@@ -233,6 +235,9 @@ class AcpSessionRuntime extends EventEmitter {
 
   private emitModels() {
     const { options, currentId, reasoning } = this.models;
+    if (options.length > 0) {
+      cachedAgyModelsByProfile.set(this.profileId, this.models);
+    }
     this.emitEvent('models', {
       options,
       currentId,
@@ -782,6 +787,10 @@ class AcpManager {
     const runtime = new AcpSessionRuntime(row.id, row.root_path, row.mode, profileId);
     this.runtimes.set(sessionId, runtime);
     return runtime;
+  }
+
+  getCachedModels(profileId: string): ModelState | null {
+    return cachedAgyModelsByProfile.get(profileId) ?? cachedAgyModelsByProfile.values().next().value ?? null;
   }
 
   getLiveStatus(sessionId: string): string | null {

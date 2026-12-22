@@ -1,7 +1,15 @@
+export interface DefaultModelPref {
+  provider: 'acp' | 'codex';
+  modelId: string;
+  reasoningId?: string | null;
+  label?: string;
+}
+
 export interface AuthUser {
   id: string;
   username: string;
   role: 'admin' | 'viewer';
+  defaultModel?: DefaultModelPref | null;
 }
 
 export interface AllowedRoot {

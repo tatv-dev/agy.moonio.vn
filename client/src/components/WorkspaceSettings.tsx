@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, ExternalLink, FolderLock, Gauge, LogIn, Plus, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users } from 'lucide-react';
+import { Check, ChevronDown, Cpu, ExternalLink, FolderLock, Gauge, LogIn, Plus, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
 import { ServerSettings } from './ServerSettings';
 import { SkillsSettings } from './SkillsSettings';
 import { UsersSettings } from './UsersSettings';
-import type { AllowedRoot, AuthUser, Project } from '../lib/types';
+import type { AgyModelsState, CodexCatalogModel } from './UnifiedModelMenu';
+import type { AllowedRoot, AuthUser, DefaultModelPref, Project } from '../lib/types';
 
 const sections = [
   { id: 'accounts', label: 'Accounts', description: 'Your workspace profile and the provider accounts used by this server.', icon: UserRound, admin: false },
@@ -218,8 +219,205 @@ function AgyAccount() {
   </section>;
 }
 
-export function WorkspaceSettings({ user, roots, projects = [], initialTab = 'accounts', onCodexChange, onSkillsChanged }: {
-  user: AuthUser; roots: AllowedRoot[]; projects?: Project[]; initialTab?: SettingsTab; onCodexChange: (state: CodexAccountState) => void; onSkillsChanged?: () => void;
+function DefaultModelCard({
+  admin,
+  codexConnected,
+  agyCatalog,
+  defaultModel,
+  onDefaultModelChange,
+}: {
+  admin: boolean;
+  codexConnected: boolean;
+  agyCatalog?: AgyModelsState;
+  defaultModel: DefaultModelPref | null;
+  onDefaultModelChange: (next: DefaultModelPref | null) => void;
+}) {
+  const [agyModels, setAgyModels] = useState<AgyModelsState | undefined>(agyCatalog);
+  const [codexModels, setCodexModels] = useState<CodexCatalogModel[]>([]);
+  const [provider, setProvider] = useState<'acp' | 'codex'>(() => (defaultModel?.provider === 'codex' && admin ? 'codex' : 'acp'));
+  const [modelId, setModelId] = useState(() => defaultModel?.modelId ?? '');
+  const [reasoningId, setReasoningId] = useState(() => defaultModel?.reasoningId ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (agyCatalog?.options.length) setAgyModels(agyCatalog);
+  }, [agyCatalog]);
+
+  useEffect(() => {
+    let active = true;
+    void api<{ models: AgyModelsState | null }>('/api/agy/models', { cache: 'no-store' })
+      .then((res) => { if (active && res.models?.options.length) setAgyModels(res.models); })
+      .catch(() => {});
+    if (admin && codexConnected) {
+      void api<{ connected: boolean; models: CodexCatalogModel[] }>('/api/codex/models', { cache: 'no-store' })
+        .then((res) => { if (active && res.connected) setCodexModels(res.models); })
+        .catch(() => {});
+    } else {
+      setCodexModels([]);
+    }
+    return () => { active = false; };
+  }, [admin, codexConnected]);
+
+  const activeOptions = provider === 'codex'
+    ? codexModels.map((m) => ({ id: m.id, name: m.name }))
+    : (agyModels?.options ?? []).map((m) => ({ id: m.id, name: m.name }));
+
+  const reasoningOptions = provider === 'codex'
+    ? (codexModels.find((m) => m.id === modelId)?.efforts ?? [])
+    : (agyModels?.reasoning?.options ?? []);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const trimmedModel = modelId.trim();
+    if (!trimmedModel || busy) return;
+    setBusy(true); setError(''); setNotice('');
+    const modelName = activeOptions.find((m) => m.id === trimmedModel)?.name ?? trimmedModel;
+    const reasonName = reasoningOptions.find((r) => r.id === reasoningId)?.name;
+    const label = reasonName ? `${modelName} (${reasonName})` : modelName;
+    try {
+      const res = await api<{ defaultModel: DefaultModelPref | null }>('/api/auth/preferences', {
+        method: 'PUT',
+        body: JSON.stringify({
+          defaultModel: {
+            provider,
+            modelId: trimmedModel,
+            reasoningId: reasoningId || null,
+            label,
+          },
+        }),
+      });
+      onDefaultModelChange(res.defaultModel);
+      setNotice(`Default model saved: ${provider === 'codex' ? 'Codex' : 'Antigravity'} · ${label}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save default model.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reset() {
+    if (busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const res = await api<{ defaultModel: DefaultModelPref | null }>('/api/auth/preferences', {
+        method: 'PUT',
+        body: JSON.stringify({ defaultModel: null }),
+      });
+      onDefaultModelChange(res.defaultModel);
+      setProvider('acp');
+      setModelId('');
+      setReasoningId('');
+      setNotice('Reset to CLI default model.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not reset default model.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="settings-card" aria-labelledby="default-model-heading">
+      <header className="settings-card-heading"><Cpu size={17} /><h3 id="default-model-heading">Default model</h3></header>
+      <p>Automatically applied when starting a new conversation, opening a project, or resetting a session.</p>
+      <p className="settings-status" role="status">
+        {defaultModel
+          ? `${defaultModel.provider === 'codex' ? 'Codex' : 'Antigravity'} · ${defaultModel.label ?? defaultModel.modelId}`
+          : 'Using CLI default'}
+      </p>
+      {error && <p className="chat-error" role="alert">{error}</p>}
+      {notice && <p className="settings-positive" role="status">{notice}</p>}
+      <form className="settings-form users-form" onSubmit={(e) => void save(e)}>
+        {admin && codexConnected && (
+          <label>
+            Provider
+            <div className="users-select-wrap">
+              <select
+                value={provider}
+                disabled={busy}
+                onChange={(e) => {
+                  const next = e.target.value as 'acp' | 'codex';
+                  setProvider(next);
+                  setModelId('');
+                  setReasoningId('');
+                }}
+              >
+                <option value="acp">Google · Antigravity</option>
+                <option value="codex">OpenAI · Codex</option>
+              </select>
+              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+            </div>
+          </label>
+        )}
+
+        <label>
+          Model
+          {activeOptions.length > 0 ? (
+            <div className="users-select-wrap">
+              <select
+                value={modelId}
+                disabled={busy}
+                onChange={(e) => {
+                  setModelId(e.target.value);
+                  setReasoningId('');
+                }}
+                required
+              >
+                <option value="">Select a model…</option>
+                {activeOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>{opt.name}</option>
+                ))}
+                {modelId && !activeOptions.some((o) => o.id === modelId) && (
+                  <option value={modelId}>{modelId}</option>
+                )}
+              </select>
+              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+            </div>
+          ) : (
+            <input
+              type="text"
+              placeholder={provider === 'codex' ? 'e.g. gpt-5-codex' : 'Open a chat once to load list, or enter model ID'}
+              value={modelId}
+              onChange={(e) => setModelId(e.target.value)}
+              disabled={busy}
+              required
+            />
+          )}
+        </label>
+
+        {reasoningOptions.length > 0 && (
+          <label>
+            Reasoning effort
+            <div className="users-select-wrap">
+              <select value={reasoningId} onChange={(e) => setReasoningId(e.target.value)} disabled={busy}>
+                <option value="">Model default</option>
+                {reasoningOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>{opt.name}</option>
+                ))}
+              </select>
+              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+            </div>
+          </label>
+        )}
+
+        <div className="settings-actions">
+          <button type="submit" className="ui-button work-primary" disabled={busy || !modelId.trim()}>
+            <Check size={14} /> {busy ? 'Saving…' : 'Save default'}
+          </button>
+          {defaultModel && (
+            <button type="button" className="ui-button settings-secondary" disabled={busy} onClick={() => void reset()}>
+              <RotateCcw size={14} /> Reset
+            </button>
+          )}
+        </div>
+      </form>
+    </section>
+  );
+}
+
+export function WorkspaceSettings({ user, roots, projects = [], codexConnected = false, agyCatalog, defaultModel = null, onDefaultModelChange, initialTab = 'accounts', onCodexChange, onSkillsChanged }: {
+  user: AuthUser; roots: AllowedRoot[]; projects?: Project[]; codexConnected?: boolean; agyCatalog?: AgyModelsState; defaultModel?: DefaultModelPref | null; onDefaultModelChange?: (next: DefaultModelPref | null) => void; initialTab?: SettingsTab; onCodexChange: (state: CodexAccountState) => void; onSkillsChanged?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const admin = user.role === 'admin';
@@ -237,6 +435,13 @@ export function WorkspaceSettings({ user, roots, projects = [], initialTab = 'ac
           <dl className="settings-profile"><div><dt>Signed in as</dt><dd>{user.username}</dd></div><div><dt>Role</dt><dd>{admin ? 'Administrator' : 'Scoped user'}</dd></div></dl>
           <PasswordDisclosure user={user} />
         </section>
+        <DefaultModelCard
+          admin={admin}
+          codexConnected={codexConnected}
+          agyCatalog={agyCatalog}
+          defaultModel={defaultModel}
+          onDefaultModelChange={(next) => onDefaultModelChange?.(next)}
+        />
         {admin && <><AgyAccount /><CodexAccount onChange={onCodexChange} /></>}
       </>}
       {active.id === 'users' && admin && <UsersSettings currentUser={user} projects={projects} />}

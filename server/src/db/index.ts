@@ -172,6 +172,9 @@ function runMigrations(db: Database.Database): void {
   if (!userCols.some((c) => c.name === 'agy_profile_id')) {
     db.exec('ALTER TABLE users ADD COLUMN agy_profile_id TEXT');
   }
+  if (!userCols.some((c) => c.name === 'default_model_json')) {
+    db.exec('ALTER TABLE users ADD COLUMN default_model_json TEXT');
+  }
 }
 
 export function closeDb(): void {

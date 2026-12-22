@@ -9,6 +9,7 @@ import { acpManager } from './acp-bridge.js';
 import { connectedKey, deleteCodexSession, getCodexLiveStatus } from '../codex/provider.js';
 import { deriveSessionTitle, isDefaultSessionTitle } from './session-title.js';
 import { clearSessionHandoff, markSessionHandoff } from './session-handoff.js';
+import { getUserAgyProfileId } from './agy-profiles.js';
 
 const SwitchProviderSchema = z.object({
   mode: z.enum(['acp', 'codex']),
@@ -20,6 +21,12 @@ const CreateSessionSchema = z.object({
 });
 
 export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/agy/models', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const profileId = getUserAgyProfileId(req.authUser!.id);
+    return { models: acpManager.getCachedModels(profileId) };
+  });
+
   app.get('/api/projects/:id/sessions', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const project = getProjectById(id);
