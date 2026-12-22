@@ -9,7 +9,7 @@ import {
 } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import { acpManager, type AcpEvent, type PromptAttachment } from './acp-bridge.js';
-import { PtySession } from './pty-manager.js';
+import { ptyManager, type PtySession } from './pty-manager.js';
 import { findCodexSession } from '../codex/provider.js';
 import { getDb } from '../db/index.js';
 import { resolveSkillAttachments } from '../skills/routes.js';
@@ -57,7 +57,6 @@ function parseAttachments(raw: unknown): PromptAttachment[] {
 export function attachWebSocketServer(app: FastifyInstance): () => void {
   const acpWss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   const ptyWss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
-  const activePtys = new Set<PtySession>();
 
   app.server.on('upgrade', (req, socket, head) => {
     if (!checkWsOrigin(req)) {
@@ -81,7 +80,7 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
       });
     } else if (url.pathname === '/ws/pty') {
       ptyWss.handleUpgrade(req, socket, head, (ws) => {
-        handlePtySocket(ws, url, user.id, req.socket.remoteAddress || null, activePtys);
+        handlePtySocket(ws, url, user.id, req.socket.remoteAddress || null);
       });
     } else {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
@@ -90,10 +89,7 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
   });
 
   return () => {
-    for (const ptySession of activePtys) {
-      ptySession.kill();
-    }
-    activePtys.clear();
+    ptyManager.stopAll();
     acpManager.stopAll();
     acpWss.close();
     ptyWss.close();
@@ -205,11 +201,11 @@ function handlePtySocket(
   url: URL,
   userId: string,
   ip: string | null,
-  activePtys: Set<PtySession>,
 ): void {
   const projectId = url.searchParams.get('projectId');
   const cols = Number(url.searchParams.get('cols') || 80);
   const rows = Number(url.searchParams.get('rows') || 24);
+  const restart = url.searchParams.get('restart') === '1';
 
   if (!projectId) {
     ws.send(JSON.stringify({ type: 'error', message: 'projectId is required' }));
@@ -225,8 +221,16 @@ function handlePtySocket(
   }
 
   let ptySession: PtySession;
+  let reattached: boolean;
   try {
-    ptySession = new PtySession(project.root_path, cols, rows);
+    ({ session: ptySession, reattached } = ptyManager.getOrCreate(
+      userId,
+      projectId,
+      project.root_path,
+      cols,
+      rows,
+      restart,
+    ));
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Failed to spawn terminal';
     ws.send(JSON.stringify({ type: 'error', message: msg }));
@@ -234,22 +238,29 @@ function handlePtySocket(
     return;
   }
 
-  activePtys.add(ptySession);
-  logAudit(userId, 'pty.open', project.root_path, ip);
+  if (!reattached) {
+    logAudit(userId, 'pty.open', project.root_path, ip);
+  } else {
+    const scrollback = ptySession.getScrollback();
+    if (scrollback && ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify({ type: 'data', data: scrollback }));
+    }
+  }
 
-  ptySession.on('data', (data: string) => {
+  const onData = (data: string) => {
     if (ws.readyState === ws.OPEN) {
       ws.send(JSON.stringify({ type: 'data', data }));
     }
-  });
-
-  ptySession.on('exit', (code: number) => {
+  };
+  const onExit = (code: number) => {
     if (ws.readyState === ws.OPEN) {
       ws.send(JSON.stringify({ type: 'exit', code }));
       ws.close();
     }
-    activePtys.delete(ptySession);
-  });
+  };
+
+  ptySession.on('data', onData);
+  ptySession.on('exit', onExit);
 
   ws.on('message', (raw) => {
     try {
@@ -269,8 +280,9 @@ function handlePtySocket(
     }
   });
 
+  // Detach only; keep the PTY running in the background across project/tab switches.
   ws.on('close', () => {
-    ptySession.kill();
-    activePtys.delete(ptySession);
+    ptySession.off('data', onData);
+    ptySession.off('exit', onExit);
   });
 }

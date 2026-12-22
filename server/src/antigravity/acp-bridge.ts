@@ -767,6 +767,10 @@ class AcpManager {
     return runtime;
   }
 
+  getLiveStatus(sessionId: string): string | null {
+    return this.runtimes.get(sessionId)?.getStatus() ?? null;
+  }
+
   stopSession(sessionId: string): void {
     const rt = this.runtimes.get(sessionId);
     if (rt) {

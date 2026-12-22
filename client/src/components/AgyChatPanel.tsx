@@ -263,6 +263,15 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   }, [project.id]);
 
   useEffect(() => {
+    if (!historyOpen) return;
+    let active = true;
+    void api<{ sessions: AgentSession[] }>(`/api/projects/${project.id}/sessions`, { cache: 'no-store' })
+      .then(data => { if (active) setSessions(data.sessions); })
+      .catch(() => { /* Keep existing list on transient error. */ });
+    return () => { active = false; };
+  }, [historyOpen, project.id]);
+
+  useEffect(() => {
     if (restoringSession.current) return;
     onSessionChangeRef.current?.(session?.id ?? null);
   }, [session?.id]);
@@ -389,10 +398,19 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
       try {
         const { type, payload: p = {} } = JSON.parse(event.data);
         switch (type) {
-          case 'status':
-            setRunning(p.status === 'running');
+          case 'status': {
+            const isRunning = p.status === 'running';
+            setRunning(isRunning);
+            setSessions(previous => {
+              const exists = previous.some(item => item.id === session.id);
+              const nextStatus = isRunning ? 'running' : 'idle';
+              if (exists) return previous.map(item => item.id === session.id ? { ...item, status: nextStatus } : item);
+              if (isRunning) return [{ ...session, status: nextStatus, updated_at: Date.now() }, ...previous];
+              return previous;
+            });
             if (p.fromQueue) void refresh(true);
             break;
+          }
           case 'models': {
             const nextModels: AgyModelsState = {
               options: Array.isArray(p.options) ? p.options : [],
@@ -456,6 +474,7 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
           case 'permission_request': setPermissions(prev => [...prev.filter(item => item.rpcId !== p.rpcId), p]); break;
           case 'turn_complete':
             setRunning(false); setPermissions([]); setNextModelLabel(''); sending.current = false; void refresh(true);
+            setSessions(previous => previous.map(item => item.id === session.id ? { ...item, status: 'idle', updated_at: Date.now() } : item));
             notifyFilesChanged(true);
             if (canViewQuota && session.mode !== 'codex') setQuotaRevision(value => value + 1);
             break;
@@ -467,11 +486,14 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   }, [session?.id, reconnect, canViewQuota]);
 
   const selectedProvider: Provider = (session?.mode ?? mode) === 'codex' ? 'codex' : 'acp';
-  const canStartNew = !busy && !running && !changing && !sending.current && !(session && link === 'connecting');
+  // Never block switching or starting a new conversation while the current one runs in the background.
+  const canStartNew = !busy;
+  const runningBgCount = sessions.filter(item => item.status === 'running' && item.id !== session?.id).length;
 
   function startDraft(next: Provider, keepPrompt = false) {
-    if (!canStartNew || sending.current) return;
+    if (busy) return;
     queued.current = null;
+    sending.current = false;
     setMode(next);
     setSession(undefined);
     setError('');
@@ -711,7 +733,7 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
     <header className="chat-header">
       <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {isCodex ? 'Codex' : 'Antigravity'}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
-        <button type="button" className="ui-button" aria-label="Conversation history" aria-expanded={historyOpen} aria-controls={historyOpen ? 'conversation-history' : undefined} onClick={onToggleHistory}><History size={16} /><span className="chat-action-label">History</span></button>
+        <button type="button" className="ui-button" aria-label="Conversation history" aria-expanded={historyOpen} aria-controls={historyOpen ? 'conversation-history' : undefined} onClick={onToggleHistory}><History size={16} /><span className="chat-action-label">History</span>{runningBgCount > 0 && <span className="history-bg-badge" title={`${runningBgCount} running in background`}>{runningBgCount}</span>}</button>
         <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { setProviderNotice(''); startDraft(selectedProvider); input.current?.focus(); }} disabled={!canStartNew}><Plus size={17} /><span className="chat-action-label">New</span></button>
       </div>
     </header>
@@ -722,7 +744,13 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
       </div></header>
       <div className="chat-history">
         {!sessions.length && <p>No conversations with messages for this project yet.</p>}
-        {sessions.map(item => <button type="button" key={item.id} className="history-item" aria-current={item.id === session?.id} disabled={!canStartNew} onClick={() => { setError(''); setProviderNotice(''); setSession(item); onCloseHistory(); }}><span>{item.title}</span><small>{new Date(item.updated_at).toLocaleDateString()}</small></button>)}
+        {sessions.map(item => {
+          const itemRunning = item.id === session?.id ? running : item.status === 'running';
+          return <button type="button" key={item.id} className="history-item" aria-current={item.id === session?.id} disabled={!canStartNew} onClick={() => { setError(''); setProviderNotice(''); setMode(item.mode === 'codex' ? 'codex' : 'acp'); setSession(item); onCloseHistory(); }}>
+            <span className="history-item-title">{itemRunning && <span className="history-running-dot" aria-label="Running" title="Working in background" />}{item.title}</span>
+            <small>{itemRunning ? 'Working' : new Date(item.updated_at).toLocaleDateString()}</small>
+          </button>;
+        })}
       </div>
     </>, historyTarget)}
     <div className="chat-scroll" ref={scroll} onScroll={e => { const el = e.currentTarget; keepBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72; }}>

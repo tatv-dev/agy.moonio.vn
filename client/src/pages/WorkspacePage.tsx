@@ -78,6 +78,8 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('accounts');
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalProject, setTerminalProject] = useState<string | null>(null);
+  const lastSessionByProject = useRef(new Map<string, string>());
+  const terminalOpenByProject = useRef(new Set<string>());
   const [tabs, setTabs] = useState<OpenTab[]>([]);
   const [searchTarget, setSearchTarget] = useState<(SearchLocation & { path: string }) | null>(null);
   const [imagePreview, setImagePreview] = useState<{ projectId: string; path: string } | null>(null);
@@ -184,7 +186,10 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     setCenter('chat');
     setRight(prev => prev === 'chat' || prev === 'history' || prev === 'services' || prev === 'tasks' ? null : prev);
     setTaskCount(null);
-    setTerminalOpen(false); setTerminalProject(null); setTabs([]); setActiveTab(null); setDiff(null); setSearchTarget(null);
+    const shouldOpenTerminal = Boolean(projectId && terminalOpenByProject.current.has(projectId));
+    setTerminalOpen(shouldOpenTerminal);
+    setTerminalProject(shouldOpenTerminal ? projectId : null);
+    setTabs([]); setActiveTab(null); setDiff(null); setSearchTarget(null);
     setImagePreview(null);
     setConfirmation(null);
     saving.current = null; setSavingPath(undefined);
@@ -235,9 +240,12 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
 
   function selectProject(project: Project) {
     const select = () => {
+      if (project.id !== projectId && projectId && sessionId) {
+        lastSessionByProject.current.set(projectId, sessionId);
+      }
       scope.current = project.id;
       setProjects(prev => prev.some(item => item.id === project.id) ? prev : [project, ...prev]);
-      if (project.id !== projectId) setSessionId('');
+      if (project.id !== projectId) setSessionId(lastSessionByProject.current.get(project.id) ?? '');
       setProjectId(project.id);
       setCompactView('chat');
     };
@@ -260,10 +268,12 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
 
   function openTerminal() {
     if (!activeProject) return;
+    terminalOpenByProject.current.add(activeProject.id);
     setTerminalProject(activeProject.id); setTerminalOpen(true); setCompactView('terminal');
   }
 
   function closeTerminal() {
+    if (activeProject) terminalOpenByProject.current.delete(activeProject.id);
     setTerminalOpen(false);
     setCompactView(prev => prev === 'terminal' ? center : prev);
   }
@@ -408,7 +418,14 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
       <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
-          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={next => setSessionId(next ?? '')} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={toggleHistory} onCloseHistory={closeHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={() => showSettings('skills')} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
+          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={next => {
+            const val = next ?? '';
+            setSessionId(val);
+            if (activeProject) {
+              if (val) lastSessionByProject.current.set(activeProject.id, val);
+              else lastSessionByProject.current.delete(activeProject.id);
+            }
+          }} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={toggleHistory} onCloseHistory={closeHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={() => showSettings('skills')} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} searchTarget={searchTarget} onSearchTargetRevealed={setSearchTarget} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}

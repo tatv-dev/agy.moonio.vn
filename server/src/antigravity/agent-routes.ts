@@ -5,7 +5,7 @@ import { getDb } from '../db/index.js';
 import { requireAuth } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import { acpManager } from './acp-bridge.js';
-import { connectedKey, deleteCodexSession } from '../codex/provider.js';
+import { connectedKey, deleteCodexSession, getCodexLiveStatus } from '../codex/provider.js';
 
 const CreateSessionSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
@@ -19,15 +19,34 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     if (!project) return reply.code(404).send({ error: 'Project not found' });
 
     const db = getDb();
-    const sessions = db
+    const rows = db
       .prepare(
-        `SELECT s.id, s.project_id, s.title, s.mode, s.status, s.created_at, s.updated_at
+        `SELECT s.id, s.project_id, s.title, s.mode, s.status, s.created_at, s.updated_at,
+                EXISTS (SELECT 1 FROM agent_messages m WHERE m.agent_session_id = s.id) AS has_messages
          FROM agent_sessions s
          WHERE s.project_id = ? AND s.user_id = ?
-           AND EXISTS (SELECT 1 FROM agent_messages m WHERE m.agent_session_id = s.id)
          ORDER BY s.updated_at DESC`,
       )
-      .all(id, req.authUser!.id);
+      .all(id, req.authUser!.id) as Array<{
+        id: string;
+        project_id: string;
+        title: string;
+        mode: string;
+        status: string;
+        created_at: number;
+        updated_at: number;
+        has_messages: number;
+      }>;
+    const sessions = rows
+      .map(({ has_messages, ...s }) => {
+        const liveStatus = s.mode === 'codex'
+          ? getCodexLiveStatus(s.id)
+          : acpManager.getLiveStatus(s.id);
+        const status = liveStatus ?? (s.status === 'running' ? 'idle' : s.status);
+        return { ...s, status, has_messages };
+      })
+      .filter((s) => s.has_messages || s.status === 'running')
+      .map(({ has_messages: _hm, ...s }) => s);
     return { sessions };
   });
 

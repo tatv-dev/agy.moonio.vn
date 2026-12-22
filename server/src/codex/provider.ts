@@ -20,6 +20,10 @@ const runtimes = new Map<string, CodexSession>();
 
 function clearLogin() { if (login) clearTimeout(login.timer); login = undefined; }
 function resetProfile() { getDb().prepare('DELETE FROM codex_profile').run(); }
+export function getCodexLiveStatus(sessionId: string): string | null {
+  return runtimes.get(sessionId)?.getStatus() ?? null;
+}
+
 export function stopCodex() { clearLogin(); process?.stop(); }
 
 async function rpc() {

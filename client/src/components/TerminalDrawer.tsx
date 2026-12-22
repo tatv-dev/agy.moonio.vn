@@ -45,9 +45,10 @@ export function TerminalDrawer({ project, theme }: TerminalDrawerProps) {
     termRef.current = term;
     fitRef.current = fit;
 
+    const restartParam = reconnectSeq > 0 ? '&restart=1' : '';
     const ws = new WebSocket(
       buildWsUrl(
-        `/ws/pty?projectId=${encodeURIComponent(project.id)}&cols=${term.cols}&rows=${term.rows}`,
+        `/ws/pty?projectId=${encodeURIComponent(project.id)}&cols=${term.cols}&rows=${term.rows}${restartParam}`,
       ),
     );
     wsRef.current = ws;
@@ -172,7 +173,7 @@ export function TerminalDrawer({ project, theme }: TerminalDrawerProps) {
             onClick={() => setReconnectSeq((s) => s + 1)}
             className="p-1 border cursor-pointer"
             style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
-            title="Reconnect"
+            title="Restart shell"
           >
             <RotateCw size={11} />
           </button>
