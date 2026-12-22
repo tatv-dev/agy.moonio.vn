@@ -9,4 +9,4 @@ data/*.db-shm
 data/codex-profile/
 *.log
 .DS_Store
-.agents/*
+.agents/
