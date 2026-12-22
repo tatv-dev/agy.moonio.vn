@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, ChevronRight, Folder, FolderOpen } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Folder, FolderOpen, FolderPlus } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Project } from '../lib/types';
 
@@ -9,6 +9,8 @@ export function ProjectImport({ mode, onAdded, onCancel }: { mode: 'new' | 'open
   const isNew = mode === 'new';
   const [folder, setFolder] = useState<FolderView>();
   const [name, setName] = useState('');
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [folderName, setFolderName] = useState('');
   const [folderBusy, setFolderBusy] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -16,6 +18,7 @@ export function ProjectImport({ mode, onAdded, onCancel }: { mode: 'new' | 'open
 
   async function browse(target?: string, signal?: AbortSignal) {
     setFolderBusy(true); setError('');
+    setCreatingFolder(false); setFolderName('');
     try {
       const next = await api<FolderView>(`/api/projects/browse${target ? `?path=${encodeURIComponent(target)}` : ''}`, { signal });
       if (signal?.aborted) return;
@@ -27,9 +30,23 @@ export function ProjectImport({ mode, onAdded, onCancel }: { mode: 'new' | 'open
 
   useEffect(() => { const request = new AbortController(); void browse(undefined, request.signal); return () => request.abort(); }, []);
 
+  async function createFolder() {
+    if (busy || !folder?.selectable || !folder.currentPath || !folderName.trim()) return;
+    setError(''); setSaving(true);
+    try {
+      const result = await api<{ path: string }>('/api/projects/new-folder', {
+        method: 'POST',
+        body: JSON.stringify({ parentPath: folder.currentPath, name: folderName.trim(), registerProject: false }),
+      });
+      await browse(result.path);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create the folder.');
+    } finally { setSaving(false); }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !folder?.selectable || !folder.currentPath || !name.trim()) return;
+    if (busy || creatingFolder || !folder?.selectable || !folder.currentPath || !name.trim()) return;
     setError(''); setSaving(true);
     try {
       const payload = isNew ? { parentPath: folder.currentPath, name: name.trim() } : { rootPath: folder.currentPath, name: name.trim() };
@@ -40,18 +57,35 @@ export function ProjectImport({ mode, onAdded, onCancel }: { mode: 'new' | 'open
   }
 
   return <form className="explorer-open" onSubmit={submit} aria-label={isNew ? 'Create project folder' : 'Open server folder'}>
-    <div className="explorer-open-heading"><FolderOpen size={16} /><strong>{isNew ? 'New project' : 'Open a folder'}</strong><button className="ui-button" type="button" onClick={onCancel} disabled={saving}>Cancel</button></div>
+    <div className="explorer-open-heading">
+      <FolderOpen size={16} /><strong>{isNew ? 'New project' : 'Open a folder'}</strong>
+      {!isNew && <button className="ui-button" type="button" aria-label="Create folder" title={folder?.selectable ? 'Create folder here' : 'Open an allowed parent folder first'} disabled={busy || !folder?.selectable || creatingFolder} onClick={() => { setError(''); setCreatingFolder(true); }}><FolderPlus size={16} aria-hidden="true" /></button>}
+      <button className="ui-button" type="button" onClick={onCancel} disabled={saving}>Cancel</button>
+    </div>
     {isNew && <p className="explorer-empty">Choose where to create the new project folder.</p>}
     <div className="explorer-location" title={folder?.currentPath ?? undefined}>
       {folder?.currentPath && <button type="button" className="ui-button" disabled={busy} aria-label={folder.parentPath ? 'Parent folder' : 'Back to allowed folders'} onClick={() => void browse(folder.parentPath ?? undefined)}><ArrowLeft size={15} /></button>}
       <span>{folder?.currentPath ?? 'Allowed server folders'}</span>
     </div>
+    {creatingFolder && <div className="explorer-open">
+      <label className="explorer-field">New folder name<input autoFocus value={folderName} maxLength={80} disabled={busy} onChange={(event) => setFolderName(event.target.value)} onKeyDown={(event) => {
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        void createFolder();
+      }} /></label>
+      <div className="explorer-open-heading">
+        <button type="button" className="work-primary" disabled={busy || !folderName.trim()} onClick={() => void createFolder()}>{saving ? 'Creating…' : 'Create folder'}</button>
+        <button type="button" className="ui-button" disabled={busy} onClick={() => { setCreatingFolder(false); setFolderName(''); setError(''); }}>Cancel creation</button>
+      </div>
+    </div>}
     <div className="explorer-folder-list" aria-busy={folderBusy}>
       {folderBusy ? <p role="status">Loading folders…</p> : folder?.entries.length ? folder.entries.map(entry => <button key={entry.path} type="button" disabled={saving} onClick={() => void browse(entry.path)} title={entry.path}><Folder size={15} /><span>{entry.name}</span><ChevronRight size={13} /></button>) : folder && <p>{folder.currentPath ? 'No subfolders here.' : 'No allowed folders are configured on the server.'}</p>}
     </div>
     {error && <p className="ide-inline-error" role="alert">{error}</p>}
     {error && !folder && <button type="button" className="ui-button" onClick={() => void browse()}>Retry</button>}
-    {folder?.selectable && <label className="explorer-field">{isNew ? 'Project and folder name' : 'Project name'}<input value={name} onChange={event => setName(event.target.value)} required disabled={busy} maxLength={80} /></label>}
-    <button type="submit" className="work-primary" disabled={busy || !folder?.selectable || !name.trim()}>{isNew ? (saving ? 'Creating…' : 'Create project') : (saving ? 'Opening…' : 'Open this folder')}</button>
+    {!creatingFolder && <>
+      {folder?.selectable && <label className="explorer-field">{isNew ? 'Project and folder name' : 'Project name'}<input value={name} onChange={event => setName(event.target.value)} required disabled={busy} maxLength={80} /></label>}
+      <button type="submit" className="work-primary" disabled={busy || !folder?.selectable || !name.trim()}>{isNew ? (saving ? 'Creating…' : 'Create project') : (saving ? 'Opening…' : 'Open this folder')}</button>
+    </>}
   </form>;
 }

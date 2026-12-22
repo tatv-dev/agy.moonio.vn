@@ -53,6 +53,7 @@ const CreateProjectSchema = z.object({
 const NewProjectFolderSchema = z.object({
   parentPath: z.string().min(1).max(1024),
   name: z.string().trim().min(1).max(80),
+  registerProject: z.boolean().default(true),
 }).strict();
 
 const PREVIEW_IMAGE_MIMES: Record<string, string> = {
@@ -268,8 +269,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.post('/api/projects/new-folder', { preHandler: requireAdmin }, async (req, reply) => {
     const parsed = NewProjectFolderSchema.safeParse(req.body);
-    if (!parsed.success) return reply.code(400).send({ error: 'Choose a parent folder and enter a project name.' });
-    const { name, parentPath } = parsed.data;
+    if (!parsed.success) return reply.code(400).send({ error: 'Choose a parent folder and enter a folder name.' });
+    const { name, parentPath, registerProject } = parsed.data;
     // Only one portable directory name, never a path or a hidden system folder.
     if (/^[.]|[.]$|[<>:"/\\|?*\x00-\x1f\x7f]/u.test(name) || /^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:\s*\.|$)/iu.test(name)) {
       return reply.code(400).send({ error: 'Enter a single folder name without slashes, reserved names, or leading/trailing dots.' });
@@ -292,6 +293,10 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     }
     try {
       const verifiedRoot = requireProjectParent(root);
+      if (!registerProject) {
+        logAudit(req.authUser!.id, 'projects.mkdir', verifiedRoot, req.ip);
+        return reply.code(201).send({ path: verifiedRoot });
+      }
       const project = db.transaction(() => {
         const id = crypto.randomUUID();
         const now = Date.now();
@@ -301,7 +306,8 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
       })();
       return reply.code(201).send({ project });
     } catch (err) {
-      req.log.error({ err }, 'Could not register new project folder');
+      req.log.error({ err }, 'Could not finalize new folder');
+      if (!registerProject) return reply.code(500).send({ error: 'The folder was created but could not be opened. Refresh the folder list to retry.' });
       // Keep the folder; automatic deletion could remove data added by another process.
       return reply.code(500).send({ error: 'The folder was created but could not be registered. Use Open a folder to retry.' });
     }

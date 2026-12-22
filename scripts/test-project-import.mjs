@@ -84,7 +84,7 @@ try {
     await registerProjectRoutes(app);
     const url = '/api/projects/new-folder';
     const headers = { cookie: 'agy_session=roots-admin-session-test' };
-    const post = (parentPath, name) => app.inject({ method: 'POST', url, headers, payload: { parentPath, name } });
+    const post = (parentPath, name, options) => app.inject({ method: 'POST', url, headers, payload: { parentPath, name, ...options } });
     assert.equal((await app.inject({ method: 'POST', url, payload: { parentPath: root, name: 'Anonymous' } })).statusCode, 401);
     for (const parent of [other, alias, unavailable]) assert.equal((await post(parent, 'Forbidden')).statusCode, 403);
     for (const invalid of ['../escape', 'nested/folder', 'nested\\folder', '.git', 'NUL.txt']) assert.equal((await post(root, invalid)).statusCode, 400);
@@ -100,6 +100,18 @@ try {
     assert.ok(listed.json().projects.some(entry => entry.id === added.id));
     const tree = await app.inject({ url: `/api/projects/${added.id}/tree`, headers });
     assert.deepEqual(tree.json().entries, []);
+
+    const folderOnly = { registerProject: false };
+    assert.equal((await post(alias, 'Folder only', folderOnly)).statusCode, 403);
+    assert.equal((await post(root, '../escape', folderOnly)).statusCode, 400);
+    const folder = await post(root, 'Folder only', folderOnly);
+    assert.equal(folder.statusCode, 201, folder.body);
+    const folderPath = path.join(root, 'Folder only');
+    assert.deepEqual(folder.json(), { path: folderPath });
+    assert.deepEqual(fs.readdirSync(folderPath), []);
+    assert.ok(browseProjectFolders(root).entries.some((entry) => entry.path === folderPath));
+    assert.equal(getDb().prepare('SELECT 1 FROM projects WHERE root_path = ?').get(folderPath), undefined);
+    assert.equal((await post(root, 'Folder only', folderOnly)).statusCode, 409);
   });
 
   await test('empty allowlist grants no folders; invalid paths stop startup', () => {
