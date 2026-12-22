@@ -13,6 +13,7 @@ import {
   getAgyProfileEnv,
   getAgyRouting,
   listAgyProfiles,
+  renameAgyProfile,
   setActiveAgyProfile,
   setAgyRoutingFallback,
   setProjectsAgyProfile,
@@ -261,6 +262,26 @@ export async function registerAgyAuthRoutes(app: FastifyInstance): Promise<void>
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not create profile';
       return reply.code(400).send({ error: msg });
+    }
+  });
+
+  app.patch('/api/agy/profiles/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = CreateProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Profile name must be 1–64 characters' });
+    }
+    try {
+      const profile = renameAgyProfile(id, parsed.data.name);
+      logAudit(req.authUser!.id, 'agy.profile_rename', `${profile.name} (${profile.id})`, req.ip);
+      return {
+        profile,
+        activeProfileId: getActiveAgyProfileId(),
+        profiles: listAgyProfiles(),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not rename profile';
+      return reply.code(msg === 'AGY profile not found' ? 404 : 400).send({ error: msg });
     }
   });
 

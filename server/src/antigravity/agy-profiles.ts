@@ -94,6 +94,34 @@ export function createAgyProfile(rawName: string): AgyProfileRecord {
   return { id, name, isSystem: false, isActive: false, createdAt: now };
 }
 
+export function renameAgyProfile(profileId: string, rawName: string): AgyProfileRecord {
+  if (profileId === DEFAULT_AGY_PROFILE_ID) {
+    throw new Error('Cannot rename the default system profile');
+  }
+  const name = rawName.trim();
+  if (!name || name.length > 64) {
+    throw new Error('Profile name must be 1–64 characters');
+  }
+  const db = getDb();
+  const existing = db
+    .prepare('SELECT id, is_default, created_at FROM agy_profiles WHERE id = ?')
+    .get(profileId) as { id: string; is_default: number; created_at: number } | undefined;
+  if (!existing) {
+    throw new Error('AGY profile not found');
+  }
+  if (db.prepare('SELECT 1 FROM agy_profiles WHERE lower(name) = lower(?) AND id != ?').get(name, profileId)) {
+    throw new Error('A profile with this name already exists');
+  }
+  db.prepare('UPDATE agy_profiles SET name = ?, updated_at = ? WHERE id = ?').run(name, Date.now(), profileId);
+  return {
+    id: existing.id,
+    name,
+    isSystem: false,
+    isActive: existing.is_default === 1,
+    createdAt: existing.created_at,
+  };
+}
+
 export function setActiveAgyProfile(profileId: string): string {
   if (!agyProfileExists(profileId)) {
     throw new Error('AGY profile not found');

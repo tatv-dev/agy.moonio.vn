@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, ChevronDown, Cpu, ExternalLink, FolderLock, Gauge, LogIn, Plus, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users } from 'lucide-react';
+import { Check, ChevronDown, Cpu, ExternalLink, FolderLock, Gauge, LogIn, Pencil, Plus, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
@@ -47,6 +47,8 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
   const [routingNotice, setRoutingNotice] = useState('');
   const [routingBusy, setRoutingBusy] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
+  const [editingProfileName, setEditingProfileName] = useState('');
   const [quotaByProfile, setQuotaByProfile] = useState<Record<string, string>>({});
   const [quotaChecking, setQuotaChecking] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -170,6 +172,25 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
     finally { setBusy(false); }
   }
 
+  async function renameProfile(e: FormEvent, id: string) {
+    e.preventDefault();
+    const name = editingProfileName.trim();
+    if (!name || busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const res = await api<{ profiles: AgyProfile[] }>(`/api/agy/profiles/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name }),
+      });
+      setProfiles(res.profiles);
+      setEditingProfileId(null);
+      setEditingProfileName('');
+      setNotice(`Renamed profile to "${name}".`);
+      onRoutingChanged?.();
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not rename profile.'); }
+    finally { setBusy(false); }
+  }
+
   async function removeProfile(id: string, name: string) {
     if (busy) return;
     setBusy(true); setError(''); setNotice('');
@@ -226,24 +247,49 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
       {profiles.map(p => (
         <li key={p.id} className="agy-profile-item">
           <div className="settings-card-toolbar">
-            <div>
-              <strong>{p.name}</strong>
-              {p.isActive && <span className="settings-status agy-profile-badge" data-tone="positive">Active default</span>}
-            </div>
-            <div className="agy-profile-actions">
-              <button type="button" className="ui-button settings-secondary" disabled={busy || p.isActive} aria-label={`Use ${p.name} as workspace default`} title={p.isActive ? 'Already the workspace default' : 'Set as workspace default'} onClick={() => void activateProfile(p.id, p.name)}>
-                <Check size={15} aria-hidden="true" />
-              </button>
-              <button type="button" className="ui-button settings-secondary" disabled={busy || pending} aria-label={`Sign in to ${p.name}`} title="Sign in" onClick={() => void act('start', p.id)}>
-                <LogIn size={15} aria-hidden="true" />
-              </button>
-              <button type="button" className="ui-button settings-secondary" disabled={busy || quotaChecking !== null} aria-busy={quotaChecking === p.id} aria-label={`Check sign-in and quota for ${p.name}`} title="Check sign-in and quota" onClick={() => void checkProfileQuota(p.id)}>
-                <Gauge size={15} aria-hidden="true" />
-              </button>
-              <button type="button" className="ui-button settings-danger" disabled={busy || p.isSystem} aria-label={`Delete profile ${p.name}`} title={p.isSystem ? 'The server default profile cannot be deleted' : 'Delete profile'} onClick={() => void removeProfile(p.id, p.name)}>
-                <Trash2 size={15} aria-hidden="true" />
-              </button>
-            </div>
+            {editingProfileId === p.id ? (
+              <form className="agy-profile-rename" onSubmit={(e) => void renameProfile(e, p.id)}>
+                <input
+                  type="text"
+                  value={editingProfileName}
+                  onChange={e => setEditingProfileName(e.target.value)}
+                  maxLength={64}
+                  disabled={busy}
+                  autoFocus
+                  aria-label={`New name for ${p.name}`}
+                />
+                <button type="submit" className="ui-button settings-secondary" disabled={busy || !editingProfileName.trim()} aria-label="Save profile name" title="Save">
+                  <Check size={15} aria-hidden="true" />
+                </button>
+                <button type="button" className="ui-button settings-secondary" disabled={busy} aria-label="Cancel rename" title="Cancel" onClick={() => { setEditingProfileId(null); setEditingProfileName(''); }}>
+                  <X size={15} aria-hidden="true" />
+                </button>
+              </form>
+            ) : (
+              <>
+                <div>
+                  <strong>{p.name}</strong>
+                  {p.isActive && <span className="settings-status agy-profile-badge" data-tone="positive">Active default</span>}
+                </div>
+                <div className="agy-profile-actions">
+                  <button type="button" className="ui-button settings-secondary" disabled={busy || p.isActive} aria-label={`Use ${p.name} as workspace default`} title={p.isActive ? 'Already the workspace default' : 'Set as workspace default'} onClick={() => void activateProfile(p.id, p.name)}>
+                    <Check size={15} aria-hidden="true" />
+                  </button>
+                  <button type="button" className="ui-button settings-secondary" disabled={busy || pending} aria-label={`Sign in to ${p.name}`} title="Sign in" onClick={() => void act('start', p.id)}>
+                    <LogIn size={15} aria-hidden="true" />
+                  </button>
+                  <button type="button" className="ui-button settings-secondary" disabled={busy || quotaChecking !== null} aria-busy={quotaChecking === p.id} aria-label={`Check sign-in and quota for ${p.name}`} title="Check sign-in and quota" onClick={() => void checkProfileQuota(p.id)}>
+                    <Gauge size={15} aria-hidden="true" />
+                  </button>
+                  <button type="button" className="ui-button settings-secondary" disabled={busy || p.isSystem} aria-label={`Rename profile ${p.name}`} title={p.isSystem ? 'The server default profile cannot be renamed' : 'Rename profile'} onClick={() => { setEditingProfileId(p.id); setEditingProfileName(p.name); }}>
+                    <Pencil size={15} aria-hidden="true" />
+                  </button>
+                  <button type="button" className="ui-button settings-danger" disabled={busy || p.isSystem} aria-label={`Delete profile ${p.name}`} title={p.isSystem ? 'The server default profile cannot be deleted' : 'Delete profile'} onClick={() => void removeProfile(p.id, p.name)}>
+                    <Trash2 size={15} aria-hidden="true" />
+                  </button>
+                </div>
+              </>
+            )}
           </div>
           {quotaByProfile[p.id] && <small className="agy-profile-quota">{quotaByProfile[p.id]}</small>}
         </li>
