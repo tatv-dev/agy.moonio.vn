@@ -241,7 +241,6 @@ function AgyAccount({ projects }: { projects: Project[] }) {
 
     <fieldset className="settings-form agy-routing" disabled={busy || !routing}>
       <legend>Project account routing</legend>
-      <p>A project assignment takes priority for everyone with access to that project. Changes apply when an AGY session starts; running sessions are not switched.</p>
       {routingError && <p className="chat-error" role="alert">{routingError}</p>}
       <label>
         For projects without an assigned profile
