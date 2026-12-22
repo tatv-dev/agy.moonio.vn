@@ -419,7 +419,9 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .projects-panel-list { display: grid; gap: 2px; }
 .projects-panel > .explorer-label { padding: 4px 4px 0; }
 .users-form { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
-.users-form select { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: normal; }
+.users-select-wrap { position: relative; display: flex; align-items: center; }
+.users-form select { width: 100%; appearance: none; -webkit-appearance: none; padding: 6px 32px 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: normal; cursor: pointer; }
+.users-select-icon { position: absolute; right: 10px; color: var(--muted); pointer-events: none; }
 .users-project-picker { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 0; }
 .users-project-picker legend { padding: 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .users-project-checks { display: grid; gap: 6px; max-height: 220px; overflow: auto; }

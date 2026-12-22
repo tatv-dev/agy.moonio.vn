@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import { Check, Eye, EyeOff, FolderLock, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Check, ChevronDown, Eye, EyeOff, FolderLock, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import type { AuthUser, Project } from '../lib/types';
 
@@ -357,10 +357,13 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
             </label>
             <label>
               Role
-              <select value={role} onChange={(e) => setRole(e.target.value as 'viewer' | 'admin')} disabled={busy}>
-                <option value="viewer">Scoped user (assigned folders only)</option>
-                <option value="admin">Administrator (all folders & settings)</option>
-              </select>
+              <div className="users-select-wrap">
+                <select value={role} onChange={(e) => setRole(e.target.value as 'viewer' | 'admin')} disabled={busy}>
+                  <option value="viewer">Scoped user (assigned folders only)</option>
+                  <option value="admin">Administrator (all folders & settings)</option>
+                </select>
+                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+              </div>
             </label>
 
             {role === 'viewer' && (
@@ -444,10 +447,13 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                         <>
                           <label>
                             Role
-                            <select value={editRole} onChange={(e) => setEditRole(e.target.value as 'viewer' | 'admin')} disabled={busy}>
-                              <option value="viewer">Scoped user (assigned folders only)</option>
-                              <option value="admin">Administrator (all folders & settings)</option>
-                            </select>
+                            <div className="users-select-wrap">
+                              <select value={editRole} onChange={(e) => setEditRole(e.target.value as 'viewer' | 'admin')} disabled={busy}>
+                                <option value="viewer">Scoped user (assigned folders only)</option>
+                                <option value="admin">Administrator (all folders & settings)</option>
+                              </select>
+                              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+                            </div>
                           </label>
                           <label className="users-project-check">
                             <input
