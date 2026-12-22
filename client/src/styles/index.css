@@ -448,6 +448,10 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .users-project-check small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .users-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
 .users-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+.users-row-actions .users-icon-action { inline-size: 34px; padding-inline: 0; }
+.agy-routing { min-inline-size: 0; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+.agy-routing legend { padding-inline: 5px; font-weight: 650; }
+.agy-routing select { width: 100%; min-width: 0; min-height: 36px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: normal; }
 .users-active-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .users-active-switch-track { display: inline-flex; align-items: center; flex: none; width: 30px; height: 16px; padding: 2px; box-sizing: border-box; border: 1px solid var(--muted); border-radius: 999px; background: var(--surface-2); color: var(--muted); }
 .users-active-switch-track::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }

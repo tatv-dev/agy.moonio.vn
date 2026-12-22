@@ -4,14 +4,18 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { logAudit, requireAdmin } from '../auth/session.js';
+import { getProjectById } from '../projects/routes.js';
 import {
   agyProfileExists,
   createAgyProfile,
   deleteAgyProfile,
   getActiveAgyProfileId,
   getAgyProfileEnv,
+  getAgyRouting,
   listAgyProfiles,
   setActiveAgyProfile,
+  setAgyRoutingFallback,
+  setProjectAgyProfile,
 } from './agy-profiles.js';
 
 export type AgyAuthState = 'idle' | 'awaiting_auth' | 'completed' | 'failed';
@@ -201,6 +205,31 @@ export async function registerAgyAuthRoutes(app: FastifyInstance): Promise<void>
     };
   });
 
+  app.get('/api/agy/routing', { preHandler: requireAdmin }, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return getAgyRouting();
+  });
+
+  app.put('/api/agy/routing/fallback', { preHandler: requireAdmin }, async (req, reply) => {
+    const parsed = z.object({ fallback: z.enum(['user', 'workspace']) }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid AGY fallback' });
+    setAgyRoutingFallback(parsed.data.fallback);
+    logAudit(req.authUser!.id, 'agy.routing_fallback', parsed.data.fallback, req.ip);
+    return getAgyRouting();
+  });
+
+  app.put('/api/agy/routing/projects/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = z.object({ profileId: z.string().trim().min(1).max(64).nullable() }).safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid AGY profile assignment' });
+    if (!getProjectById(id)) return reply.code(404).send({ error: 'Project not found' });
+    const { profileId } = parsed.data;
+    if (profileId !== null && !agyProfileExists(profileId)) return reply.code(404).send({ error: 'AGY profile not found' });
+    setProjectAgyProfile(id, profileId);
+    logAudit(req.authUser!.id, 'agy.project_profile', `${id}: ${profileId ?? 'fallback'}`, req.ip);
+    return getAgyRouting();
+  });
+
   app.post('/api/agy/profiles', { preHandler: requireAdmin }, async (req, reply) => {
     const parsed = CreateProfileSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -241,7 +270,7 @@ export async function registerAgyAuthRoutes(app: FastifyInstance): Promise<void>
       }
       deleteAgyProfile(id);
       logAudit(req.authUser!.id, 'agy.profile_delete', id, req.ip);
-      return { activeProfileId: getActiveAgyProfileId(), profiles: listAgyProfiles() };
+      return { activeProfileId: getActiveAgyProfileId(), profiles: listAgyProfiles(), routing: getAgyRouting() };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not delete profile';
       return reply.code(400).send({ error: msg });

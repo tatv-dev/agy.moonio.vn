@@ -59,7 +59,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [roots, setRoots] = useState<AllowedRoot[]>([]);
   const [codex, setCodex] = useState<CodexAccountState>();
   const [defaultModel, setDefaultModel] = useState<DefaultModelPref | null>(() => user.defaultModel ?? null);
-  const [agyCatalog, setAgyCatalog] = useState<AgyModelsState>();
+  const [agyCatalogEntry, setAgyCatalogEntry] = useState<{ projectId?: string; models: AgyModelsState }>();
   const [quotaUsage, setQuotaUsage] = useState<AgyQuotaUsage>();
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,6 +103,10 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const tasksOpen = right === 'tasks' && Boolean(activeProject) && admin;
   const chatDocked = center === 'editor' && right === 'chat';
   const activeProjectId = activeProject?.id;
+  const agyCatalog = agyCatalogEntry?.projectId === activeProjectId ? agyCatalogEntry?.models : undefined;
+  const setAgyCatalog = useCallback((models: AgyModelsState) => {
+    setAgyCatalogEntry({ projectId: activeProjectId, models });
+  }, [activeProjectId]);
   const explorerGitStatus = gitSnapshot && gitSnapshot.projectId === activeProjectId ? gitSnapshot.status : null;
   const filesChanged = useCallback(() => setFilesRevision(value => value + 1), []);
 function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
@@ -150,11 +154,12 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
 
   useEffect(() => {
     let active = true;
-    void api<{ models: AgyModelsState | null }>('/api/agy/models', { cache: 'no-store' })
+    const url = activeProjectId ? `/api/agy/models?projectId=${encodeURIComponent(activeProjectId)}` : '/api/agy/models';
+    void api<{ models: AgyModelsState | null }>(url, { cache: 'no-store' })
       .then((res) => { if (active && res.models?.options.length) setAgyCatalog(res.models); })
       .catch(() => {});
     return () => { active = false; };
-  }, []);
+  }, [activeProjectId, setAgyCatalog]);
 
   useEffect(() => {
     const resize = () => setWidthLimit(maxSidebarWidth());

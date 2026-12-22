@@ -9,7 +9,7 @@ import { acpManager } from './acp-bridge.js';
 import { connectedKey, deleteCodexSession, getCodexLiveStatus } from '../codex/provider.js';
 import { deriveSessionTitle, isDefaultSessionTitle } from './session-title.js';
 import { clearSessionHandoff, markSessionHandoff } from './session-handoff.js';
-import { getUserAgyProfileId } from './agy-profiles.js';
+import { getProjectAgyProfileId } from './agy-profiles.js';
 
 const SwitchProviderSchema = z.object({
   mode: z.enum(['acp', 'codex']),
@@ -23,7 +23,12 @@ const CreateSessionSchema = z.object({
 export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/agy/models', { preHandler: requireAuth }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    const profileId = getUserAgyProfileId(req.authUser!.id);
+    const query = z.object({ projectId: z.string().min(1).optional() }).safeParse(req.query);
+    if (!query.success) return reply.code(400).send({ error: 'Invalid project ID' });
+    const { projectId } = query.data;
+    if (projectId && !canUserAccessProject(req.authUser!, projectId)) return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    if (projectId && !getProjectById(projectId)) return reply.code(404).send({ error: 'Project not found' });
+    const profileId = getProjectAgyProfileId(req.authUser!.id, projectId);
     return { models: acpManager.getCachedModels(profileId) };
   });
 

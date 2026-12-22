@@ -433,8 +433,9 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'You cannot delete your own account' });
     }
     const db = getDb();
-    const target = db.prepare('SELECT id, username FROM users WHERE id = ?').get(id) as { id: string; username: string } | undefined;
+    const target = db.prepare('SELECT username, role FROM users WHERE id = ?').get(id) as { username: string; role: string } | undefined;
     if (!target) return reply.code(404).send({ error: 'User not found' });
+    if (target.role === 'admin') return reply.code(400).send({ error: 'Administrator accounts cannot be deleted' });
 
     db.prepare('DELETE FROM users WHERE id = ?').run(id);
     logAudit(req.authUser!.id, 'auth.user_delete', target.username, req.ip);

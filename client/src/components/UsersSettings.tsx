@@ -320,7 +320,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   }
 
   async function handleDelete(u: ManagedUser) {
-    if (busy || u.id === currentUser.id) return;
+    if (busy || u.id === currentUser.id || u.role === 'admin') return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -477,14 +477,14 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                         Active
                       </button>
                       {!isEditing && (
-                        <button type="button" className="ui-button settings-secondary" aria-label={`Edit ${u.username}`} disabled={busy} onClick={() => startEdit(u)}>
-                          <Pencil size={13} /> Edit
-                        </button>
-                      )}
-                      {!isEditing && !isSelf && (
-                        <button type="button" className="ui-button settings-danger" aria-label={`Delete ${u.username}`} disabled={busy} onClick={() => void handleDelete(u)}>
-                          <Trash2 size={13} />
-                        </button>
+                        <>
+                          <button type="button" className="ui-button settings-secondary users-icon-action" aria-label={`Edit ${u.username}`} title={`Edit ${u.username}`} disabled={busy} onClick={() => startEdit(u)}>
+                            <Pencil size={15} aria-hidden="true" />
+                          </button>
+                          <button type="button" className="ui-button settings-danger users-icon-action" aria-label={`Delete ${u.username}`} title={u.role === 'admin' ? 'Administrator accounts cannot be deleted' : `Delete ${u.username}`} disabled={busy || isSelf || u.role === 'admin'} onClick={() => void handleDelete(u)}>
+                            <Trash2 size={15} aria-hidden="true" />
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>

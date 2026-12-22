@@ -29,6 +29,9 @@ await test('scoped user can only access assigned project folders and admin can m
   const { registerAuthRoutes } = await import('../server/dist/auth/routes.js');
   const { registerProjectRoutes } = await import('../server/dist/projects/routes.js');
   const { registerAgentRoutes } = await import('../server/dist/antigravity/agent-routes.js');
+  const { registerAgyAuthRoutes } = await import('../server/dist/antigravity/auth-helper.js');
+  const { acpManager } = await import('../server/dist/antigravity/acp-bridge.js');
+  const { getProjectAgyProfileId } = await import('../server/dist/antigravity/agy-profiles.js');
   const { registerCodexRoutes } = await import('../server/dist/codex/routes.js');
 
   const app = Fastify();
@@ -51,6 +54,7 @@ await test('scoped user can only access assigned project folders and admin can m
     await registerAuthRoutes(app);
     await registerProjectRoutes(app);
     await registerAgentRoutes(app);
+    await registerAgyAuthRoutes(app);
     registerCodexRoutes(app);
 
     const asAdmin = (method, url, payload) => app.inject({
@@ -113,6 +117,40 @@ await test('scoped user can only access assigned project folders and admin can m
     assert.equal((await asDev('POST', '/api/projects/proj-a/sessions', { mode: 'codex' })).statusCode, 403);
     assert.deepEqual((await asDev('GET', '/api/roots')).json().roots, []);
 
+    // Project routing is admin-only and takes priority over either fallback mode.
+    const routingUrl = '/api/agy/routing/projects/proj-a';
+    const madeProfile = await asAdmin('POST', '/api/agy/profiles', { name: 'Project account' });
+    assert.equal(madeProfile.statusCode, 201, madeProfile.body);
+    const profileId = madeProfile.json().profile.id;
+    assert.equal((await asAdmin('GET', '/api/agy/routing')).json().fallback, 'user');
+    assert.equal((await asDev('PUT', routingUrl, { profileId })).statusCode, 403);
+    assert.equal((await asDev('GET', '/api/agy/models?projectId=proj-b')).statusCode, 403);
+    assert.equal((await asAdmin('PUT', routingUrl, { profileId: 'no-such-profile' })).statusCode, 404);
+    assert.equal((await asAdmin('PUT', '/api/agy/routing/projects/missing', { profileId })).statusCode, 404);
+    assert.equal((await asAdmin('PUT', `/api/admin/users/${devUser.id}`, { agyProfileId: profileId })).statusCode, 200);
+    assert.equal(getProjectAgyProfileId(devUser.id, 'proj-a'), profileId);
+    assert.equal((await asAdmin('PUT', '/api/agy/routing/fallback', { fallback: 'workspace' })).statusCode, 200);
+    assert.equal(getProjectAgyProfileId(devUser.id, 'proj-a'), 'default');
+    const assignment = await asAdmin('PUT', routingUrl, { profileId });
+    assert.equal(assignment.statusCode, 200, assignment.body);
+    assert.deepEqual(assignment.json().assignments, [{ projectId: 'proj-a', profileId }]);
+    assert.equal(getProjectAgyProfileId(devUser.id, 'proj-a'), profileId);
+    const createAgySession = async () => {
+      const response = await asDev('POST', '/api/projects/proj-a/sessions', { mode: 'acp' });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json().session.id;
+    };
+    const assignedSession = await createAgySession();
+    assert.equal(acpManager.getOrCreate(assignedSession, devUser.id)?.profileId, profileId);
+    assert.equal((await asAdmin('PUT', routingUrl, { profileId: null })).json().assignments.length, 0);
+    assert.equal(acpManager.getOrCreate(assignedSession, devUser.id)?.profileId, profileId);
+    assert.equal(acpManager.getOrCreate(await createAgySession(), devUser.id)?.profileId, 'default');
+    assert.equal((await asAdmin('PUT', routingUrl, { profileId })).statusCode, 200);
+    const deletedProfile = await asAdmin('DELETE', `/api/agy/profiles/${profileId}`);
+    assert.equal(deletedProfile.statusCode, 200, deletedProfile.body);
+    assert.deepEqual(deletedProfile.json().routing.assignments, []);
+    assert.equal(getProjectAgyProfileId(devUser.id, 'proj-a'), 'default');
+
     // 4. Admin updates permissions using allowedPaths (including a folder not yet registered in projects)
     const projCDir = path.join(rootDir, 'gamma');
     fs.mkdirSync(projCDir, { recursive: true });
@@ -161,8 +199,13 @@ await test('scoped user can only access assigned project folders and admin can m
     // 7. Admin cannot deactivate their own account
     const selfDisable = await asAdmin('PUT', '/api/admin/users/admin-1', { isActive: false });
     assert.equal(selfDisable.statusCode, 400, selfDisable.body);
+    const secondAdmin = await asAdmin('POST', '/api/admin/users', { username: 'admin2', password: 'Admin2Password!', role: 'admin' });
+    assert.equal(secondAdmin.statusCode, 201, secondAdmin.body);
+    const deleteAdmin = await asAdmin('DELETE', `/api/admin/users/${secondAdmin.json().user.id}`);
+    assert.equal(deleteAdmin.statusCode, 400, deleteAdmin.body);
     assert.equal((await asAdmin('GET', '/api/admin/users')).statusCode, 200);
   } finally {
+    acpManager.stopAll();
     await app.close();
     closeDb();
     fs.rmSync(tmp, { recursive: true, force: true });

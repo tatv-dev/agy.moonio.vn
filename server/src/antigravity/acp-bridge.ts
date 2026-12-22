@@ -8,7 +8,7 @@ import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { parseModels, type ModelState } from './acp-models.js';
 import { maybeAutoTitleSession, updateSessionTitle } from './session-title.js';
 import { consumeSessionHandoff } from './session-handoff.js';
-import { getAgyProfileEnv, getUserAgyProfileId } from './agy-profiles.js';
+import { getAgyProfileEnv, getProjectAgyProfileId } from './agy-profiles.js';
 
 export type AgentMode = 'acp' | 'headless';
 export type ExecutionMode = 'review' | 'turbo';
@@ -677,6 +677,7 @@ class AcpSessionRuntime extends EventEmitter {
 
   private async runHeadlessPrompt(promptText: string): Promise<void> {
     const validRoot = assertPathInAllowedRoots(this.projectRoot);
+    const env = getAgyProfileEnv(this.profileId);
     this.updateDbStatus('running');
 
     const proc = spawn(
@@ -684,7 +685,7 @@ class AcpSessionRuntime extends EventEmitter {
       ['-p', promptText, '--output-format', 'stream-json'],
       {
         cwd: validRoot,
-        env: getAgyProfileEnv(this.profileId),
+        env,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       },
@@ -773,24 +774,24 @@ class AcpManager {
     const db = getDb();
     const row = db
       .prepare(
-        `SELECT s.id, s.mode, p.root_path
+        `SELECT s.id, s.mode, s.project_id, p.root_path
          FROM agent_sessions s
          JOIN projects p ON p.id = s.project_id
          WHERE s.id = ? AND s.user_id = ? AND s.mode IN ('acp', 'headless')`,
       )
-      .get(sessionId, userId) as { id: string; mode: AgentMode; root_path: string } | undefined;
+      .get(sessionId, userId) as { id: string; mode: AgentMode; project_id: string; root_path: string } | undefined;
 
     if (!row) return null;
     const existing = this.runtimes.get(sessionId);
     if (existing) return existing;
-    const profileId = getUserAgyProfileId(userId);
+    const profileId = getProjectAgyProfileId(userId, row.project_id);
     const runtime = new AcpSessionRuntime(row.id, row.root_path, row.mode, profileId);
     this.runtimes.set(sessionId, runtime);
     return runtime;
   }
 
   getCachedModels(profileId: string): ModelState | null {
-    return cachedAgyModelsByProfile.get(profileId) ?? cachedAgyModelsByProfile.values().next().value ?? null;
+    return cachedAgyModelsByProfile.get(profileId) ?? null;
   }
 
   getLiveStatus(sessionId: string): string | null {

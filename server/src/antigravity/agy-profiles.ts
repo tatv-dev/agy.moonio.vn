@@ -120,6 +120,7 @@ export function deleteAgyProfile(profileId: string): void {
   }
   db.transaction(() => {
     db.prepare('UPDATE users SET agy_profile_id = NULL WHERE agy_profile_id = ?').run(profileId);
+    db.prepare('DELETE FROM agy_project_profiles WHERE profile_id = ?').run(profileId);
     db.prepare('DELETE FROM agy_profiles WHERE id = ?').run(profileId);
   })();
   try {
@@ -138,8 +139,45 @@ export function getUserAgyProfileId(userId: string): string {
   return getActiveAgyProfileId();
 }
 
+export type AgyRoutingFallback = 'user' | 'workspace';
+
+function getAgyRoutingFallback(): AgyRoutingFallback {
+  const row = getDb().prepare('SELECT fallback FROM agy_routing_settings WHERE id = 1').get() as
+    { fallback: AgyRoutingFallback } | undefined;
+  return row?.fallback ?? 'user';
+}
+
+export function getAgyRouting() {
+  const assignments = getDb().prepare('SELECT project_id AS projectId, profile_id AS profileId FROM agy_project_profiles')
+    .all() as Array<{ projectId: string; profileId: string }>;
+  return { fallback: getAgyRoutingFallback(), assignments };
+}
+
+export function setAgyRoutingFallback(fallback: AgyRoutingFallback): void {
+  getDb().prepare('INSERT INTO agy_routing_settings (id, fallback) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET fallback = excluded.fallback').run(fallback);
+}
+
+export function setProjectAgyProfile(projectId: string, profileId: string | null): void {
+  const db = getDb();
+  if (profileId === null) {
+    db.prepare('DELETE FROM agy_project_profiles WHERE project_id = ?').run(projectId);
+  } else {
+    db.prepare('INSERT INTO agy_project_profiles (project_id, profile_id) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET profile_id = excluded.profile_id').run(projectId, profileId);
+  }
+}
+
+export function getProjectAgyProfileId(userId: string, projectId?: string): string {
+  if (projectId) {
+    const row = getDb().prepare('SELECT profile_id FROM agy_project_profiles WHERE project_id = ?').get(projectId) as
+      { profile_id: string } | undefined;
+    if (row && agyProfileExists(row.profile_id)) return row.profile_id;
+  }
+  return getAgyRoutingFallback() === 'user' ? getUserAgyProfileId(userId) : getActiveAgyProfileId();
+}
+
 export function getAgyProfileEnv(profileId?: string | null): NodeJS.ProcessEnv {
-  const resolvedId = profileId && agyProfileExists(profileId) ? profileId : getActiveAgyProfileId();
+  const resolvedId = profileId ?? getActiveAgyProfileId();
+  if (!agyProfileExists(resolvedId)) throw new Error('The selected AGY profile no longer exists. Start a new session.');
   if (resolvedId === DEFAULT_AGY_PROFILE_ID) {
     return { ...process.env };
   }

@@ -99,6 +99,16 @@ function runMigrations(db: Database.Database): void {
       updated_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS agy_project_profiles (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      profile_id TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS agy_routing_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      fallback TEXT NOT NULL CHECK (fallback IN ('user', 'workspace'))
+    );
+
     CREATE TABLE IF NOT EXISTS agent_sessions (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
