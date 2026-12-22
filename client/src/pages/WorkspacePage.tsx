@@ -101,8 +101,18 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const activeProjectId = activeProject?.id;
   const explorerGitStatus = gitSnapshot && gitSnapshot.projectId === activeProjectId ? gitSnapshot.status : null;
   const filesChanged = useCallback(() => setFilesRevision(value => value + 1), []);
+function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
+  if (a.isRepo !== b.isRepo || a.branch !== b.branch || a.ahead !== b.ahead || a.behind !== b.behind || a.files.length !== b.files.length) return false;
+  for (let i = 0; i < a.files.length; i++) {
+    const x = a.files[i], y = b.files[i];
+    if (x.path !== y.path || x.indexStatus !== y.indexStatus || x.workTreeStatus !== y.workTreeStatus || x.staged !== y.staged || x.unstaged !== y.unstaged || x.untracked !== y.untracked) return false;
+  }
+  return true;
+}
+
   const onGitStatusChange = useCallback((id: string, next: GitStatusResult) => {
-    if (scope.current === id) setGitSnapshot({ projectId: id, status: next });
+    if (scope.current !== id) return;
+    setGitSnapshot(prev => (prev && prev.projectId === id && gitStatusEqual(prev.status, next) ? prev : { projectId: id, status: next }));
   }, []);
 
   // While the source-control pane is open it supplies status updates, including actions.
@@ -231,7 +241,28 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     confirmTrigger.current = null;
   }
 
-  function openProjects() { setLeft(true); setCompactView('explorer'); requestSidebar(v => v + 1); }
+  const handleSessionChange = useCallback((next: string | null) => {
+    const val = next ?? '';
+    setSessionId(val);
+    const id = scope.current;
+    if (id) {
+      if (val) lastSessionByProject.current.set(id, val);
+      else lastSessionByProject.current.delete(id);
+    }
+  }, []);
+  const handleOpenAccounts = useCallback(() => showSettings('accounts'), []);
+  const handleOpenSkills = useCallback(() => showSettings('skills'), []);
+  const centerRef = useRef(center);
+  centerRef.current = center;
+  const openProjects = useCallback(() => { setLeft(true); setCompactView('explorer'); requestSidebar(v => v + 1); }, []);
+  const handleCloseHistory = useCallback(() => {
+    setRight(prev => prev === 'history' ? (centerRef.current === 'editor' ? 'chat' : null) : prev);
+    setCompactView(prev => prev === 'history' ? 'chat' : prev);
+  }, []);
+  const handleToggleHistory = useCallback(() => {
+    setRight(prev => prev === 'history' ? (centerRef.current === 'editor' ? 'chat' : null) : 'history');
+    setCompactView(prev => prev === 'history' ? 'chat' : 'history');
+  }, []);
 
   function toggleGit() {
     setShowGit(value => !value);
@@ -276,16 +307,6 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     if (activeProject) terminalOpenByProject.current.delete(activeProject.id);
     setTerminalOpen(false);
     setCompactView(prev => prev === 'terminal' ? center : prev);
-  }
-
-  function closeHistory() {
-    setRight(center === 'editor' ? 'chat' : null);
-    setCompactView(prev => prev === 'history' ? 'chat' : prev);
-  }
-
-  function toggleHistory() {
-    if (historyOpen) closeHistory();
-    else { setRight('history'); setCompactView('history'); }
   }
 
   function closeServices() {
@@ -418,14 +439,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
       <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
-          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? () => showSettings('accounts') : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={next => {
-            const val = next ?? '';
-            setSessionId(val);
-            if (activeProject) {
-              if (val) lastSessionByProject.current.set(activeProject.id, val);
-              else lastSessionByProject.current.delete(activeProject.id);
-            }
-          }} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={toggleHistory} onCloseHistory={closeHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={() => showSettings('skills')} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
+          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? handleOpenAccounts : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={handleSessionChange} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={handleToggleHistory} onCloseHistory={handleCloseHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={handleOpenSkills} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} searchTarget={searchTarget} onSearchTargetRevealed={setSearchTarget} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}

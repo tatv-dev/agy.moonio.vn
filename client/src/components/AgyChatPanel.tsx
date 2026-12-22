@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import {
   ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, FileText, History,
   Paperclip, Pencil, Plus, RefreshCw, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Wrench, X, Zap,
@@ -90,7 +90,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage, onQuotaUsage, onOpenAccounts, codexConnected, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills }: {
+export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage, onQuotaUsage, onOpenAccounts, codexConnected, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills }: {
   project: Project;
   onOpenProjects: () => void;
   canViewQuota: boolean;
@@ -170,10 +170,39 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
     filesNotifyTimer.current = window.setTimeout(() => {
       filesNotifyTimer.current = null;
       onFilesChangedRef.current?.();
-    }, 450);
+    }, 2000);
   }, []);
   useEffect(() => () => {
     if (filesNotifyTimer.current !== null) window.clearTimeout(filesNotifyTimer.current);
+  }, []);
+  const handlePreviewFile = useCallback((path: string, title?: string) => {
+    setPreviewFile({ path, title });
+  }, []);
+  const streamBuf = useRef('');
+  const activityBuf = useRef('');
+  const flushTimer = useRef<number | null>(null);
+  const flushStream = useCallback(() => {
+    if (flushTimer.current !== null) {
+      window.clearTimeout(flushTimer.current);
+      flushTimer.current = null;
+    }
+    if (streamBuf.current) {
+      const chunk = streamBuf.current;
+      streamBuf.current = '';
+      setStream(prev => prev + chunk);
+    }
+    if (activityBuf.current) {
+      const chunk = activityBuf.current;
+      activityBuf.current = '';
+      setActivity(prev => (prev + chunk).slice(-16000));
+    }
+  }, []);
+  const scheduleFlush = useCallback(() => {
+    if (flushTimer.current !== null) return;
+    flushTimer.current = window.setTimeout(flushStream, 50);
+  }, [flushStream]);
+  useEffect(() => () => {
+    if (flushTimer.current !== null) window.clearTimeout(flushTimer.current);
   }, []);
   const sending = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -289,7 +318,11 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   useEffect(() => { void fetchCodexCatalog(); }, [fetchCodexCatalog]);
 
   useEffect(() => {
-    if (keepBottom.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+    if (!keepBottom.current || !scroll.current) return;
+    const frame = requestAnimationFrame(() => {
+      if (keepBottom.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+    });
+    return () => cancelAnimationFrame(frame);
   }, [messages, stream, activity, permissions, tools]);
 
   useEffect(() => {
@@ -324,6 +357,9 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   }
 
   useEffect(() => {
+    streamBuf.current = '';
+    activityBuf.current = '';
+    if (flushTimer.current !== null) { window.clearTimeout(flushTimer.current); flushTimer.current = null; }
     setMessages([]);
     setStream('');
     setActivity('');
@@ -460,6 +496,9 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
             }
             break;
           case 'turn_snapshot':
+            streamBuf.current = '';
+            activityBuf.current = '';
+            if (flushTimer.current !== null) { window.clearTimeout(flushTimer.current); flushTimer.current = null; }
             setStream(String(p.stream ?? ''));
             setActivity(String(p.thought ?? '').slice(-16000));
             if (p.tools && typeof p.tools === 'object') setTools(p.tools as Record<string, Record<string, unknown>>);
@@ -470,8 +509,14 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
           case 'queue_update':
             if (Array.isArray(p.items)) setQueue(p.items as QueueItem[]);
             break;
-          case 'message_chunk': setStream(prev => prev + String(p.text ?? '')); break;
-          case 'thought_chunk': setActivity(prev => (prev + String(p.text ?? '')).slice(-16000)); break;
+          case 'message_chunk':
+            streamBuf.current += String(p.text ?? '');
+            scheduleFlush();
+            break;
+          case 'thought_chunk':
+            activityBuf.current = (activityBuf.current + String(p.text ?? '')).slice(-16000);
+            scheduleFlush();
+            break;
           case 'tool_call': case 'tool_call_update': {
             const id = String(p.toolCallId ?? p.id ?? `tool-${Date.now()}-${Math.random()}`);
             setTools(prev => ({ ...prev, [id]: { ...prev[id], ...p } }));
@@ -480,12 +525,15 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
           }
           case 'permission_request': setPermissions(prev => [...prev.filter(item => item.rpcId !== p.rpcId), p]); break;
           case 'turn_complete':
+            flushStream();
             setRunning(false); setPermissions([]); setNextModelLabel(''); sending.current = false; void refresh(true);
             setSessions(previous => previous.map(item => item.id === session.id ? { ...item, status: 'idle', updated_at: Date.now() } : item));
             notifyFilesChanged(true);
             if (canViewQuota && session.mode !== 'codex') setQuotaRevision(value => value + 1);
             break;
-          case 'error': setError(String(p.message ?? 'Agent request failed.')); setRunning(false); setChanging(false); setPermissions([]); sending.current = false; void refresh(); break;
+          case 'error':
+            flushStream();
+            setError(String(p.message ?? 'Agent request failed.')); setRunning(false); setChanging(false); setPermissions([]); sending.current = false; void refresh(); break;
         }
       } catch { /* Ignore invalid events. */ }
     };
@@ -725,16 +773,22 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
     });
   }
 
-  const liveToolIds = new Set(Object.keys(tools));
-  const visibleMessages = liveToolIds.size
-    ? messages.filter(item => {
-        if (item.role !== 'tool') return true;
-        const id = String(item.content.toolCallId ?? item.content.id ?? '');
-        return !id || !liveToolIds.has(id);
-      })
-    : messages;
-  const groupedMessages = groupChatItems(visibleMessages);
-  const liveTools = Object.entries(tools).map(([id, content]) => ({ id, content }));
+  const groupedMessages = useMemo(() => {
+    const liveToolIds = new Set(Object.keys(tools));
+    const visibleMessages = liveToolIds.size
+      ? messages.filter(item => {
+          if (item.role !== 'tool') return true;
+          const id = String(item.content.toolCallId ?? item.content.id ?? '');
+          return !id || !liveToolIds.has(id);
+        })
+      : messages;
+    return groupChatItems(visibleMessages);
+  }, [messages, tools]);
+  const liveTools = useMemo(() => Object.entries(tools).map(([id, content]) => ({ id, content })), [tools]);
+  const streamMessage = useMemo<AgentMessage | null>(
+    () => (stream ? { id: 'stream', role: 'assistant', content: { text: stream }, createdAt: 0 } : null),
+    [stream],
+  );
 
   return <section className="chat-shell" aria-label="Agent conversation">
     <header className="chat-header">
@@ -765,10 +819,10 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
         {isEmpty && <div className="chat-welcome"><div className="chat-mark"><Bot size={26} /></div><h1>What are we building?</h1><p>Ask about your code, review changes, or plan your next step in <strong>{project.name}</strong>.</p><div className="chat-suggestions">{suggestions.map(text => <button type="button" key={text} onClick={() => { setPrompt(text); input.current?.focus(); }}>{text}</button>)}</div></div>}
         {groupedMessages.map(entry => entry.kind === 'tools'
           ? <ToolCallGroup key={entry.key} items={entry.items} />
-          : <Message key={entry.message.id} message={entry.message} providerName={isCodex ? 'Codex' : 'Antigravity'} projectId={project.id} onPreviewFile={(path, title) => setPreviewFile({ path, title })} />)}
+          : <Message key={entry.message.id} message={entry.message} providerName={isCodex ? 'Codex' : 'Antigravity'} projectId={project.id} onPreviewFile={handlePreviewFile} />)}
         {activity && <details className="chat-detail"><summary><ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" /><CircleHelp size={14} aria-hidden="true" /><span className="chat-detail-title">Agent activity</span></summary><pre>{activity}</pre></details>}
         {liveTools.length > 0 && <ToolCallGroup items={liveTools} live />}
-        {stream && <Message providerName={isCodex ? 'Codex' : 'Antigravity'} message={{ id: 'stream', role: 'assistant', content: { text: stream }, createdAt: 0 }} projectId={project.id} onPreviewFile={(path, title) => setPreviewFile({ path, title })} />}
+        {streamMessage && <Message providerName={isCodex ? 'Codex' : 'Antigravity'} message={streamMessage} projectId={project.id} onPreviewFile={handlePreviewFile} />}
         {running && !stream && <p className="chat-working" role="status">Agent is working…</p>}
         {permissions.map(item => <div key={item.rpcId} className="chat-permission"><strong><ShieldAlert size={16} /> Permission required</strong><p>{item.toolCall?.title ?? item.toolCall?.kind ?? 'The agent requested permission to use a tool.'}</p><div className="chat-permission-actions">{(item.options ?? []).map(option => <button type="button" key={option.optionId} className="ui-button" onClick={() => respond(item, option.optionId)}>{option.name}</button>)}<button type="button" className="ui-button" onClick={() => respond(item, null)}>Deny</button></div></div>)}
       </div>
@@ -1090,7 +1144,7 @@ export function AgyChatPanel({ project, onOpenProjects, canViewQuota, quotaUsage
   function respond(item: PermissionRequest, optionId: string | null) {
     if (send({ type: 'permission_response', rpcId: item.rpcId, optionId })) setPermissions(prev => prev.filter(p => p.rpcId !== item.rpcId));
   }
-}
+});
 
 type ToolItem = { id: string; content: Record<string, unknown> };
 type ChatEntry = { kind: 'message'; message: AgentMessage } | { kind: 'tools'; key: string; items: ToolItem[] };
@@ -1140,7 +1194,7 @@ function ToolCallRow({ item, nested = false }: { item: ToolItem; nested?: boolea
   </details>;
 }
 
-function ToolCallGroup({ items, live = false }: { items: ToolItem[]; live?: boolean }) {
+const ToolCallGroup = memo(function ToolCallGroup({ items, live = false }: { items: ToolItem[]; live?: boolean }) {
   if (items.length === 1) return <ToolCallRow item={items[0]} />;
   const activeItem = [...items].reverse().find(item => toolTone(toolStatus(item.content)) === 'active');
   const failedCount = items.filter(item => toolTone(toolStatus(item.content)) === 'error').length;
@@ -1166,7 +1220,7 @@ function ToolCallGroup({ items, live = false }: { items: ToolItem[]; live?: bool
       {items.map(item => <ToolCallRow key={item.id} item={item} nested />)}
     </div>
   </details>;
-}
+});
 
 function safeUrlTransform(url: string): string {
   const trimmed = url.trim();
@@ -1183,7 +1237,7 @@ function isLocalPreviewHref(href: string | undefined): href is string {
   return /^file:\/\//i.test(trimmed) || !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
 }
 
-function Message({
+const Message = memo(function Message({
   message,
   providerName = 'Antigravity',
   projectId,
@@ -1267,4 +1321,4 @@ function Message({
     )}
     {typeof message.content.thought === 'string' && message.content.thought && <details className="chat-detail"><summary><ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" /><CircleHelp size={13} aria-hidden="true" /><span className="chat-detail-title">Agent activity</span></summary><pre>{message.content.thought}</pre></details>}
   </article>;
-}
+});
