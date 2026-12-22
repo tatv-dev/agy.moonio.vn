@@ -15,6 +15,14 @@ import { UnifiedModelMenu, type AgyModelsState, type CodexCatalogModel } from '.
 import type { RequestConfirm } from './WorkspaceConfirm';
 import type { AgentMessage, AgentSession, ChatProvider as Provider, DefaultModelPref, LocalCatalogModel, PermissionRequest, Project } from '../lib/types';
 
+const CHAT_PAGE_SIZE = 40;
+type MessagePage = { messages: AgentMessage[]; olderCursor: string | null };
+function fetchMessagePage(sessionId: string, signal: AbortSignal, before?: string) {
+  const params = new URLSearchParams({ limit: String(CHAT_PAGE_SIZE) });
+  if (before) params.set('before', before);
+  return api<MessagePage>(`/api/sessions/${encodeURIComponent(sessionId)}/messages?${params}`, { signal, cache: 'no-store' });
+}
+
 type LinkState = 'connecting' | 'ready' | 'offline';
 function chatProvider(mode: AgentSession['mode']): Provider {
   return mode === 'headless' ? 'acp' : mode;
@@ -129,6 +137,11 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const [executionMode, setExecutionMode] = useState<ExecutionMode>(() => localStorage.getItem('agy-exec-mode') === 'turbo' ? 'turbo' : 'review');
   const [providerNotice, setProviderNotice] = useState('');
   const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [latestOlderCursor, setLatestOlderCursor] = useState<string | null>(null);
+  const [historyPage, setHistoryPage] = useState<(MessagePage & { cursors: string[] }) | null>(null);
+  const [pageLoading, setPageLoading] = useState(false);
+  const [pageError, setPageError] = useState('');
+  const pageRequest = useRef<AbortController | null>(null);
   const [tools, setTools] = useState<Record<string, Record<string, unknown>>>({});
   const [stream, setStream] = useState('');
   const [activity, setActivity] = useState('');
@@ -382,12 +395,12 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   }, [fetchLocalCatalog]);
 
   useEffect(() => {
-    if (!keepBottom.current || !scroll.current) return;
+    if (historyPage || !keepBottom.current || !scroll.current) return;
     const frame = requestAnimationFrame(() => {
       if (keepBottom.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
     });
     return () => cancelAnimationFrame(frame);
-  }, [messages, stream, activity, permissions, tools]);
+  }, [messages, stream, activity, permissions, tools, historyPage]);
 
   useEffect(() => {
     if (input.current) {
@@ -402,8 +415,51 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     return true;
   }
 
-  function publish(text: string, files: ClientAttachment[], ws: WebSocket) {
+  const showLatestMessages = useCallback(() => {
+    pageRequest.current?.abort();
+    pageRequest.current = null;
     keepBottom.current = true;
+    setHistoryPage(null);
+    setPageLoading(false);
+    setPageError('');
+  }, []);
+
+  useLayoutEffect(() => {
+    showLatestMessages();
+    setLatestOlderCursor(null);
+    return () => pageRequest.current?.abort();
+  }, [session?.id, showLatestMessages]);
+
+  // Navigate whole pages so reading deeper history never grows the mounted list.
+  async function openMessagePage(cursors: string[]) {
+    if (!session || pageRequest.current) return;
+    const before = cursors.at(-1);
+    if (!before) { showLatestMessages(); return; }
+    const request = new AbortController();
+    pageRequest.current = request;
+    setPageLoading(true);
+    setPageError('');
+    try {
+      const page = await fetchMessagePage(session.id, request.signal, before);
+      if (request.signal.aborted) return;
+      keepBottom.current = false;
+      setHistoryPage({ ...page, cursors });
+    } catch (err) {
+      if (!request.signal.aborted) setPageError(err instanceof Error ? err.message : 'Could not load messages.');
+    } finally {
+      if (pageRequest.current === request) {
+        pageRequest.current = null;
+        setPageLoading(false);
+      }
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = historyPage ? 0 : scroll.current.scrollHeight;
+  }, [historyPage, session?.id]);
+
+  function publish(text: string, files: ClientAttachment[], ws: WebSocket) {
+    showLatestMessages();
     const wireAttachments = files.map(({ name, mimeType, kind, data, size }) => ({ name, mimeType, kind, data, size }));
     ws.send(JSON.stringify({ type: 'prompt', text, ...(!isLocal ? { attachments: wireAttachments } : {}) }));
     setMessages(previous => [...previous, {
@@ -444,19 +500,22 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     keepBottom.current = true;
     if (!session) { setLink('offline'); return; }
     let active = true;
-    let request = 0;
+    let latestRequest: AbortController | undefined;
     async function refresh(clearTurn = false) {
-      const sequence = ++request;
+      latestRequest?.abort();
+      const request = new AbortController();
+      latestRequest = request;
       try {
-        const data = await api<{ messages: AgentMessage[] }>(`/api/sessions/${session!.id}/messages`);
-        if (!active || request !== sequence || (!clearTurn && (sending.current || queued.current?.id === session!.id))) return;
+        const data = await fetchMessagePage(session!.id, request.signal);
+        if (!active || request.signal.aborted || (!clearTurn && (sending.current || queued.current?.id === session!.id))) return;
         setMessages(data.messages);
+        setLatestOlderCursor(data.olderCursor);
         if (data.messages.length && session) {
           const updated = { ...session, updated_at: data.messages[data.messages.length - 1].createdAt };
           setSessions(previous => [updated, ...previous.filter(item => item.id !== updated.id)].sort((a, b) => b.updated_at - a.updated_at));
         }
         if (clearTurn) { setStream(''); setActivity(''); setTools({}); }
-      } catch (err) { if (active && request === sequence) setError(err instanceof Error ? err.message : 'Could not load conversation.'); }
+      } catch (err) { if (active && !request.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load conversation.'); }
     }
     void refresh();
     setLink('connecting');
@@ -585,7 +644,10 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
             if (session.mode === 'local') break;
             setActivity(String(p.thought ?? '').slice(-16000));
             if (p.tools && typeof p.tools === 'object') setTools(p.tools as Record<string, Record<string, unknown>>);
-            if (Array.isArray(p.permissions)) setPermissions(p.permissions as PermissionRequest[]);
+            if (Array.isArray(p.permissions)) {
+              if (p.permissions.length) showLatestMessages();
+              setPermissions(p.permissions as PermissionRequest[]);
+            }
             if (p.executionMode === 'review' || p.executionMode === 'turbo') setExecutionMode(p.executionMode);
             break;
           case 'queue_update':
@@ -608,7 +670,10 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
             break;
           }
           case 'permission_request':
-            if (session.mode !== 'local') setPermissions(prev => [...prev.filter(item => item.rpcId !== p.rpcId), p]);
+            if (session.mode !== 'local') {
+              showLatestMessages();
+              setPermissions(prev => [...prev.filter(item => item.rpcId !== p.rpcId), p]);
+            }
             break;
           case 'turn_complete':
             flushStream();
@@ -625,8 +690,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         }
       } catch { /* Ignore invalid events. */ }
     };
-    return () => { active = false; if (reconnectTimer !== null) window.clearTimeout(reconnectTimer); if (socket.current === ws) socket.current = null; ws.close(); };
-  }, [session?.id, session?.mode, session?.local_model_id, reconnect, canViewQuota]);
+    return () => { active = false; latestRequest?.abort(); if (reconnectTimer !== null) window.clearTimeout(reconnectTimer); if (socket.current === ws) socket.current = null; ws.close(); };
+  }, [session?.id, session?.mode, session?.local_model_id, reconnect, canViewQuota, showLatestMessages]);
 
   // Never block switching or starting a new conversation while the current one runs in the background.
   const canStartNew = !busy;
@@ -887,7 +952,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     }
   }
 
-  const isEmpty = !messages.length && !stream && !activity && !Object.keys(tools).length;
+  const olderCursor = historyPage ? historyPage.olderCursor : latestOlderCursor;
+  const isEmpty = !historyPage && !messages.length && !stream && !activity && !Object.keys(tools).length;
   const provider = session?.mode ?? mode;
   const isHeadless = provider === 'headless';
   const isCodex = selectedProvider === 'codex';
@@ -951,6 +1017,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   }
 
   const groupedMessages = useMemo(() => {
+    if (historyPage) return groupChatItems(historyPage.messages);
     const liveToolIds = new Set(Object.keys(tools));
     const visibleMessages = liveToolIds.size
       ? messages.filter(item => {
@@ -960,7 +1027,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         })
       : messages;
     return groupChatItems(visibleMessages);
-  }, [messages, tools]);
+  }, [messages, tools, historyPage]);
   const liveTools = useMemo(() => Object.entries(tools).map(([id, content]) => ({ id, content })), [tools]);
   const streamMessage = useMemo<AgentMessage | null>(
     () => (stream ? { id: 'stream', role: 'assistant', content: { text: stream }, createdAt: 0 } : null),
@@ -991,16 +1058,27 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         })}
       </div>
     </>, historyTarget)}
+    {(olderCursor || historyPage || pageLoading || pageError) && <nav className="chat-message-pages" aria-label="Chat message pages" aria-busy={pageLoading}>
+      <button type="button" className="ui-button" disabled={!olderCursor || pageLoading} onClick={() => {
+        if (olderCursor) void openMessagePage([...(historyPage?.cursors ?? []), olderCursor]);
+      }}>Older</button>
+      <span role="status">{pageLoading ? 'Loading…' : historyPage ? `Page ${historyPage.cursors.length + 1}` : 'Latest messages'}</span>
+      {historyPage && <>
+        <button type="button" className="ui-button" disabled={pageLoading} onClick={() => void openMessagePage(historyPage.cursors.slice(0, -1))}>Newer</button>
+        {historyPage.cursors.length > 1 && <button type="button" className="ui-button" onClick={showLatestMessages}>Latest</button>}
+      </>}
+      {pageError && <span role="alert">{pageError}</span>}
+    </nav>}
     <div className="chat-scroll" ref={scroll} onScroll={e => { const el = e.currentTarget; keepBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72; }}>
       <div className={`chat-canvas${isEmpty ? ' chat-canvas-empty' : ''}`}>
         {isEmpty && <div className="chat-welcome"><div className="chat-mark"><Bot size={26} /></div><h1>What are we building?</h1><p>Ask about your code, review changes, or plan your next step in <strong>{project.name}</strong>.</p><div className="chat-suggestions">{suggestions.map(text => <button type="button" key={text} onClick={() => { setPrompt(text); input.current?.focus(); }}>{text}</button>)}</div></div>}
         {groupedMessages.map(entry => entry.kind === 'tools'
           ? <ToolCallGroup key={entry.key} items={entry.items} />
           : <Message key={entry.message.id} message={entry.message} providerName={providerLabel(selectedProvider)} projectId={project.id} onPreviewFile={handlePreviewFile} />)}
-        {!isLocal && activity && <details className="chat-detail"><summary><ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" /><CircleHelp size={14} aria-hidden="true" /><span className="chat-detail-title">Agent activity</span></summary><pre>{activity}</pre></details>}
-        {!isLocal && liveTools.length > 0 && <ToolCallGroup items={liveTools} live />}
-        {streamMessage && <Message providerName={providerLabel(selectedProvider)} message={streamMessage} projectId={project.id} onPreviewFile={handlePreviewFile} />}
-        {running && !stream && <p className="chat-working" role="status">Agent is working…</p>}
+        {!historyPage && !isLocal && activity && <details className="chat-detail"><summary><ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" /><CircleHelp size={14} aria-hidden="true" /><span className="chat-detail-title">Agent activity</span></summary><pre>{activity}</pre></details>}
+        {!historyPage && !isLocal && liveTools.length > 0 && <ToolCallGroup items={liveTools} live />}
+        {!historyPage && streamMessage && <Message providerName={providerLabel(selectedProvider)} message={streamMessage} projectId={project.id} onPreviewFile={handlePreviewFile} />}
+        {!historyPage && running && !stream && <p className="chat-working" role="status">Agent is working…</p>}
         {!isLocal && permissions.map(item => <div key={item.rpcId} className="chat-permission"><strong><ShieldAlert size={16} /> Permission required</strong><p>{item.toolCall?.title ?? item.toolCall?.kind ?? 'The agent requested permission to use a tool.'}</p><div className="chat-permission-actions">{(item.options ?? []).map(option => <button type="button" key={option.optionId} className="ui-button" onClick={() => respond(item, option.optionId)}>{option.name}</button>)}<button type="button" className="ui-button" onClick={() => respond(item, null)}>Deny</button></div></div>)}
       </div>
     </div>

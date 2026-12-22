@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 
-await test('history lists only conversations with activity for the current user and project, without deleting drafts', async () => {
+await test('history lists only conversations with activity for the current user and project, without deleting drafts', async (t) => {
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-history-test-')));
   Object.assign(process.env, { DB_PATH: path.join(scratch, 'test.db'), ALLOWED_ROOTS: scratch, DB_ENCRYPTION_KEY: 'a'.repeat(64), APP_MASTER_KEY: 'b'.repeat(64), CODEX_OWNER: '' });
   const { getDb, closeDb } = await import('../server/dist/db/index.js');
@@ -45,6 +45,34 @@ await test('history lists only conversations with activity for the current user 
     assert.ok(db.prepare('SELECT id FROM agent_sessions WHERE id = ?').get('empty-codex'));
     message(draft);
     assert.deepEqual(await list(), [draft, 'codex', 'agy']);
+
+    await t.test('paginates messages in stable order without exposing other sessions', async () => {
+      add('long', 'acp', 0);
+      const base = '/api/sessions/long/messages';
+      const insert = db.prepare('INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at) VALUES (?, ?, ?, ?, ?)');
+      const ids = Array.from({ length: 83 }, (_, i) => `long-${83 - i}`);
+      for (const [i, id] of ids.entries()) insert.run(id, 'long', i % 2 ? 'assistant' : 'user', '{}', i < 5 ? 1 : 2);
+      const load = async (before) => {
+        const res = await inject(`${base}?limit=40${before ? `&before=${encodeURIComponent(before)}` : ''}`);
+        assert.equal(res.statusCode, 200, res.body);
+        return res.json();
+      };
+      const latest = await load();
+      assert.deepEqual(latest.messages.map(m => m.id), ids.slice(43));
+      assert.equal(latest.olderCursor, ids[43]);
+      insert.run('new', 'long', 'user', '{}', 3);
+      const middle = await load(latest.olderCursor);
+      assert.deepEqual(middle.messages.map(m => m.id), ids.slice(3, 43));
+      const oldest = await load(middle.olderCursor);
+      assert.deepEqual(oldest.messages.map(m => m.id), ids.slice(0, 3));
+      assert.equal(oldest.olderCursor, null);
+      assert.equal((await load()).messages.at(-1).id, 'new');
+      assert.equal((await inject(`${base}?limit=40&before=msg-unowned`)).statusCode, 400);
+      assert.equal((await inject('/api/sessions/unowned/messages?limit=40')).statusCode, 404);
+      assert.equal((await inject(`${base}?limit=101`)).statusCode, 400);
+      assert.equal((await inject(`${base}?before=${ids[43]}`)).statusCode, 400);
+      assert.deepEqual((await inject(`${base}?limit=40&before=${ids[0]}`)).json(), { messages: [], olderCursor: null });
+    });
   } finally {
     await app.close();
     closeDb();

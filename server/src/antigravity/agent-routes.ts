@@ -271,11 +271,36 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
     }
 
-    const rows = db
-      .prepare(
-        'SELECT id, role, content_json, created_at FROM agent_messages WHERE agent_session_id = ? ORDER BY created_at ASC',
-      )
-      .all(sessionId) as Array<{ id: string; role: string; content_json: string; created_at: number }>;
+    const page = z.object({
+      limit: z.string().regex(/^(?:[1-9][0-9]?|100)$/).transform(Number).optional(),
+      before: z.string().min(1).max(128).optional(),
+    }).safeParse(req.query);
+    if (!page.success || (page.data.before && !page.data.limit)) {
+      return reply.code(400).send({ error: 'Invalid message pagination.' });
+    }
+    const { limit, before } = page.data;
+    type MessageRow = { id: string; role: string; content_json: string; created_at: number };
+    const select = 'SELECT id, role, content_json, created_at FROM agent_messages WHERE agent_session_id = ?';
+    let rows: MessageRow[];
+    let olderCursor: string | null = null;
+    if (limit === undefined) {
+      rows = db.prepare(`${select} ORDER BY created_at ASC, rowid ASC`).all(sessionId) as MessageRow[];
+    } else {
+      const cursor = before ? db.prepare('SELECT created_at, rowid FROM agent_messages WHERE id = ? AND agent_session_id = ?')
+        .get(before, sessionId) as { created_at: number; rowid: number } | undefined : undefined;
+      if (before && !cursor) return reply.code(400).send({ error: 'Invalid message cursor.' });
+      // rowid preserves insertion order for messages written in the same millisecond.
+      const order = 'ORDER BY created_at DESC, rowid DESC LIMIT ?';
+      rows = (cursor
+        ? db.prepare(`${select} AND created_at <= ? AND (created_at, rowid) < (?, ?) ${order}`)
+          .all(sessionId, cursor.created_at, cursor.created_at, cursor.rowid, limit + 1)
+        : db.prepare(`${select} ${order}`).all(sessionId, limit + 1)) as MessageRow[];
+      if (rows.length > limit) {
+        rows.pop();
+        olderCursor = rows[rows.length - 1].id;
+      }
+      rows.reverse();
+    }
 
     const messages = rows.map((r) => {
       let content: Record<string, unknown> = {};
@@ -287,6 +312,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       return { id: r.id, role: r.role, content, createdAt: r.created_at };
     });
 
-    return { messages };
+    reply.header('Cache-Control', 'no-store');
+    return limit === undefined ? { messages } : { messages, olderCursor };
   });
 }
