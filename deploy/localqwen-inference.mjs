@@ -4,19 +4,69 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 
-const MODEL_DIR = process.env.LOCALQWEN_MODEL_DIR || '/opt/localqwen';
-const BINARY = process.env.LOCALQWEN_BINARY || '/opt/localqwen/asm-llm';
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/;
 const MAX_REQUEST = 32 * 1024;
+const FRIENDLY_NAMES = {
+  'Qwen3-1.7B-Q4_K_M': 'Qwen3 1.7B (Q4_K_M)',
+  'Qwen3-1.7B-Q8_0': 'Qwen3 1.7B (Q8_0)',
+  'Qwen3-4B-Instruct-2507-Q4_K_M': 'Qwen3 4B Instruct (Q4_K_M)',
+  'qwen3-0.6b-q8_0': 'Qwen3 0.6B (Q8_0)',
+};
 let busy = false;
 
-async function catalog() {
-  await fs.access(BINARY, fs.constants.X_OK);
-  const files = await fs.readdir(MODEL_DIR, { withFileTypes: true });
+function configuredRuntimes() {
+  return [
+    {
+      kind: 'llama',
+      dir: process.env.LLAMA_MODEL_DIR || '/opt/llama.cpp/models',
+      binary: process.env.LLAMA_BINARY || '/opt/llama.cpp/bin/llama-completion',
+      ext: '.gguf',
+    },
+    {
+      kind: 'asm',
+      dir: process.env.LOCALQWEN_MODEL_DIR || '/opt/localqwen',
+      binary: process.env.LOCALQWEN_BINARY || '/opt/localqwen/asm-llm',
+      ext: '.asmbin',
+    },
+  ];
+}
+
+async function scanRuntime(runtime) {
+  await fs.access(runtime.binary, fs.constants.X_OK);
+  const files = await fs.readdir(runtime.dir, { withFileTypes: true });
   return files.flatMap((file) => {
-    const id = file.name.endsWith('.asmbin') ? file.name.slice(0, -7) : '';
-    return file.isFile() && MODEL_ID.test(id) ? [{ id, name: id === 'qwen3-0.6b-q8_0' ? 'Qwen3 0.6B (Q8_0)' : id }] : [];
-  }).sort((a, b) => a.id.localeCompare(b.id)).slice(0, 100);
+    const id = file.name.endsWith(runtime.ext) ? file.name.slice(0, -runtime.ext.length) : '';
+    if (!file.isFile() || !MODEL_ID.test(id)) return [];
+    return [{
+      id,
+      name: FRIENDLY_NAMES[id] ?? id,
+      runtime: runtime.kind,
+      binary: runtime.binary,
+      dir: runtime.dir,
+      filePath: path.join(runtime.dir, file.name),
+    }];
+  }).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+async function catalogEntries() {
+  const results = await Promise.allSettled(configuredRuntimes().map(scanRuntime));
+  const available = results.filter((entry) => entry.status === 'fulfilled');
+  if (!available.length) throw new Error('No local runtime or model directory is available.');
+  const seen = new Set();
+  const models = [];
+  for (const entry of available) {
+    for (const model of entry.value) {
+      if (seen.has(model.id)) continue;
+      seen.add(model.id);
+      models.push(model);
+      if (models.length >= 100) return models;
+    }
+  }
+  return models;
+}
+
+function cleanOutput(stdout) {
+  return stdout.replace(/^\s*<think>[\s\S]*?<\/think>\s*/i, '').trim();
 }
 
 function send(res, status, data) {
@@ -49,8 +99,12 @@ function readJson(req) {
 export function createInferenceServer() {
   return http.createServer({ headersTimeout: 5000, requestTimeout: 10000 }, async (req, res) => {
     if (req.method === 'GET' && req.url === '/models') {
-      try { send(res, 200, { models: await catalog() }); }
-      catch { send(res, 503, { error: 'Local runtime or model directory is unavailable.' }); }
+      try {
+        const models = (await catalogEntries()).map(({ id, name }) => ({ id, name }));
+        send(res, 200, { models });
+      } catch {
+        send(res, 503, { error: 'Local runtime or model directory is unavailable.' });
+      }
       return;
     }
     if (req.method !== 'POST' || req.url !== '/generate') {
@@ -66,19 +120,35 @@ export function createInferenceServer() {
     if (busy) { send(res, 429, { error: 'Local inference is busy.' }); return; }
     busy = true;
     try {
-      if (!(await catalog()).some((model) => model.id === modelId)) {
+      const model = (await catalogEntries()).find((entry) => entry.id === modelId);
+      if (!model) {
         busy = false;
         send(res, 404, { error: 'Model not found.' }); return;
       }
       if (res.destroyed) { busy = false; return; }
-      const child = execFile(BINARY, ['-m', path.join(MODEL_DIR, `${modelId}.asmbin`), '--pretok', '-p', prompt, '-n', String(maxTokens), '-t', '2'], {
-        cwd: MODEL_DIR, timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 96 * 1024,
+      const args = model.runtime === 'llama'
+        ? [
+            '-m', model.filePath,
+            '-ngl', '0',
+            '-t', '2',
+            '-tb', '2',
+            '-c', '2048',
+            '-n', String(maxTokens),
+            '--jinja',
+            '--single-turn',
+            '--reasoning-budget', '0',
+            '--no-display-prompt',
+            '-p', prompt,
+          ]
+        : ['-m', model.filePath, '--pretok', '-p', prompt, '-n', String(maxTokens), '-t', '2'];
+      const child = execFile(model.binary, args, {
+        cwd: model.dir, timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 512 * 1024,
       }, (err, stdout) => {
         busy = false;
         if (err) {
           send(res, err.killed ? 504 : 503, { error: 'Local model execution failed.' }); return;
         }
-        send(res, 200, { text: stdout.trim() });
+        send(res, 200, { text: cleanOutput(stdout) });
       });
       res.once('close', () => { if (!res.writableFinished) child.kill('SIGKILL'); });
     } catch {

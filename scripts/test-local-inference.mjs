@@ -40,6 +40,28 @@ try {
     await assert.rejects(listLocalModels(), { statusCode: 503 });
   });
 
+  await test('discovers GGUF models from llama.cpp directory ahead of asmbin models', async () => {
+    const llamaDir = path.join(folder, 'llama-models');
+    await fs.mkdir(llamaDir, { recursive: true });
+    await fs.writeFile(path.join(llamaDir, 'Qwen3-1.7B-Q4_K_M.gguf'), 'fixture');
+    await fs.writeFile(path.join(llamaDir, 'ignored.asmbin'), 'fixture');
+    process.env.LLAMA_MODEL_DIR = llamaDir;
+    process.env.LLAMA_BINARY = process.execPath;
+    const server = createInferenceServer();
+    await listen(server);
+    try {
+      process.env.LOCAL_INFERENCE_SOCKET = socketPath;
+      assert.deepEqual(await listLocalModels(), [
+        { id: 'Qwen3-1.7B-Q4_K_M', name: 'Qwen3 1.7B (Q4_K_M)' },
+        { id: 'qwen3-0.6b-q8_0', name: 'Qwen3 0.6B (Q8_0)' },
+      ]);
+    } finally {
+      delete process.env.LLAMA_MODEL_DIR;
+      delete process.env.LLAMA_BINARY;
+      await close(server);
+    }
+  });
+
   await test('sends data only through the configured socket and reports busy without fallback', async () => {
     let input;
     const server = http.createServer(async (req, res) => {
