@@ -167,21 +167,7 @@ button.agy-editor-select { cursor: pointer; }
 .agy-editor-md-content {
   max-width: 820px;
   margin-inline: auto;
-  font-size: 14px;
-  line-height: 1.68;
-  overflow-wrap: anywhere;
 }
-
-.agy-editor-md-content h1 { font-size: 1.75em; padding-bottom: 6px; border-bottom: 1px solid var(--border); margin-top: 0; }
-.agy-editor-md-content h2 { font-size: 1.38em; padding-bottom: 4px; border-bottom: 1px solid var(--border); margin-top: 20px; }
-.agy-editor-md-content h3 { font-size: 1.15em; margin-top: 16px; }
-.agy-editor-md-content code:not(pre code) { padding: 1px 5px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--border); font-size: .88em; }
-.agy-editor-md-content blockquote { margin-inline: 0; padding: 4px 12px; border-inline-start: 3px solid var(--accent); color: var(--muted); background: var(--surface); border-radius: 0 6px 6px 0; }
-.agy-editor-md-content hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
-.agy-editor-md-content img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--border); }
-.agy-editor-md-content table { width: 100%; border-collapse: collapse; margin-block: 10px; font-size: 13px; }
-.agy-editor-md-content th, .agy-editor-md-content td { padding: 6px 10px; border: 1px solid var(--border); text-align: start; }
-.agy-editor-md-content th { background: var(--surface-2); font-weight: 600; }
 
 .agy-editor-status, .agy-editor-diff-meta {
   display: flex;

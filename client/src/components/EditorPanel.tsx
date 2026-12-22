@@ -5,7 +5,8 @@ import {
   ArrowDown, ArrowUp, ChevronRight, Code2, Columns2, Eye, FileCode2, GitCompare, ListCollapse,
   LoaderCircle, Lock, Redo2, Replace, Save, Search, Undo2, WrapText, X,
 } from 'lucide-react';
-import Markdown from 'react-markdown';
+import { MarkdownPreview } from './MarkdownPreview';
+import './MarkdownPreview.css';
 import type { OpenTab, SearchLocation } from '../lib/types';
 import './EditorPanel.css';
 
@@ -308,9 +309,8 @@ function FileEditor({ projectId, tab, tabs, theme, hidden, saving, saveBusy, wra
       </div>
       {isMarkdown && effectiveMdView !== 'code' && (
         <article className="agy-editor-md-preview" aria-label={`Markdown preview for ${tab.path}`}>
-          <div className="agy-editor-md-content chat-markdown">
-            <Markdown
-              skipHtml
+          <div className="agy-editor-md-content">
+            <MarkdownPreview
               urlTransform={safeMarkdownUrl}
               components={{
                 a: ({ href, children }) => (
@@ -324,7 +324,7 @@ function FileEditor({ projectId, tab, tabs, theme, hidden, saving, saveBusy, wra
               }}
             >
               {tab.content}
-            </Markdown>
+            </MarkdownPreview>
           </div>
         </article>
       )}

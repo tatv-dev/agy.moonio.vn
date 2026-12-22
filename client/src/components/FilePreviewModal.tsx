@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Code2, Download, Eye, FileText, Image as ImageIcon, X } from 'lucide-react';
-import Markdown from 'react-markdown';
+import { MarkdownPreview } from './MarkdownPreview';
+import './MarkdownPreview.css';
 import { api } from '../lib/api';
 
 interface PreviewPayload {
@@ -145,9 +146,7 @@ export function FilePreviewModal({
             rawMarkdown ? (
               <pre className="file-preview-code">{data.content ?? ''}</pre>
             ) : (
-              <div className="chat-markdown file-preview-markdown">
-                <Markdown skipHtml>{data.content ?? ''}</Markdown>
-              </div>
+              <MarkdownPreview>{data.content ?? ''}</MarkdownPreview>
             )
           )}
           {data && data.kind === 'text' && (
