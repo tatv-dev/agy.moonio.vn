@@ -1,20 +1,25 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { File, Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Search } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import type { SearchLocation } from '../lib/types';
+import { buildSearchTree, type SearchResult } from '../lib/project-search-tree';
 
 type SearchMode = 'files' | 'text';
-type SearchResult = { path: string } | ({ path: string; preview: string } & SearchLocation);
+export type SearchTree = ReturnType<typeof buildSearchTree> & {
+  query: string;
+  mode: SearchMode;
+  collapsed: Set<string>;
+  toggleFolder: (path: string) => void;
+};
 type SearchResponse = { results: SearchResult[]; limited: boolean; incomplete: boolean };
 
 interface ProjectSearchProps {
   projectId: string;
   showHidden: boolean;
-  onOpenFile: (path: string, location?: SearchLocation) => void;
+  renderTree: (filter?: SearchTree) => ReactNode;
   onClose: () => void;
 }
 
-export function ProjectSearch({ projectId, showHidden, onOpenFile, onClose }: ProjectSearchProps) {
+export function ProjectSearch({ projectId, showHidden, renderTree, onClose }: ProjectSearchProps) {
   const [mode, setMode] = useState<SearchMode>('files');
   const [query, setQuery] = useState('');
   const [response, setResponse] = useState<SearchResponse | null>(null);
@@ -22,11 +27,23 @@ export function ProjectSearch({ projectId, showHidden, onOpenFile, onClose }: Pr
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const tree = useMemo(() => response ? buildSearchTree(response.results) : undefined, [response]);
+  const filter = tree ? { ...tree, query, mode, collapsed, toggleFolder } : undefined;
+
+  function toggleFolder(path: string) {
+    setCollapsed(current => {
+      const next = new Set(current);
+      if (!next.delete(path)) next.add(path);
+      return next;
+    });
+  }
 
   function resetResults() {
     request.current?.abort();
     request.current = null;
     setResponse(null);
+    setCollapsed(new Set());
     setError('');
     setBusy(false);
   }
@@ -67,11 +84,11 @@ export function ProjectSearch({ projectId, showHidden, onOpenFile, onClose }: Pr
           aria-pressed={mode === next} onClick={() => {
             if (mode !== next) { resetResults(); setMode(next); }
             input.current?.focus();
-          }}>{next === 'files' ? 'File names' : 'File contents'}</button>)}
+          }}>{next === 'files' ? 'Names / paths' : 'File contents'}</button>)}
       </div>
       <div className="project-search-query">
-        <input ref={input} autoFocus type="search" aria-label={mode === 'files' ? 'File name or path' : 'Text in project files'}
-          placeholder={mode === 'files' ? 'File name or path' : 'Text in project files'}
+        <input ref={input} autoFocus type="search" aria-label={mode === 'files' ? 'File or folder name or path' : 'Text in project files'}
+          placeholder={mode === 'files' ? 'File or folder name or path' : 'Text in project files'}
           value={query} maxLength={256} onChange={event => { resetResults(); setQuery(event.target.value); }} required />
         <button className="ui-button" type="submit" aria-label="Run search" title="Run search" disabled={busy || !query.trim()}><Search size={15} /></button>
       </div>
@@ -84,19 +101,6 @@ export function ProjectSearch({ projectId, showHidden, onOpenFile, onClose }: Pr
         {response.incomplete && ' Some paths could not be read.'}
       </> : 'Press Enter to search the current project.'}
     </p>
-    {response && response.results.length > 0 && <ul className="project-search-results" aria-label="Search results">
-      {response.results.map(result => {
-        const location = 'line' in result ? result : undefined;
-        const label = location ? `${result.path}:${location.line}:${location.column}` : result.path;
-        return <li key={JSON.stringify([result.path, location?.line])}>
-          <button type="button" className="project-search-result" title={label} onClick={() => onOpenFile(result.path, location)}>
-            <File size={14} aria-hidden="true" />
-            <span><span className="project-search-path">{label}</span>
-              {location && <span className="project-search-preview">{location.preview}</span>}
-            </span>
-          </button>
-        </li>;
-      })}
-    </ul>}
+    <div role={filter ? 'group' : undefined} aria-label={filter ? 'Filtered project tree' : undefined}>{renderTree(filter)}</div>
   </div>;
 }

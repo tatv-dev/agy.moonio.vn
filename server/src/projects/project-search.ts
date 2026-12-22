@@ -11,7 +11,7 @@ const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_TIME_MS = 5000;
 
 export type ProjectSearchResult =
-  | { path: string }
+  | { path: string; isDir?: true }
   | { path: string; line: number; column: number; length: number; preview: string };
 
 interface SearchOptions {
@@ -80,7 +80,7 @@ export async function searchProject(root: string, { query, mode, showHidden, sig
       const match = matcher.exec(lineText);
       if (match) {
         const from = Math.max(0, match.index - 60);
-        const to = Math.min(lineText.length, from + 240);
+        const to = Math.min(lineText.length, Math.max(from + 240, match.index + match[0].length));
         const preview = `${from ? '…' : ''}${lineText.slice(from, to)}${to < lineText.length ? '…' : ''}`;
         results.push({ path: relative, line, column: match.index + 1, length: match[0].length, preview });
         if (results.length >= MAX_RESULTS) { limited = true; return; }
@@ -101,13 +101,14 @@ export async function searchProject(root: string, { query, mode, showHidden, sig
         if (entry.isSymbolicLink() || (entry.isDirectory() && PROJECT_IGNORED_DIRS.has(entry.name))) continue;
         if (!showHidden && entry.name.startsWith('.') && entry.name !== '.env.example') continue;
         const absolute = path.join(dir, entry.name);
-        if (entry.isDirectory()) { pending.push(absolute); continue; }
-        if (!entry.isFile()) continue;
+        const isDir = entry.isDirectory();
+        if (isDir) pending.push(absolute);
+        else if (!entry.isFile()) continue;
         const relative = toProjectRelative(root, absolute);
         if (mode === 'files') {
-          if (matcher.test(relative)) results.push({ path: relative });
+          if (matcher.test(relative)) results.push(isDir ? { path: relative, isDir: true } : { path: relative });
           if (results.length >= MAX_RESULTS) { limited = true; break; }
-        } else {
+        } else if (!isDir) {
           try { await scanFile(absolute, relative); } catch { signal?.throwIfAborted(); incomplete = true; }
           if (limited) break;
         }

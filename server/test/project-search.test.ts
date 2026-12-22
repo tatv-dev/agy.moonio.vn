@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { searchProject } from '../src/projects/project-search.js';
+import { buildSearchTree, searchHighlightParts } from '../../client/src/lib/project-search-tree.js';
 
 async function fixture(t: TestContext) {
   const folder = await mkdtemp(path.join(os.tmpdir(), 'agy-search-'));
@@ -21,6 +22,37 @@ test('searches nested relative file paths literally and without case sensitivity
   await writeFile(path.join(root, 'Entry.ts'), '');
   const response = await searchProject(root, { query: '+tools/entry', mode: 'files', showHidden: false });
   assert.deepEqual(response, { results: [{ path: 'Source+Tools/Entry.ts' }], limited: false, incomplete: false });
+});
+
+test('returns matching empty folders and keeps file paths inside the filtered tree', async t => {
+  const { root } = await fixture(t);
+  await mkdir(path.join(root, 'src', 'ui-empty'), { recursive: true });
+  await mkdir(path.join(root, 'src', 'ui'), { recursive: true });
+  await writeFile(path.join(root, 'src', 'ui', 'Panel.tsx'), '');
+  await mkdir(path.join(root, 'unrelated'));
+  const data = await searchProject(root, { query: 'ui', mode: 'files', showHidden: false });
+  assert.ok(data.results.some(result => 'isDir' in result && result.isDir && result.path === 'src/ui-empty'));
+  const tree = buildSearchTree(data.results);
+  assert.deepEqual(tree.children.get('')?.map(node => node.name), ['src']);
+  assert.deepEqual(tree.children.get('src')?.map(node => [node.name, node.isDir]), [['ui', true], ['ui-empty', true]]);
+  assert.deepEqual(tree.children.get('src/ui')?.map(node => node.name), ['Panel.tsx']);
+  assert.equal(tree.matchedPaths.has('src'), false);
+});
+
+test('groups text results by file and highlights literal matches across path segments', () => {
+  const matches = [
+    { path: 'src/Entry.ts', line: 4, column: 3, length: 3, preview: 'A.B' },
+    { path: 'src/Entry.ts', line: 1, column: 1, length: 3, preview: 'a.b' },
+  ];
+  const tree = buildSearchTree(matches);
+  assert.equal(tree.children.get('src')?.length, 1);
+  assert.deepEqual(tree.matches.get('src/Entry.ts')?.map(match => match.line), [1, 4]);
+  assert.deepEqual(searchHighlightParts('src/Entry.ts', 'SRC/en', 4), [
+    { text: 'En', match: true }, { text: 'try.ts', match: false },
+  ]);
+  assert.deepEqual(searchHighlightParts('aXb A.B', 'a.b'), [
+    { text: 'aXb ', match: false }, { text: 'A.B', match: true },
+  ]);
 });
 
 test('text search returns line, UTF-16 column, and preview and ignores binary data', async t => {

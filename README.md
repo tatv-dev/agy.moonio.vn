@@ -4,7 +4,7 @@ Lightweight, flat dev-lite web console for browsing VPS projects, managing Git, 
 
 ## Project Search
 
-In Explorer, click the magnifying glass beside **Files**. Choose **File names** to search project-relative paths or **File contents** to search saved UTF-8 text. Searches use case-insensitive literal matching; press Enter to run the search. Click a text result to open the matching line in the editor.
+In Explorer, click the magnifying glass beside **Files**. Choose **Names / paths** to search files and folders by project-relative path or **File contents** to search saved UTF-8 text. Searches use case-insensitive literal matching; press Enter to run the search. Explorer filters the tree, expands branches with results, and highlights matches. Click a text result to open the matching line in the editor.
 
 The hidden-files toggle also applies to search. Search skips symlinks and common dependency/build directories (such as `.git`, `node_modules`, and `dist`). Content search skips binary files and files over 2 MB. Large searches can return partial results and show a limit warning.
 

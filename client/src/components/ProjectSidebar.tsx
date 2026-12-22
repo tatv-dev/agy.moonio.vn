@@ -16,7 +16,8 @@ import {
 import { api, ApiError } from '../lib/api';
 import { gitDecorations } from '../lib/git-decorations';
 import { ProjectImport } from './ProjectImport';
-import { ProjectSearch } from './ProjectSearch';
+import { ProjectSearch, type SearchTree } from './ProjectSearch';
+import { searchHighlightParts } from '../lib/project-search-tree';
 import type { RequestConfirm } from './WorkspaceConfirm';
 import type { FileEntry, GitStatusResult, Project, SearchLocation } from '../lib/types';
 
@@ -42,6 +43,12 @@ function entriesEqual(a: FileEntry[] | undefined, b: FileEntry[]): boolean {
     }
   }
   return true;
+}
+
+function Highlight({ text, query, start }: { text: string; query: string; start?: number }) {
+  return searchHighlightParts(text, query, start).map((part, index) => part.match
+    ? <mark key={index} className="explorer-search-highlight">{part.text}</mark>
+    : part.text);
 }
 
 export function ProjectSidebar({
@@ -221,10 +228,12 @@ export function ProjectSidebar({
     } catch (err) { setActionError(err instanceof ApiError ? err.message : 'Failed to remove project'); }
   }
 
-  function renderTree(dirPath: string, depth: number) {
-    const entries = treeCache[dirPath] ?? [];
+  function renderTree(dirPath: string, depth: number, filter?: SearchTree) {
+    const entries = (filter ? filter.children.get(dirPath) : treeCache[dirPath]) ?? [];
     return entries.map((entry) => {
-      const isExpanded = Boolean(expandedDirs[entry.path]);
+      const canExpand = entry.isDir && (!filter || filter.children.has(entry.path));
+      const isExpanded = canExpand && (filter ? !filter.collapsed.has(entry.path) : Boolean(expandedDirs[entry.path]));
+      const matches = filter?.matches.get(entry.path);
       const isSelected = activeFilePath === entry.path;
       const decoration = (entry.isDir ? decorations?.folders : decorations?.files)?.get(entry.path);
       return (
@@ -233,16 +242,19 @@ export function ProjectSidebar({
             className="explorer-node workspace-row group"
             data-git={decoration?.kind}
             data-selected={isSelected || undefined}
+            data-search-match={filter?.matchedPaths.has(entry.path) || undefined}
             style={{ paddingInlineStart: `${Math.min(10 + depth * 14, 132)}px` }}
           >
-            <button type="button" className="explorer-node-open workspace-row-main flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer" aria-expanded={entry.isDir ? isExpanded : undefined} aria-current={isSelected || undefined} title={decoration ? `${entry.name} — ${decoration.label}` : entry.name}
-              aria-label={decoration ? `${entry.name}, ${decoration.label}` : undefined} onClick={() => {
-              if (entry.isDir) void toggleDir(entry.path);
-              else onOpenFile(entry.path);
+            <button type="button" className="explorer-node-open workspace-row-main flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer" aria-expanded={canExpand ? isExpanded : undefined} aria-current={isSelected || undefined} title={decoration ? `${entry.path} — ${decoration.label}` : entry.path}
+              aria-label={decoration ? `${entry.name}, ${decoration.label}` : undefined} disabled={entry.isDir && !canExpand} onClick={() => {
+              if (entry.isDir) {
+                if (filter) filter.toggleFolder(entry.path);
+                else void toggleDir(entry.path);
+              } else onOpenFile(entry.path, matches?.[0]);
             }}>
               {entry.isDir ? (
                 <>
-                  {isExpanded ? <ChevronDown size={13} className="shrink-0" /> : <ChevronRight size={13} className="shrink-0" />}
+                  {canExpand ? (isExpanded ? <ChevronDown size={13} className="shrink-0" /> : <ChevronRight size={13} className="shrink-0" />) : <span className="w-[13px] shrink-0" />}
                   {isExpanded ? (
                     <FolderOpen size={13} className="explorer-node-icon explorer-folder-icon shrink-0" />
                   ) : (
@@ -255,10 +267,10 @@ export function ProjectSidebar({
                   <File size={13} className="explorer-node-icon shrink-0" />
                 </>
               )}
-              <span className="explorer-node-name truncate">{entry.name}</span>
+              <span className="explorer-node-name truncate">{filter?.mode === 'files' ? <Highlight text={entry.path} query={filter.query} start={entry.path.length - entry.name.length} /> : entry.name}</span>
               {decoration && <span className="explorer-git-badge" aria-hidden="true">{decoration.badge}</span>}
             </button>
-            <button
+            {!filter && <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
@@ -269,12 +281,31 @@ export function ProjectSidebar({
               aria-label={`Delete ${entry.name}`} title="Delete"
             >
               <Trash2 size={12} />
-            </button>
+            </button>}
           </div>
-          {entry.isDir && isExpanded && renderTree(entry.path, depth + 1)}
+          {isExpanded && renderTree(entry.path, depth + 1, filter)}
+          {filter && matches && <ul className="explorer-search-lines" aria-label={`Matches in ${entry.name}`} style={{ paddingInlineStart: `${Math.min(30 + depth * 14, 152)}px` }}>
+            {matches.map(match => <li key={`${match.line}:${match.column}`}>
+              <button type="button" className="explorer-search-line workspace-row" title={`${entry.path}:${match.line}:${match.column}`} onClick={() => onOpenFile(entry.path, match)}>
+                <span className="explorer-search-line-number">{match.line}:{match.column}</span>
+                <code><Highlight text={match.preview} query={filter.query} /></code>
+              </button>
+            </li>)}
+          </ul>}
         </div>
       );
     });
+  }
+
+  function renderExplorer(filter?: SearchTree) {
+    return <>
+      {!filter && <>
+        {treeError && <p className="ide-inline-error" role="alert">{treeError}</p>}
+        {!treeCache[''] && !treeError && <p className="explorer-empty" role="status">Loading files…</p>}
+        {treeCache['']?.length === 0 && <p className="explorer-empty">This folder is empty.</p>}
+      </>}
+      {renderTree('', 0, filter)}
+    </>;
   }
 
   const matching = projects.filter(project => `${project.name} ${project.root_path}`.toLowerCase().includes(query.trim().toLowerCase()));
@@ -310,16 +341,13 @@ export function ProjectSidebar({
           <button className="ui-button" type="button" aria-label="New folder" title="New folder" disabled={creating} onClick={() => showCreation('dir')}><FolderPlus size={15} /></button></>}
           <button className="ui-button" type="button" aria-label={showHidden ? 'Hide hidden files' : 'Show hidden files'} title={showHidden ? 'Hide hidden files' : 'Show hidden files'} aria-pressed={showHidden} onClick={toggleShowHidden}>{showHidden ? <Eye size={15} /> : <EyeOff size={15} />}</button>
         </div></header>
-        {searchOpen ? <ProjectSearch key={activeProject.id} projectId={activeProject.id} showHidden={showHidden} onOpenFile={onOpenFile} onClose={closeSearch} /> : <>
+        {searchOpen ? <ProjectSearch key={activeProject.id} projectId={activeProject.id} showHidden={showHidden} renderTree={renderExplorer} onClose={closeSearch} /> : <>
         {creation && <form className="ide-create-entry" onSubmit={handleCreateEntry} onKeyDown={event => { if (event.key === 'Escape' && !creating) setCreation(null); }}>
           <label htmlFor="new-project-entry">New {creation === 'file' ? 'file' : 'folder'}</label>
           <input id="new-project-entry" key={creation} autoFocus value={entryPath} onChange={event => setEntryPath(event.target.value)} placeholder="Path relative to project" required maxLength={1024} disabled={creating} />
           <div><button className="ui-button" type="button" disabled={creating} onClick={() => setCreation(null)}>Cancel</button><button className="ui-button" type="submit" disabled={!entryPath.trim() || creating}>{creating ? 'Creating…' : 'Create'}</button></div>
         </form>}
-        {treeError && <p className="ide-inline-error" role="alert">{treeError}</p>}
-        {!treeCache[''] && !treeError && <p className="explorer-empty" role="status">Loading files…</p>}
-        {treeCache['']?.length === 0 && <p className="explorer-empty">This folder is empty.</p>}
-        {renderTree('', 0)}
+        {renderExplorer()}
         </>}
       </section>}
     </div>
