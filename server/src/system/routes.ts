@@ -7,28 +7,30 @@ import { config } from '../config.js';
 import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
 import { parseAgyUsage } from './agy-usage.js';
 import { diagnosticCache } from './diagnostic-cache.js';
-import { agyRuntime, checkAgyVersion, checkCodexRuntime } from './runtime-status.js';
+import { checkAgyRuntime, checkAgyVersion, checkCodexRuntime } from './runtime-status.js';
 
 const execFileAsync = promisify(execFile);
 
 export async function registerSystemRoutes(app: FastifyInstance): Promise<void> {
   const agyVersion = diagnosticCache(checkAgyVersion);
-  const codexReadiness = diagnosticCache(checkCodexRuntime);
+  const runtimeReadiness = diagnosticCache(async () => {
+    const agy = await agyVersion.get();
+    const [agyStatus, codex] = await Promise.all([checkAgyRuntime(agy.cli), checkCodexRuntime()]);
+    return {
+      checkedAt: agy.checkedAt < codex.checkedAt ? agy.checkedAt : codex.checkedAt,
+      runtimes: [agyStatus, codex.runtime],
+    };
+  });
   const caches = [
     { id: 'agy-version', label: 'AGY CLI version check', cache: agyVersion },
-    { id: 'runtime-status', label: 'Codex readiness check', cache: codexReadiness },
+    { id: 'runtime-status', label: 'Provider readiness check', cache: runtimeReadiness },
   ];
   const cacheState = () => ({ caches: caches.map(({ id, label, cache }) => ({ id, label, entries: cache.entries() })) });
   const adminReads = { preHandler: requireAdmin, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } };
 
   app.get('/api/system/runtime-status', adminReads, async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    const [agy, codex] = await Promise.all([agyVersion.get(), codexReadiness.get()]);
-    return {
-      // The oldest check dates the combined result; each provider has its own TTL.
-      checkedAt: agy.checkedAt < codex.checkedAt ? agy.checkedAt : codex.checkedAt,
-      runtimes: [agyRuntime(agy.cli), codex.runtime],
-    };
+    return await runtimeReadiness.get();
   });
 
   app.get('/api/system/cache', adminReads, async (_req, reply) => {

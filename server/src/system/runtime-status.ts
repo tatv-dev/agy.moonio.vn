@@ -9,12 +9,12 @@ type AuthState = 'signed_in' | 'signed_out' | 'unknown';
 
 type RuntimeStatus = { id: 'agy' | 'codex'; cli: CliState; auth: AuthState; detail: string };
 
-function probe(bin: string, args: string[], options: { env?: NodeJS.ProcessEnv; cwd?: string } = {}) {
+function probe(bin: string, args: string[], options: { env?: NodeJS.ProcessEnv; cwd?: string; timeout?: number; maxBuffer?: number } = {}) {
   return new Promise<{ code: number | string | null; output: string }>((resolve) => {
     const child = execFile(bin, args, {
-      ...options,
       timeout: 3000,
       maxBuffer: 8 * 1024,
+      ...options,
       killSignal: 'SIGKILL',
       windowsHide: true,
     }, (error, stdout, stderr) => {
@@ -44,13 +44,35 @@ export async function checkAgyVersion() {
   return { cli, version, checkedAt: new Date().toISOString() };
 }
 
-export function agyRuntime(cli: CliState): RuntimeStatus {
-  return {
-    id: 'agy', cli, auth: 'unknown',
-    detail: cli === 'available' ? 'CLI responds. AGY does not document a local-only sign-in probe.'
-      : cli === 'unavailable' ? 'AGY CLI could not be launched by the service.'
+const UNSUPPORTED_CMD_RE = /unexpected argument|unknown (?:command|subcommand|option|flag)|unrecognized (?:command|option|flag)/i;
+const SIGNED_OUT_RE = /not (?:signed|logged) in|unauthenticated|authentication required|login required|please (?:log|sign) in|no credentials/i;
+
+export async function checkAgyRuntime(cli: CliState): Promise<RuntimeStatus> {
+  if (cli !== 'available') {
+    return {
+      id: 'agy', cli, auth: 'unknown',
+      detail: cli === 'unavailable' ? 'AGY CLI could not be launched by the service.'
         : 'AGY CLI did not complete its version check successfully.',
-  };
+    };
+  }
+
+  const loginStatus = await probe(config.agyBin, ['login', '--status']);
+  if (loginStatus.code === 0) {
+    return { id: 'agy', cli, auth: 'signed_in', detail: 'AGY CLI reports an active sign-in.' };
+  }
+  if (loginStatus.code === 1 && !UNSUPPORTED_CMD_RE.test(loginStatus.output)) {
+    return { id: 'agy', cli, auth: 'signed_out', detail: 'AGY CLI reports that it is signed out.' };
+  }
+
+  // Older AGY CLI builds (e.g. 1.5.26) do not expose `agy login --status`; fall back to `agy usage`.
+  const usage = await probe(config.agyBin, ['usage', '--output-format', 'text'], { timeout: 10_000, maxBuffer: 32 * 1024 });
+  if (usage.code === 0 && usage.output.trim().length > 0 && !SIGNED_OUT_RE.test(usage.output)) {
+    return { id: 'agy', cli, auth: 'signed_in', detail: 'AGY CLI returned account usage for the signed-in profile.' };
+  }
+  if (typeof usage.code === 'number' && SIGNED_OUT_RE.test(usage.output)) {
+    return { id: 'agy', cli, auth: 'signed_out', detail: 'AGY CLI reports that it is not signed in.' };
+  }
+  return { id: 'agy', cli, auth: 'unknown', detail: 'CLI responds, but AGY sign-in status could not be verified.' };
 }
 
 async function codexRuntime(): Promise<RuntimeStatus> {

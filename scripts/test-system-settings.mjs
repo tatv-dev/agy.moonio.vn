@@ -23,12 +23,28 @@ await test('settings routes protect and audit cache clears and use the isolated 
   const calls = [];
   const originalExecFile = cp.execFile;
   let status = { code: 0, line: 'Logged in using ChatGPT' };
+  let agyLoginStatus = { code: 2, out: '', err: 'Error: unexpected argument "login".' };
+  let agyUsageStatus = { code: 0, out: 'Gemini 4\t5h\t98%\t2026-12-22T12:00:00Z', err: '' };
   cp.execFile = (bin, args, options, done) => {
     calls.push({ bin, args, options });
     const version = args.length === 1 && args[0] === '--version';
     queueMicrotask(() => {
-      const error = !version && status.code ? Object.assign(new Error('private-error'), { code: status.code }) : null;
-      done(error, version ? (bin === codexBin ? 'codex-cli 1.2.3' : 'agy 1.5.22') : '', `${version ? '' : `${status.line}\n`}private-diagnostic`);
+      if (version) {
+        done(null, bin === codexBin ? 'codex-cli 1.2.3' : 'agy 1.5.22', 'private-diagnostic');
+        return;
+      }
+      if (bin === 'agy-fixture' && args[0] === 'login') {
+        const error = agyLoginStatus.code ? Object.assign(new Error('private-error'), { code: agyLoginStatus.code }) : null;
+        done(error, agyLoginStatus.out, `${agyLoginStatus.err}\nprivate-diagnostic`);
+        return;
+      }
+      if (bin === 'agy-fixture' && args[0] === 'usage') {
+        const error = agyUsageStatus.code ? Object.assign(new Error('private-error'), { code: agyUsageStatus.code }) : null;
+        done(error, agyUsageStatus.out, `${agyUsageStatus.err}\nprivate-diagnostic`);
+        return;
+      }
+      const error = status.code ? Object.assign(new Error('private-error'), { code: status.code }) : null;
+      done(error, '', `${status.line}\nprivate-diagnostic`);
     });
     return { stdin: { on() {}, end() {} } };
   };
@@ -69,9 +85,14 @@ await test('settings routes protect and audit cache clears and use the isolated 
     assert.deepEqual(response.json(), concurrent.json());
     assert.ok(Number.isFinite(Date.parse(response.json().checkedAt)));
     const states = res => res.json().runtimes.map(({ id, cli, auth }) => [id, cli, auth]);
-    assert.deepEqual(states(response), [['agy', 'available', 'unknown'], ['codex', 'available', 'unknown']]);
+    assert.deepEqual(states(response), [['agy', 'available', 'signed_in'], ['codex', 'available', 'unknown']]);
     assert.equal(fs.existsSync(profile), false, 'diagnostics must not initialize the Codex profile');
-    assert.deepEqual(calls.map(call => [call.bin, call.args]), [['agy-fixture', ['--version']], [codexBin, ['--version']]]);
+    assert.deepEqual(calls.map(call => [call.bin, call.args]), [
+      ['agy-fixture', ['--version']],
+      ['agy-fixture', ['login', '--status']],
+      [codexBin, ['--version']],
+      ['agy-fixture', ['usage', '--output-format', 'text']],
+    ]);
     assert.deepEqual(entryCounts(await inject(inventory)), { 'agy-version': 1, 'runtime-status': 1 });
 
     fs.mkdirSync(profile);
@@ -86,9 +107,9 @@ await test('settings routes protect and audit cache clears and use the isolated 
     assert.deepEqual(db.prepare('SELECT user_id, action, target FROM audit_logs').all(), [{ user_id: 'admin', action: 'system.cache_clear', target: 'runtime-status' }]);
 
     const ready = await inject(diagnostics);
-    assert.deepEqual(states(ready), [['agy', 'available', 'unknown'], ['codex', 'available', 'signed_in']]);
+    assert.deepEqual(states(ready), [['agy', 'available', 'signed_in'], ['codex', 'available', 'signed_in']]);
     assert.doesNotMatch(ready.body, /private-|codex-fixture|codex-profile/i);
-    const login = calls.at(-1);
+    const login = calls.findLast(call => call.bin === codexBin && call.args.includes('login'));
     assert.deepEqual(login.args, ['-c', 'cli_auth_credentials_store="file"', 'login', 'status']);
     assert.equal(login.options.cwd, profile);
     for (const key of ['CODEX_HOME', 'HOME', 'USERPROFILE']) assert.equal(login.options.env[key], profile);
@@ -105,6 +126,22 @@ await test('settings routes protect and audit cache clears and use the isolated 
       assert.equal(states(result)[1][2], expected);
       assert.doesNotMatch(result.body, /private-/);
     }
+
+    // Verify AGY login --status and usage fallback states without leaking raw output.
+    agyLoginStatus = { code: 0, out: 'Signed in as private-user', err: '' };
+    await clearCache('runtime-status');
+    assert.equal(states(await inject(diagnostics))[0][2], 'signed_in');
+
+    agyLoginStatus = { code: 1, out: '', err: 'Not signed in' };
+    await clearCache('runtime-status');
+    assert.equal(states(await inject(diagnostics))[0][2], 'signed_out');
+
+    agyLoginStatus = { code: 2, out: '', err: 'Error: unexpected argument "login".' };
+    agyUsageStatus = { code: 1, out: '', err: 'Not signed in: private-token' };
+    await clearCache('runtime-status');
+    const agySignedOut = await inject(diagnostics);
+    assert.equal(states(agySignedOut)[0][2], 'signed_out');
+    assert.doesNotMatch(agySignedOut.body, /private-/);
 
     assert.deepEqual((await clearCache('agy-version')).json().cleared, { id: 'agy-version', entries: 1 });
     assert.deepEqual((await clearCache('agy-version')).json().cleared, { id: 'agy-version', entries: 0 });
