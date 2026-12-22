@@ -306,10 +306,9 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
     <>
       {codexOwnerRestricted && (
         <section className="settings-card">
-          <header className="settings-card-heading"><FolderLock size={16} /><h3>Single-owner Codex mode active</h3></header>
+          <header className="settings-card-heading"><FolderLock size={16} /><h3>Codex owner scope</h3></header>
           <p>
-            <code>CODEX_OWNER={codexOwner}</code> is set in the server <code>.env</code>, which restricts sign-in to that admin account only.
-            To allow scoped users to sign in, clear <code>CODEX_OWNER</code> (and remove the Codex profile) before restarting the service.
+            ChatGPT Codex is restricted to <code>{codexOwner}</code>. Other accounts can still sign in normally and use Antigravity (AGY) inside their assigned folders.
           </p>
         </section>
       )}

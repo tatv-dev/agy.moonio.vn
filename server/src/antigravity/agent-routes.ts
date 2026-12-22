@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { requireAuth } from '../auth/session.js';
+import { canAccessCodex, requireAuth } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import { canUserAccessProject } from '../projects/access.js';
 import { acpManager } from './acp-bridge.js';
@@ -95,7 +95,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
 
     let accountKey: string | null = null;
     if (parsed.data.mode === 'codex') {
-      if (req.authUser!.role !== 'admin') return reply.code(403).send({ error: 'Codex requires the configured admin account.' });
+      if (!canAccessCodex(req.authUser!)) return reply.code(403).send({ error: 'Codex requires the configured CODEX_OWNER admin account.' });
       accountKey = await connectedKey().catch(() => null);
       if (!accountKey) return reply.code(409).send({ error: 'Connect ChatGPT in Settings before starting a Codex conversation.' });
     }
@@ -147,7 +147,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     if (existing.mode !== targetMode) {
       let accountKey: string | null = null;
       if (targetMode === 'codex') {
-        if (req.authUser!.role !== 'admin') return reply.code(403).send({ error: 'Codex requires the configured admin account.' });
+        if (!canAccessCodex(req.authUser!)) return reply.code(403).send({ error: 'Codex requires the configured CODEX_OWNER admin account.' });
         accountKey = await connectedKey().catch(() => null);
         if (!accountKey) return reply.code(409).send({ error: 'Connect ChatGPT in Settings before switching to Codex.' });
       }

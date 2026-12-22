@@ -12,7 +12,6 @@ import {
   SESSION_COOKIE_NAME,
   setSessionCookie,
   authenticateSessionToken,
-  canAccessInstance,
 } from './session.js';
 import { listUserAllowedPaths, listUserProjectIds, setUserAllowedPaths, setUserProjectIds } from '../projects/access.js';
 import { PathAccessError } from '../projects/fs-safe.js';
@@ -96,7 +95,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
           }
         | undefined;
 
-      if (!user || user.is_active !== 1 || !canAccessInstance(user.username, user.role)) {
+      if (!user || user.is_active !== 1) {
         logAudit(null, 'auth.login_failed', `username=${username}`, ip);
         return reply.code(401).send({ error: 'Invalid username or password' });
       }

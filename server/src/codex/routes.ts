@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
-import { requireAdmin } from '../auth/session.js';
+import { requireCodexOwner } from '../auth/session.js';
 import { accountState, cancelLogin, disconnect, listCodexModels, startLogin } from './provider.js';
 
 export function registerCodexRoutes(app: FastifyInstance) {
-  const options = { preHandler: requireAdmin, config: { rateLimit: { max: 40, timeWindow: '1 minute' } } };
+  const options = { preHandler: requireCodexOwner, config: { rateLimit: { max: 40, timeWindow: '1 minute' } } };
   app.get('/api/codex/account', options, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     try { return await accountState(req.authUser!.sessionId); }

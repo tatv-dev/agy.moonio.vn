@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   authenticateSessionToken,
+  canAccessCodex,
   logAudit,
   parseCookieHeader,
   SESSION_COOKIE_NAME,
@@ -107,8 +108,8 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
   }
 
   const projectRow = getDb()
-    .prepare('SELECT s.project_id, p.root_path FROM agent_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ? AND s.user_id = ?')
-    .get(sessionId, user.id) as { project_id: string; root_path: string } | undefined;
+    .prepare('SELECT s.project_id, s.mode, p.root_path FROM agent_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ? AND s.user_id = ?')
+    .get(sessionId, user.id) as { project_id: string; mode: string; root_path: string } | undefined;
   if (!projectRow) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'Agent session not found' } }));
     ws.close();
@@ -116,6 +117,11 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
   }
   if (!canUserAccessProject(user, projectRow.project_id)) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'Access denied: project is not assigned to this account' } }));
+    ws.close();
+    return;
+  }
+  if (projectRow.mode === 'codex' && !canAccessCodex(user)) {
+    ws.send(JSON.stringify({ type: 'error', payload: { message: 'Codex is restricted to the configured CODEX_OWNER account' } }));
     ws.close();
     return;
   }

@@ -35,8 +35,8 @@ export function logAudit(
   }
 }
 
-export function canAccessInstance(username: string, role: string): boolean {
-  return !config.codex.owner || (username === config.codex.owner && role === 'admin');
+export function canAccessCodex(user: Pick<AuthUser, 'username' | 'role'>): boolean {
+  return user.role === 'admin' && Boolean(config.codex.owner) && user.username === config.codex.owner;
 }
 
 export function authenticateSessionToken(rawToken: string | undefined): AuthUser | null {
@@ -63,7 +63,7 @@ export function authenticateSessionToken(rawToken: string | undefined): AuthUser
       }
     | undefined;
 
-  if (!row || !canAccessInstance(row.username, row.role)) return null;
+  if (!row) return null;
   if (row.expires_at <= now || row.is_active !== 1) {
     db.prepare('DELETE FROM sessions WHERE id = ?').run(row.session_id);
     return null;
@@ -112,6 +112,15 @@ export async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Pr
   if (reply.sent) return;
   if (req.authUser?.role !== 'admin') {
     reply.code(403).send({ error: 'Admin privileges required' });
+    return;
+  }
+}
+
+export async function requireCodexOwner(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  await requireAdmin(req, reply);
+  if (reply.sent) return;
+  if (!req.authUser || !canAccessCodex(req.authUser)) {
+    reply.code(403).send({ error: 'Codex is restricted to the configured CODEX_OWNER account' });
     return;
   }
 }

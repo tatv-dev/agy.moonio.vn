@@ -67,7 +67,7 @@ await test('settings routes protect and audit cache clears and use the isolated 
     for (const url of [diagnostics, inventory, clear]) {
       const method = url === clear ? 'POST' : 'GET';
       assert.equal((await inject(url, { method, role: '' })).statusCode, 401);
-      assert.equal((await inject(url, { method, role: 'viewer' })).statusCode, 401); // Dedicated Codex owner gate.
+      assert.equal((await inject(url, { method, role: 'viewer' })).statusCode, 403);
     }
     assert.equal((await inject(clear, { method: 'POST', payload: { id: 'agy-version' }, origin: 'https://other.example' })).statusCode, 403);
     assert.equal((await clearCache('../codex-profile')).statusCode, 400);

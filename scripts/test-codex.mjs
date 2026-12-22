@@ -75,7 +75,7 @@ line.on('line', raw => {
     }
     db.prepare('INSERT INTO projects (id,name,root_path,created_at) VALUES (?,?,?,0)').run('p','project',projects);
     function inject(method, url, token = 'owner-browser-session', payload) { return app.inject({ method, url, headers: { cookie: 'agy_session='+token }, payload }); }
-    assert.equal((await inject('GET','/api/codex/account','other-browser-session')).statusCode,401);
+    assert.equal((await inject('GET','/api/codex/account','other-browser-session')).statusCode,403);
     const disconnected = await inject('POST', '/api/projects/p/sessions', undefined, { mode: 'codex' });
     assert.equal(disconnected.statusCode, 409, disconnected.body);
     const login = await inject('POST','/api/codex/login');

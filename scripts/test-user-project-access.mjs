@@ -21,7 +21,7 @@ await test('scoped user can only access assigned project folders and admin can m
     DB_ENCRYPTION_KEY: 'a'.repeat(64),
     APP_MASTER_KEY: 'b'.repeat(64),
     ALLOWED_ROOTS: rootDir,
-    CODEX_OWNER: '',
+    CODEX_OWNER: 'admin',
   });
 
   const { getDb, closeDb } = await import('../server/dist/db/index.js');
@@ -29,6 +29,7 @@ await test('scoped user can only access assigned project folders and admin can m
   const { registerAuthRoutes } = await import('../server/dist/auth/routes.js');
   const { registerProjectRoutes } = await import('../server/dist/projects/routes.js');
   const { registerAgentRoutes } = await import('../server/dist/antigravity/agent-routes.js');
+  const { registerCodexRoutes } = await import('../server/dist/codex/routes.js');
 
   const app = Fastify();
   try {
@@ -50,6 +51,7 @@ await test('scoped user can only access assigned project folders and admin can m
     await registerAuthRoutes(app);
     await registerProjectRoutes(app);
     await registerAgentRoutes(app);
+    registerCodexRoutes(app);
 
     const asAdmin = (method, url, payload) => app.inject({
       method,
@@ -101,11 +103,13 @@ await test('scoped user can only access assigned project folders and admin can m
     assert.equal((await asDev('GET', '/api/projects/proj-b/sessions')).statusCode, 403);
     assert.equal((await asDev('POST', '/api/projects/proj-b/sessions', { mode: 'acp' })).statusCode, 403);
 
-    // Denied on admin routes
+    // Denied on admin & Codex routes (even though CODEX_OWNER is set, scoped user can still log in for AGY)
     assert.equal((await asDev('GET', '/api/projects/browse')).statusCode, 403);
     assert.equal((await asDev('POST', '/api/projects', { name: 'Hack', rootPath: projBDir })).statusCode, 403);
     assert.equal((await asDev('DELETE', '/api/projects/proj-a')).statusCode, 403);
     assert.equal((await asDev('GET', '/api/admin/users')).statusCode, 403);
+    assert.equal((await asDev('GET', '/api/codex/account')).statusCode, 403);
+    assert.equal((await asDev('POST', '/api/projects/proj-a/sessions', { mode: 'codex' })).statusCode, 403);
     assert.deepEqual((await asDev('GET', '/api/roots')).json().roots, []);
 
     // 4. Admin updates permissions using allowedPaths (including a folder not yet registered in projects)
