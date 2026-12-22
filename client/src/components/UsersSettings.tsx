@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Check, FolderLock, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { Check, Eye, EyeOff, FolderLock, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import type { AuthUser, Project } from '../lib/types';
 
@@ -9,6 +9,7 @@ interface ManagedUser {
   role: 'admin' | 'viewer';
   isActive: boolean;
   projectIds: string[];
+  allowedPaths: string[];
   createdAt: number;
   updatedAt: number;
 }
@@ -17,6 +18,140 @@ interface UsersResponse {
   codexOwnerRestricted: boolean;
   codexOwner: string | null;
   users: ManagedUser[];
+}
+
+function PasswordField({
+  value,
+  onChange,
+  disabled,
+  placeholder,
+  required,
+  minLength,
+  maxLength,
+  autoComplete = 'new-password',
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  required?: boolean;
+  minLength?: number;
+  maxLength?: number;
+  autoComplete?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="password-input-wrap">
+      <input
+        type={visible ? 'text' : 'password'}
+        autoComplete={autoComplete}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        required={required}
+        minLength={minLength}
+        maxLength={maxLength}
+        disabled={disabled}
+      />
+      <button
+        type="button"
+        className="password-toggle-btn"
+        aria-label={visible ? 'Hide password' : 'Show password'}
+        title={visible ? 'Hide password' : 'Show password'}
+        aria-pressed={visible}
+        disabled={disabled}
+        onClick={() => setVisible((v) => !v)}
+      >
+        {visible ? <EyeOff size={15} /> : <Eye size={15} />}
+      </button>
+    </div>
+  );
+}
+
+function AllowedPathsEditor({
+  paths,
+  draft,
+  onDraftChange,
+  onChange,
+  suggestions,
+  disabled,
+}: {
+  paths: string[];
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onChange: (next: string[]) => void;
+  suggestions: string[];
+  disabled?: boolean;
+}) {
+  const listId = useId();
+
+  function addPath() {
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+    if (!paths.includes(trimmed)) onChange([...paths, trimmed]);
+    onDraftChange('');
+  }
+
+  function removePath(target: string) {
+    onChange(paths.filter((p) => p !== target));
+  }
+
+  return (
+    <fieldset className="users-project-picker">
+      <legend>Allowed project folders (paths)</legend>
+      <div className="users-path-add">
+        <input
+          type="text"
+          list={suggestions.length ? listId : undefined}
+          placeholder="/srv/projects/my-app"
+          value={draft}
+          onChange={(e) => onDraftChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              addPath();
+            }
+          }}
+          disabled={disabled}
+        />
+        <button
+          type="button"
+          className="ui-button settings-secondary"
+          disabled={disabled || !draft.trim()}
+          onClick={addPath}
+        >
+          <Plus size={14} /> Add
+        </button>
+      </div>
+      {suggestions.length > 0 && (
+        <datalist id={listId}>
+          {suggestions.map((s) => <option key={s} value={s} />)}
+        </datalist>
+      )}
+      {paths.length === 0 ? (
+        <p className="explorer-empty">No folder paths added yet. Enter an absolute folder path and click Add.</p>
+      ) : (
+        <ul className="users-path-list">
+          {paths.map((p) => (
+            <li key={p} className="users-path-item">
+              <code title={p}>{p}</code>
+              <button
+                type="button"
+                className="workspace-row-action"
+                data-danger
+                aria-label={`Remove ${p}`}
+                title="Remove path"
+                disabled={disabled}
+                onClick={() => removePath(p)}
+              >
+                <X size={13} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </fieldset>
+  );
 }
 
 export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser; projects: Project[] }) {
@@ -32,7 +167,8 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'viewer' | 'admin'>('viewer');
-  const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [createPathDraft, setCreatePathDraft] = useState('');
   const [busy, setBusy] = useState(false);
 
   // Edit form
@@ -40,7 +176,8 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   const [editRole, setEditRole] = useState<'viewer' | 'admin'>('viewer');
   const [editActive, setEditActive] = useState(true);
   const [editPassword, setEditPassword] = useState('');
-  const [editProjects, setEditProjects] = useState<string[]>([]);
+  const [editPaths, setEditPaths] = useState<string[]>([]);
+  const [editPathDraft, setEditPathDraft] = useState('');
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -59,8 +196,10 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
 
   useEffect(() => { void loadUsers(); }, [loadUsers]);
 
-  function toggleSelection(list: string[], id: string): string[] {
-    return list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
+  function mergeDraft(list: string[], draft: string): string[] {
+    const trimmed = draft.trim();
+    if (!trimmed || list.includes(trimmed)) return list;
+    return [...list, trimmed];
   }
 
   async function handleCreate(e: FormEvent) {
@@ -69,6 +208,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
     setBusy(true);
     setError('');
     setNotice('');
+    const finalPaths = role === 'admin' ? [] : mergeDraft(selectedPaths, createPathDraft);
     try {
       const res = await api<{ user: ManagedUser }>('/api/admin/users', {
         method: 'POST',
@@ -76,14 +216,15 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
           username: username.trim(),
           password,
           role,
-          projectIds: role === 'admin' ? [] : selectedProjects,
+          allowedPaths: finalPaths,
         }),
       });
       setUsers((prev) => [...prev, res.user]);
       setUsername('');
       setPassword('');
       setRole('viewer');
-      setSelectedProjects([]);
+      setSelectedPaths([]);
+      setCreatePathDraft('');
       setCreating(false);
       setNotice(`Account "${res.user.username}" created.`);
     } catch (err) {
@@ -93,12 +234,19 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
     }
   }
 
+  const projectMap = new Map(projects.map((p) => [p.id, p]));
+  const pathSuggestions = [...new Set(projects.map((p) => p.root_path))];
+
   function startEdit(u: ManagedUser) {
     setEditingId(u.id);
     setEditRole(u.role);
     setEditActive(u.isActive);
     setEditPassword('');
-    setEditProjects(u.projectIds);
+    const legacyPaths = u.projectIds
+      .map((pid) => projectMap.get(pid)?.root_path)
+      .filter((p): p is string => Boolean(p));
+    setEditPaths([...new Set([...u.allowedPaths, ...legacyPaths])]);
+    setEditPathDraft('');
     setError('');
     setNotice('');
   }
@@ -113,6 +261,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
     setBusy(true);
     setError('');
     setNotice('');
+    const finalPaths = editRole === 'admin' ? [] : mergeDraft(editPaths, editPathDraft);
     try {
       const res = await api<{ user: ManagedUser }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
         method: 'PUT',
@@ -120,12 +269,14 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
           role: editRole,
           isActive: editActive,
           ...(editPassword ? { password: editPassword } : {}),
-          projectIds: editRole === 'admin' ? [] : editProjects,
+          projectIds: [],
+          allowedPaths: finalPaths,
         }),
       });
       setUsers((prev) => prev.map((u) => (u.id === res.user.id ? res.user : u)));
       setEditingId(null);
       setEditPassword('');
+      setEditPathDraft('');
       setNotice(`Updated permissions for "${res.user.username}".`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update user.');
@@ -151,8 +302,6 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
     }
   }
 
-  const projectMap = new Map(projects.map((p) => [p.id, p]));
-
   return (
     <>
       {codexOwnerRestricted && (
@@ -174,7 +323,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
             </button>
           )}
         </div>
-        <p>Scoped users can only view and operate inside the project folders assigned to them.</p>
+        <p>Scoped users can only view and operate inside the project folder paths assigned to them.</p>
 
         {error && <p className="chat-error" role="alert">{error}</p>}
         {notice && <p className="settings-positive" role="status">{notice}</p>}
@@ -197,11 +346,9 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
             </label>
             <label>
               Password (min 8 chars)
-              <input
-                type="password"
-                autoComplete="new-password"
+              <PasswordField
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={setPassword}
                 required
                 minLength={8}
                 maxLength={256}
@@ -217,29 +364,14 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
             </label>
 
             {role === 'viewer' && (
-              <fieldset className="users-project-picker">
-                <legend>Allowed project folders</legend>
-                {projects.length === 0 ? (
-                  <p className="explorer-empty">No projects registered yet. Add projects first.</p>
-                ) : (
-                  <div className="users-project-checks">
-                    {projects.map((p) => (
-                      <label key={p.id} className="users-project-check">
-                        <input
-                          type="checkbox"
-                          checked={selectedProjects.includes(p.id)}
-                          onChange={() => setSelectedProjects((prev) => toggleSelection(prev, p.id))}
-                          disabled={busy}
-                        />
-                        <span>
-                          <strong>{p.name}</strong>
-                          <small>{p.root_path}</small>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </fieldset>
+              <AllowedPathsEditor
+                paths={selectedPaths}
+                draft={createPathDraft}
+                onDraftChange={setCreatePathDraft}
+                onChange={setSelectedPaths}
+                suggestions={pathSuggestions}
+                disabled={busy}
+              />
             )}
 
             <div className="settings-actions">
@@ -260,6 +392,10 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
             {users.map((u) => {
               const isSelf = u.id === currentUser.id;
               const isEditing = editingId === u.id;
+              const displayPaths = [...new Set([
+                ...u.allowedPaths,
+                ...u.projectIds.map((pid) => projectMap.get(pid)?.root_path).filter((p): p is string => Boolean(p)),
+              ])];
               return (
                 <li key={u.id}>
                   <div className="settings-card-toolbar">
@@ -290,18 +426,13 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                     <div className="users-assigned-summary">
                       {u.role === 'admin' ? (
                         <small>Full access to all projects and server settings.</small>
-                      ) : u.projectIds.length === 0 ? (
+                      ) : displayPaths.length === 0 ? (
                         <small>No project folders assigned yet.</small>
                       ) : (
                         <div className="users-project-tags">
-                          {u.projectIds.map((pid) => {
-                            const proj = projectMap.get(pid);
-                            return (
-                              <span key={pid} className="users-project-tag" title={proj?.root_path ?? pid}>
-                                {proj?.name ?? pid}
-                              </span>
-                            );
-                          })}
+                          {displayPaths.map((p) => (
+                            <code key={p} className="users-project-tag" title={p}>{p}</code>
+                          ))}
                         </div>
                       )}
                     </div>
@@ -331,12 +462,10 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                       )}
                       <label>
                         Reset password (optional, min 8 chars)
-                        <input
-                          type="password"
-                          autoComplete="new-password"
+                        <PasswordField
                           placeholder="Leave blank to keep current password"
                           value={editPassword}
-                          onChange={(e) => setEditPassword(e.target.value)}
+                          onChange={setEditPassword}
                           minLength={8}
                           maxLength={256}
                           disabled={busy}
@@ -344,29 +473,14 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                       </label>
 
                       {editRole === 'viewer' && (
-                        <fieldset className="users-project-picker">
-                          <legend>Allowed project folders</legend>
-                          {projects.length === 0 ? (
-                            <p className="explorer-empty">No projects registered yet.</p>
-                          ) : (
-                            <div className="users-project-checks">
-                              {projects.map((p) => (
-                                <label key={p.id} className="users-project-check">
-                                  <input
-                                    type="checkbox"
-                                    checked={editProjects.includes(p.id)}
-                                    onChange={() => setEditProjects((prev) => toggleSelection(prev, p.id))}
-                                    disabled={busy}
-                                  />
-                                  <span>
-                                    <strong>{p.name}</strong>
-                                    <small>{p.root_path}</small>
-                                  </span>
-                                </label>
-                              ))}
-                            </div>
-                          )}
-                        </fieldset>
+                        <AllowedPathsEditor
+                          paths={editPaths}
+                          draft={editPathDraft}
+                          onDraftChange={setEditPathDraft}
+                          onChange={setEditPaths}
+                          suggestions={pathSuggestions}
+                          disabled={busy}
+                        />
                       )}
 
                       <div className="settings-actions">

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { KeyRound, RefreshCw, ScrollText, Search, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, RefreshCw, ScrollText, Search, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AuditLog, AuthUser } from '../lib/types';
 
@@ -10,6 +10,9 @@ export function PasswordDisclosure({ user }: { user: AuthUser }) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -56,10 +59,10 @@ export function PasswordDisclosure({ user }: { user: AuthUser }) {
       {open && <form className="settings-form settings-password-form" onSubmit={save}>
         <p>This does not change your Google or OpenAI password.</p>
         <input type="hidden" name="username" autoComplete="username" value={user.username} />
-        <label>Current password<input name="current-password" type="password" required autoComplete="current-password" disabled={busy} value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} /></label>
-        <label>New password<input name="new-password" type="password" required minLength={8} autoComplete="new-password" aria-describedby={lengthId} disabled={busy} value={newPassword} onChange={e => setNewPassword(e.target.value)} /></label>
+        <label>Current password<div className="password-input-wrap"><input name="current-password" type={showCurrent ? 'text' : 'password'} required autoComplete="current-password" disabled={busy} value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} /><button type="button" className="password-toggle-btn" aria-label={showCurrent ? 'Hide password' : 'Show password'} aria-pressed={showCurrent} disabled={busy} onClick={() => setShowCurrent(v => !v)}>{showCurrent ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>
+        <label>New password<div className="password-input-wrap"><input name="new-password" type={showNew ? 'text' : 'password'} required minLength={8} autoComplete="new-password" aria-describedby={lengthId} disabled={busy} value={newPassword} onChange={e => setNewPassword(e.target.value)} /><button type="button" className="password-toggle-btn" aria-label={showNew ? 'Hide password' : 'Show password'} aria-pressed={showNew} disabled={busy} onClick={() => setShowNew(v => !v)}>{showNew ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>
         <p id={lengthId}>Use at least 8 characters.</p>
-        <label>Confirm new password<input name="confirm-password" type="password" required autoComplete="new-password" disabled={busy} value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
+        <label>Confirm new password<div className="password-input-wrap"><input name="confirm-password" type={showConfirm ? 'text' : 'password'} required autoComplete="new-password" disabled={busy} value={confirmation} onChange={e => setConfirmation(e.target.value)} /><button type="button" className="password-toggle-btn" aria-label={showConfirm ? 'Hide password' : 'Show password'} aria-pressed={showConfirm} disabled={busy} onClick={() => setShowConfirm(v => !v)}>{showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>
         <p className="settings-note"><ShieldCheck size={15} /> Other workspace sessions will be signed out.</p>
         {error && <p className="chat-error" role="alert">{error}</p>}
         {saved && <p className="settings-positive" role="status">Password updated. Other workspace sessions were signed out.</p>}

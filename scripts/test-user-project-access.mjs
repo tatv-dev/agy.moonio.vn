@@ -108,15 +108,33 @@ await test('scoped user can only access assigned project folders and admin can m
     assert.equal((await asDev('GET', '/api/admin/users')).statusCode, 403);
     assert.deepEqual((await asDev('GET', '/api/roots')).json().roots, []);
 
-    // 4. Admin updates permissions: revoke proj-a, grant proj-b
+    // 4. Admin updates permissions using allowedPaths (including a folder not yet registered in projects)
+    const projCDir = path.join(rootDir, 'gamma');
+    fs.mkdirSync(projCDir, { recursive: true });
+    fs.writeFileSync(path.join(projCDir, 'readme.md'), '# Gamma');
+
+    // Reject path outside ALLOWED_ROOTS
+    const badPath = await asAdmin('PUT', `/api/admin/users/${devUser.id}`, {
+      projectIds: [],
+      allowedPaths: [path.dirname(rootDir)],
+    });
+    assert.equal(badPath.statusCode, 403);
+
     const updated = await asAdmin('PUT', `/api/admin/users/${devUser.id}`, {
-      projectIds: ['proj-b'],
+      projectIds: [],
+      allowedPaths: [projBDir, projCDir],
     });
     assert.equal(updated.statusCode, 200, updated.body);
-    assert.deepEqual(updated.json().user.projectIds, ['proj-b']);
+    assert.deepEqual(updated.json().user.allowedPaths, [projBDir, projCDir]);
 
+    // proj-a is now denied; proj-b and auto-registered gamma are allowed
     assert.equal((await asDev('GET', '/api/projects/proj-a/tree')).statusCode, 403);
     assert.equal((await asDev('GET', '/api/projects/proj-b/tree')).statusCode, 200);
+    const devProjects = (await asDev('GET', '/api/projects')).json().projects;
+    assert.equal(devProjects.length, 2);
+    const gamma = devProjects.find((p) => p.root_path === projCDir);
+    assert.ok(gamma, 'gamma folder should be auto-registered and visible to the scoped user');
+    assert.equal((await asDev('GET', `/api/projects/${gamma.id}/tree`)).statusCode, 200);
 
     // 5. Admin deactivates user -> session immediately revoked
     const disabled = await asAdmin('PUT', `/api/admin/users/${devUser.id}`, { isActive: false });

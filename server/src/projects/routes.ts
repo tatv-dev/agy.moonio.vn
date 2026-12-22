@@ -254,22 +254,16 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   app.get('/api/projects', { preHandler: requireAuth }, async (req) => {
     const db = getDb();
     const user = req.authUser!;
-    const projects = (user.role === 'admin'
-      ? db
-          .prepare(
-            'SELECT id, name, root_path, description, default_model, last_opened_at, created_at FROM projects ORDER BY COALESCE(last_opened_at, created_at) DESC',
-          )
-          .all()
-      : db
-          .prepare(
-            `SELECT p.id, p.name, p.root_path, p.description, p.default_model, p.last_opened_at, p.created_at
-             FROM projects p
-             JOIN user_project_access a ON a.project_id = p.id
-             WHERE a.user_id = ?
-             ORDER BY COALESCE(p.last_opened_at, p.created_at) DESC`,
-          )
-          .all(user.id)) as Array<{ root_path: string }>;
-    return { projects: projects.filter(project => isAllowedProject(project.root_path)) };
+    const allProjects = db
+      .prepare(
+        'SELECT id, name, root_path, description, default_model, last_opened_at, created_at FROM projects ORDER BY COALESCE(last_opened_at, created_at) DESC',
+      )
+      .all() as Array<{ id: string; root_path: string }>;
+    return {
+      projects: allProjects.filter(
+        (project) => isAllowedProject(project.root_path) && canUserAccessProject(user, project.id, project.root_path),
+      ),
+    };
   });
 
   app.post('/api/projects/new-folder', { preHandler: requireAdmin }, async (req, reply) => {

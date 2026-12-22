@@ -14,13 +14,15 @@ import {
   authenticateSessionToken,
   canAccessInstance,
 } from './session.js';
-import { listUserProjectIds, setUserProjectIds } from '../projects/access.js';
+import { listUserAllowedPaths, listUserProjectIds, setUserAllowedPaths, setUserProjectIds } from '../projects/access.js';
+import { PathAccessError } from '../projects/fs-safe.js';
 
 const CreateUserSchema = z.object({
   username: z.string().trim().min(2).max(64).regex(/^[a-zA-Z0-9._-]+$/, 'Username may only contain letters, numbers, ".", "_", and "-"'),
   password: z.string().min(8).max(256),
   role: z.enum(['admin', 'viewer']).default('viewer'),
   projectIds: z.array(z.string().trim().min(1).max(128)).max(200).optional().default([]),
+  allowedPaths: z.array(z.string().trim().min(1).max(1024)).max(200).optional().default([]),
 });
 
 const UpdateUserSchema = z.object({
@@ -28,6 +30,7 @@ const UpdateUserSchema = z.object({
   isActive: z.boolean().optional(),
   password: z.string().min(8).max(256).optional(),
   projectIds: z.array(z.string().trim().min(1).max(128)).max(200).optional(),
+  allowedPaths: z.array(z.string().trim().min(1).max(1024)).max(200).optional(),
 });
 
 const LoginSchema = z.object({
@@ -232,6 +235,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         role: u.role,
         isActive: u.is_active === 1,
         projectIds: u.role === 'admin' ? [] : listUserProjectIds(u.id),
+        allowedPaths: u.role === 'admin' ? [] : listUserAllowedPaths(u.id),
         createdAt: u.created_at,
         updatedAt: u.updated_at,
       })),
@@ -244,7 +248,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       const msg = parsed.error.issues[0]?.message || 'Invalid user payload';
       return reply.code(400).send({ error: msg });
     }
-    const { username, password, role, projectIds } = parsed.data;
+    const { username, password, role, projectIds, allowedPaths } = parsed.data;
     const db = getDb();
     const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
     if (existing) {
@@ -254,12 +258,24 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const id = crypto.randomUUID();
     const now = Date.now();
     const passwordHash = hashPassword(password);
-    db.prepare(
-      'INSERT INTO users (id, username, password_hash, role, is_active, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 0, NULL, ?, ?)',
-    ).run(id, username, passwordHash, role, now, now);
-
-    const assigned = role === 'admin' ? [] : setUserProjectIds(id, projectIds);
-    logAudit(req.authUser!.id, 'auth.user_create', `${username} (${role}, projects=${assigned.length})`, req.ip);
+    let assigned: string[] = [];
+    let assignedPaths: string[] = [];
+    try {
+      db.prepare(
+        'INSERT INTO users (id, username, password_hash, role, is_active, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 0, NULL, ?, ?)',
+      ).run(id, username, passwordHash, role, now, now);
+      if (role !== 'admin') {
+        assigned = setUserProjectIds(id, projectIds);
+        assignedPaths = setUserAllowedPaths(id, allowedPaths);
+      }
+    } catch (err) {
+      db.prepare('DELETE FROM users WHERE id = ?').run(id);
+      if (err instanceof PathAccessError) {
+        return reply.code(err.statusCode).send({ error: err.message });
+      }
+      throw err;
+    }
+    logAudit(req.authUser!.id, 'auth.user_create', `${username} (${role}, paths=${assignedPaths.length}, projects=${assigned.length})`, req.ip);
 
     return reply.code(201).send({
       user: {
@@ -268,6 +284,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         role,
         isActive: true,
         projectIds: assigned,
+        allowedPaths: assignedPaths,
         createdAt: now,
         updatedAt: now,
       },
@@ -307,13 +324,27 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       if (!nextActive) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
     }
 
-    const assigned = nextRole === 'admin'
-      ? (setUserProjectIds(id, []), [])
-      : parsed.data.projectIds !== undefined
-        ? setUserProjectIds(id, parsed.data.projectIds)
-        : listUserProjectIds(id);
+    let assigned: string[];
+    let assignedPaths: string[];
+    try {
+      assigned = nextRole === 'admin'
+        ? (setUserProjectIds(id, []), [])
+        : parsed.data.projectIds !== undefined
+          ? setUserProjectIds(id, parsed.data.projectIds)
+          : listUserProjectIds(id);
+      assignedPaths = nextRole === 'admin'
+        ? (setUserAllowedPaths(id, []), [])
+        : parsed.data.allowedPaths !== undefined
+          ? setUserAllowedPaths(id, parsed.data.allowedPaths)
+          : listUserAllowedPaths(id);
+    } catch (err) {
+      if (err instanceof PathAccessError) {
+        return reply.code(err.statusCode).send({ error: err.message });
+      }
+      throw err;
+    }
 
-    logAudit(req.authUser!.id, 'auth.user_update', `${target.username} (${nextRole}, active=${nextActive}, projects=${assigned.length})`, req.ip);
+    logAudit(req.authUser!.id, 'auth.user_update', `${target.username} (${nextRole}, active=${nextActive}, paths=${assignedPaths.length}, projects=${assigned.length})`, req.ip);
 
     return {
       user: {
@@ -322,6 +353,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         role: nextRole,
         isActive: nextActive,
         projectIds: assigned,
+        allowedPaths: assignedPaths,
         createdAt: target.created_at,
         updatedAt: now,
       },

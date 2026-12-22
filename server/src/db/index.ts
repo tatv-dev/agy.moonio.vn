@@ -81,6 +81,16 @@ function runMigrations(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_user_project_access_user ON user_project_access(user_id);
     CREATE INDEX IF NOT EXISTS idx_user_project_access_project ON user_project_access(project_id);
 
+    CREATE TABLE IF NOT EXISTS user_allowed_paths (
+      user_id TEXT NOT NULL,
+      folder_path TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, folder_path),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_user_allowed_paths_user ON user_allowed_paths(user_id);
+
     CREATE TABLE IF NOT EXISTS agent_sessions (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,

@@ -431,7 +431,17 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .users-row-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .users-assigned-summary { margin-top: 6px; color: var(--muted); }
 .users-project-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.users-project-tag { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 11px; }
+.users-project-tag { display: inline-flex; align-items: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 11px; }
+.password-input-wrap { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.password-input-wrap:focus-within { border-color: var(--accent); }
+.password-input-wrap input { flex: 1; min-width: 0; border: 0 !important; background: transparent !important; outline: none; }
+.password-toggle-btn { display: grid; place-items: center; flex: none; width: 32px; height: 30px; color: var(--muted); cursor: pointer; border-radius: 5px; }
+.password-toggle-btn:hover { color: var(--text); }
+.users-path-add { display: flex; gap: 6px; align-items: center; }
+.users-path-add input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; font-size: 12px; }
+.users-path-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.users-path-item { display: flex; align-items: center; gap: 6px; padding: 3px 4px 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
+.users-path-item code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text); }
 .explorer-project-row { display: flex; align-items: center; gap: 2px; padding-inline-end: 3px; }
 .explorer-project-entry > svg { flex: none; }
 .explorer-add { color: var(--accent); font-weight: 600; }
