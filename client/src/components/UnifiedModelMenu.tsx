@@ -437,7 +437,7 @@ export function UnifiedModelMenu({
           )}
           {(!term || filtered.some(row => row.provider === 'local')) && (
             <section aria-label="Local models">
-              <div className="composer-popover-heading"><strong>Local</strong></div>
+              <h3 className="composer-popover-heading font-semibold">Local</h3>
               {localCatalogStatus && <p className="composer-popover-heading" role="status">{localCatalogStatus}</p>}
               {filtered.filter(row => row.provider === 'local').map(row => (
                 <div className="composer-model-row" key={row.key}>

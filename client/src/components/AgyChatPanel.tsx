@@ -666,8 +666,17 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       if (text || files.length) queued.current = { id: data.session.id, text: text ?? '', attachments: files };
       setMode(targetProvider);
       setSession(data.session);
-      setProviderNotice('');
-    } catch (err) { setError(err instanceof Error ? err.message : 'Could not create conversation.'); }
+      if (isLocal && targetProvider !== 'local') {
+        setPrompt('');
+        setSkillTrigger(null);
+        setProviderNotice(`Started a new ${providerLabel(targetProvider)} conversation. Local history was not shared.`);
+      } else {
+        setProviderNotice('');
+      }
+    } catch (err) {
+      pendingSelection.current = null;
+      setError(err instanceof Error ? err.message : 'Could not create conversation.');
+    }
     finally { setBusy(false); }
   }
 
@@ -826,11 +835,11 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       return;
     }
     if (running || sending.current) {
-      if (targetProvider !== selectedProvider) {
+      if (targetProvider !== selectedProvider && !isLocal) {
         setModelError('Wait for the current turn to finish before switching providers.');
         return;
       }
-      if (session) {
+      if (session && !isLocal) {
         send({
           type: 'queue_model',
           ...(modelId ? { modelId } : {}),
@@ -844,7 +853,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
           : effectiveAgyModels?.reasoning?.options.find(r => r.id === reasoningId)?.name;
         setNextModelLabel(labelReason ? `${labelBase} (${labelReason})` : labelBase);
       }
-      return;
+      if (!isLocal) return;
     }
     if (targetProvider === selectedProvider && session) {
       if (modelId && modelId !== models?.currentId) {
@@ -975,7 +984,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         {!sessions.length && <p>No conversations with messages for this project yet.</p>}
         {sessions.map(item => {
           const itemRunning = item.id === session?.id ? running : item.status === 'running';
-          return <button type="button" key={item.id} className="history-item" aria-current={item.id === session?.id} disabled={!canStartNew} onClick={() => { if (item.id !== session?.id) git.cancel(); setError(''); setProviderNotice(''); setMode(chatProvider(item.mode)); setSession(item); onCloseHistory(); }}>
+          return <button type="button" key={item.id} className="history-item" aria-current={item.id === session?.id} disabled={!canStartNew} onClick={() => { if (item.id !== session?.id) git.cancel(); if (isLocal && item.mode !== 'local') { setPrompt(''); setSkillTrigger(null); } setError(''); setProviderNotice(''); setMode(chatProvider(item.mode)); setSession(item); onCloseHistory(); }}>
             <span className="history-item-title">{itemRunning && <span className="history-running-dot" aria-label="Running" title="Working in background" />}{item.title}</span>
             <small>{itemRunning ? 'Working' : new Date(item.updated_at).toLocaleDateString()}</small>
           </button>;
