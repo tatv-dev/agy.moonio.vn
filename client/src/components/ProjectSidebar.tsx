@@ -9,24 +9,20 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-  Plus,
   Search,
   Trash2,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { gitDecorations } from '../lib/git-decorations';
-import { ProjectImport } from './ProjectImport';
 import { ProjectSearch, type SearchTree } from './ProjectSearch';
 import { searchHighlightParts } from '../lib/project-search-tree';
 import type { RequestConfirm } from './WorkspaceConfirm';
 import type { FileEntry, GitStatusResult, Project, SearchLocation } from '../lib/types';
 
 interface ProjectSidebarProps {
-  projectsRequest: number;
-  projects: Project[];
   activeProject: Project | null;
-  onSelectProject: (project: Project) => void;
-  onProjectsChanged: () => void;
+  projectsOpen: boolean;
+  onOpenProjects: () => void;
   onOpenFile: (filePath: string, location?: SearchLocation) => void;
   activeFilePath: string | null;
   refreshTrigger?: number;
@@ -52,11 +48,9 @@ function Highlight({ text, query, start }: { text: string; query: string; start?
 }
 
 export function ProjectSidebar({
-  projectsRequest,
-  projects,
   activeProject,
-  onSelectProject,
-  onProjectsChanged,
+  projectsOpen,
+  onOpenProjects,
   onOpenFile,
   activeFilePath,
   refreshTrigger = 0,
@@ -65,7 +59,6 @@ export function ProjectSidebar({
   requestConfirm,
 }: ProjectSidebarProps) {
   const decorations = useMemo(() => gitStatus?.isRepo ? gitDecorations(gitStatus.files) : null, [gitStatus]);
-  const [projectsOpen, setProjectsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchToggle = useRef<HTMLButtonElement>(null);
 
@@ -73,7 +66,6 @@ export function ProjectSidebar({
     setSearchOpen(false);
     searchToggle.current?.focus();
   }
-  const [query, setQuery] = useState('');
   const [treeCache, setTreeCache] = useState<Record<string, FileEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [showHidden, setShowHidden] = useState(false);
@@ -89,10 +81,6 @@ export function ProjectSidebar({
   const showHiddenRef = useRef(showHidden);
   showHiddenRef.current = showHidden;
   const refreshingRef = useRef(false);
-
-  const [addMode, setAddMode] = useState<'open' | 'new' | null>(null);
-
-  useEffect(() => { if (projectsRequest) setProjectsOpen(true); }, [projectsRequest]);
 
   const loadDir = useCallback(async (dirPath: string, silent = false) => {
     const id = activeProjectId.current;
@@ -220,14 +208,6 @@ export function ProjectSidebar({
     } catch (err) { if (activeProjectId.current === id) setActionError(err instanceof ApiError ? err.message : 'Failed to delete'); }
   }
 
-  async function handleDeleteProject(proj: Project) {
-    setActionError('');
-    try {
-      await api(`/api/projects/${proj.id}`, { method: 'DELETE' });
-      onProjectsChanged();
-    } catch (err) { setActionError(err instanceof ApiError ? err.message : 'Failed to remove project'); }
-  }
-
   function renderTree(dirPath: string, depth: number, filter?: SearchTree) {
     const entries = (filter ? filter.children.get(dirPath) : treeCache[dirPath]) ?? [];
     return entries.map((entry) => {
@@ -308,32 +288,17 @@ export function ProjectSidebar({
     </>;
   }
 
-  const matching = projects.filter(project => `${project.name} ${project.root_path}`.toLowerCase().includes(query.trim().toLowerCase()));
   return <section className="project-sidebar explorer-sidebar" aria-label="Projects and files">
     <div className="explorer-context">
-      <button type="button" className="explorer-switch" aria-label="Browse projects" aria-expanded={projectsOpen} onClick={() => { setProjectsOpen(value => !value); setQuery(''); }}>
-        <span className="explorer-project-icon"><FolderOpen size={16} /></span><span className="explorer-context-text"><small>Project</small><strong>{activeProject?.name ?? 'Choose a project'}</strong></span><ChevronDown size={14} />
+      <button type="button" className="explorer-switch" aria-label="Browse projects" aria-expanded={projectsOpen} aria-controls={projectsOpen ? 'project-picker' : undefined} onClick={onOpenProjects}>
+        <span className="explorer-project-icon"><FolderOpen size={16} /></span><span className="explorer-context-text"><small>Project</small><strong>{activeProject?.name ?? 'Choose a project'}</strong></span><ChevronRight size={14} />
       </button>
       {activeProject && <p className="explorer-root" title={activeProject.root_path}>{activeProject.root_path}</p>}
     </div>
     <div className="explorer-body">
       {actionError && <p className="ide-inline-error" role="alert">{actionError}</p>}
-      {(projectsOpen || !activeProject) && <section className="explorer-projects" aria-label="Project picker">
-        {addMode ? <ProjectImport mode={addMode} onCancel={() => setAddMode(null)} onAdded={project => {
-          setAddMode(null); setProjectsOpen(false); setQuery(''); onSelectProject(project); onProjectsChanged();
-        }} /> : <>
-          <button type="button" className="explorer-add" onClick={() => setAddMode('new')}><Plus size={16} /> New project</button>
-          <button type="button" className="explorer-add" onClick={() => setAddMode('open')}><FolderOpen size={16} /> Open a folder</button>
-          {projects.length > 4 && <label className="explorer-field"><span className="sr-only">Search projects</span><input type="search" placeholder="Search projects…" value={query} onChange={event => setQuery(event.target.value)} /></label>}
-          <p className="explorer-label">Your projects</p>
-          {!matching.length && <p className="explorer-empty">{projects.length ? 'No matching projects.' : 'Open an existing folder on this server to get started.'}</p>}
-          {matching.map(project => <div className="explorer-project-row workspace-row" key={project.id} data-selected={activeProject?.id === project.id || undefined}>
-            <button type="button" className="explorer-project-entry workspace-row-main" aria-current={activeProject?.id === project.id || undefined} title={project.root_path} onClick={() => { setProjectsOpen(false); setQuery(''); onSelectProject(project); }}><Folder size={15} /><span><strong>{project.name}</strong><small>{project.root_path}</small></span></button>
-            <button className="workspace-row-action" data-danger type="button" aria-label={`Remove ${project.name} from workspace`} title="Remove from workspace" onClick={() => requestConfirm({ message: `Remove ${project.name} from the workspace? Files on disk will be kept.`, label: 'Remove project', run: () => void handleDeleteProject(project) })}><Trash2 size={13} /></button>
-          </div>)}
-        </>}
-      </section>}
-      {activeProject && !((projectsOpen || !activeProject) && addMode) && <section className="explorer-files" aria-label="Project files">
+      {!activeProject && <p className="explorer-empty">Choose a project from the Projects panel to browse its files.</p>}
+      {activeProject && <section className="explorer-files" aria-label="Project files">
         <header className="explorer-files-bar"><strong className="explorer-label">{searchOpen ? 'Project Search' : 'Files'}</strong><div>
           <button ref={searchToggle} className="ui-button" type="button" aria-label={searchOpen ? 'Close project search' : 'Search project'} title={searchOpen ? 'Close project search' : 'Search project'} aria-pressed={searchOpen} onClick={() => setSearchOpen(value => !value)}><Search size={15} /></button>
           {!searchOpen && <>

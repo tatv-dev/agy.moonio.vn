@@ -3,6 +3,7 @@ import { Activity, Bot, ChevronDown, ChevronRight, FileCode2, FolderOpen, GitBra
 import { api } from '../lib/api';
 import type { AllowedRoot, AuthUser, GitStatusResult, OpenTab, Project, SearchLocation, SystemStatus } from '../lib/types';
 import { ProjectSidebar } from '../components/ProjectSidebar';
+import { ProjectPickerPanel } from '../components/ProjectPickerPanel';
 import { FilePreviewModal } from '../components/FilePreviewModal';
 import { ProjectServicesPanel } from '../components/ProjectServicesPanel';
 import { ProjectTasksPanel } from '../components/ProjectTasksPanel';
@@ -21,8 +22,8 @@ const compactViews = [
   { id: 'chat', label: 'Chat', Icon: Bot }, { id: 'editor', label: 'Editor', Icon: FileCode2 },
   { id: 'terminal', label: 'Terminal', Icon: Terminal },
 ] as const;
-type View = typeof compactViews[number]['id'] | 'inspector' | 'history' | 'services' | 'tasks';
-type RightPane = 'chat' | 'settings' | 'history' | 'services' | 'tasks' | null;
+type View = typeof compactViews[number]['id'] | 'inspector' | 'history' | 'services' | 'tasks' | 'projects';
+type RightPane = 'chat' | 'settings' | 'history' | 'services' | 'tasks' | 'projects' | null;
 type Diff = { path: string; original: string; modified: string; context?: string };
 const minSidebarWidth = 244;
 const maxSidebarWidth = () => Math.max(minSidebarWidth, Math.min(560, Math.floor(window.innerWidth * 0.43)));
@@ -66,7 +67,6 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [widthLimit, setWidthLimit] = useState(maxSidebarWidth);
   const [fileShare, setFileShare] = useState(() => preference('agy-sidebar-split', 52, 25, 75));
   const sidebarStack = useRef<HTMLDivElement>(null);
-  const [sidebarRequest, requestSidebar] = useState(0);
   const [filesRevision, setFilesRevision] = useState(0);
   const [gitSnapshot, setGitSnapshot] = useState<{ projectId: string; status: GitStatusResult } | null>(null);
   const [skillsRevision, setSkillsRevision] = useState(0);
@@ -97,6 +97,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const historyOpen = right === 'history' && Boolean(activeProject);
   const servicesOpen = right === 'services' && Boolean(activeProject) && admin;
   const tasksOpen = right === 'tasks' && Boolean(activeProject) && admin;
+  const projectsOpen = right === 'projects';
   const chatDocked = center === 'editor' && right === 'chat';
   const activeProjectId = activeProject?.id;
   const explorerGitStatus = gitSnapshot && gitSnapshot.projectId === activeProjectId ? gitSnapshot.status : null;
@@ -254,7 +255,14 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
   const handleOpenSkills = useCallback(() => showSettings('skills'), []);
   const centerRef = useRef(center);
   centerRef.current = center;
-  const openProjects = useCallback(() => { setLeft(true); setCompactView('explorer'); requestSidebar(v => v + 1); }, []);
+  const openProjects = useCallback(() => {
+    setRight(prev => prev === 'projects' ? (centerRef.current === 'editor' ? 'chat' : null) : 'projects');
+    setCompactView(prev => prev === 'projects' ? 'chat' : 'projects');
+  }, []);
+  const closeProjects = useCallback(() => {
+    setRight(prev => prev === 'projects' ? (centerRef.current === 'editor' ? 'chat' : null) : prev);
+    setCompactView(prev => prev === 'projects' ? 'chat' : prev);
+  }, []);
   const handleCloseHistory = useCallback(() => {
     setRight(prev => prev === 'history' ? (centerRef.current === 'editor' ? 'chat' : null) : prev);
     setCompactView(prev => prev === 'history' ? 'chat' : prev);
@@ -404,7 +412,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         <button type="button" className="ui-button ide-desktop" title="Toggle left sidebar" aria-label="Toggle left sidebar" aria-pressed={Boolean(left)} onClick={() => setLeft(prev => !prev)}><PanelLeft size={17} /></button>
         <div className="work-brand" aria-hidden="true"><span><Bot size={17} /></span></div>
         <ChevronRight className="ide-crumb ide-desktop" size={14} />
-        <button type="button" className="ui-button work-project" onClick={openProjects} aria-label="Browse projects"><FolderOpen size={15} /><span>{activeProject?.name ?? 'Projects'}</span></button>
+        <button type="button" className="ui-button work-project" onClick={openProjects} aria-label="Browse projects" aria-expanded={projectsOpen} aria-controls={projectsOpen ? 'project-picker' : undefined}><FolderOpen size={15} /><span>{activeProject?.name ?? 'Projects'}</span></button>
       </div>
       <nav className="ide-main-nav ide-desktop" aria-label="Main workspace">
         <button type="button" className="ui-button" aria-pressed={center === 'chat'} onClick={openChat}><Bot size={16} /> Chat</button>
@@ -425,7 +433,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         <div className="workspace-sidebar-stack" ref={sidebarStack} data-git={showGit && Boolean(activeProject)} style={{ '--explorer-share': `${fileShare}fr`, '--git-share': `${100 - fileShare}fr` } as CSSProperties}>
           <section id="workspace-explorer" className="workspace-sidebar-pane workspace-files-pane" aria-label="Explorer">
             <header className="ide-pane-bar"><strong>Explorer</strong>{activeProject && <button className="ui-button" type="button" aria-label={showGit ? 'Hide source control' : 'Show source control'} title={showGit ? 'Hide source control' : 'Show source control'} aria-pressed={showGit} onClick={toggleGit}><GitBranch size={15} /><span>Git</span></button>}</header>
-            <ProjectSidebar projects={projects} activeProject={activeProject} onSelectProject={selectProject} onProjectsChanged={loadProjects} onOpenFile={(path, location) => void openFile(path, location)} activeFilePath={diff ? diff.path : activeTab} projectsRequest={sidebarRequest} refreshTrigger={filesRevision} gitStatus={explorerGitStatus} onFilesChanged={filesChanged} requestConfirm={requestConfirm} />
+            <ProjectSidebar activeProject={activeProject} projectsOpen={projectsOpen} onOpenProjects={openProjects} onOpenFile={(path, location) => void openFile(path, location)} activeFilePath={diff ? diff.path : activeTab} refreshTrigger={filesRevision} gitStatus={explorerGitStatus} onFilesChanged={filesChanged} requestConfirm={requestConfirm} />
           </section>
           {showGit && activeProject && <>
             <SidebarSplitter axis="y" controls="workspace-explorer" label="Resize Explorer and Git panes" min={25} max={75} step={5} value={fileShare} scale={() => 100 / Math.max(1, (sidebarStack.current?.clientHeight ?? 0) - 7)} onChange={setFileShare} />
@@ -437,7 +445,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         </div>
       </aside>
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
-      <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
+      <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen || projectsOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
           {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? handleOpenAccounts : undefined} canViewQuota={admin} quotaUsage={quotaUsage} onQuotaUsage={setQuotaUsage} initialSessionId={sessionId} onSessionChange={handleSessionChange} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={handleToggleHistory} onCloseHistory={handleCloseHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={handleOpenSkills} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
@@ -445,6 +453,12 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} searchTarget={searchTarget} onSearchTargetRevealed={setSearchTarget} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
         </section>}
         {historyOpen && <aside id="conversation-history" className="ide-right ide-history" aria-label="Conversation history" ref={setHistoryTarget} />}
+        {projectsOpen && <aside id="project-picker" className="ide-right ide-projects" aria-label="Projects">
+          <header className="ide-pane-bar"><strong>Projects</strong><button type="button" className="ui-button" aria-label="Close projects panel" onClick={closeProjects}><X size={16} /></button></header>
+          <div className="ide-fill ide-inspector-content">
+            <ProjectPickerPanel projects={projects} activeProject={activeProject} onSelectProject={selectProject} onProjectsChanged={loadProjects} onClose={closeProjects} requestConfirm={requestConfirm} />
+          </div>
+        </aside>}
         {servicesOpen && activeProject && <aside id="project-services" className="ide-right ide-services" aria-label="Project services">
           <header className="ide-pane-bar"><strong>Services</strong><button type="button" className="ui-button" aria-label="Close services" onClick={closeServices}><X size={16} /></button></header>
           <div className="ide-fill ide-inspector-content">
