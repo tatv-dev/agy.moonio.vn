@@ -16,6 +16,10 @@ The hidden-files toggle also applies to search. Search skips symlinks and common
 - **Account Lockout & Rate Limiting**: Progressive lockout after 5 failed login attempts (15 minutes) plus per-IP rate limiting.
 - **Project allowlist**: File and Git endpoints validate project paths against `ALLOWED_ROOTS`, including resolved symlink targets. AGY and PTY sessions check their project directory before launching. This is not OS-level isolation for commands they run, or per-user access control.
 
+## Local models
+
+See [Local inference on Rocky Linux 9](docs/local-inference.md) for the optional local model picker, chat, and Commit & Push skill.
+
 ## Rocky Linux 9 Deployment
 
 ### 1. System Prerequisites

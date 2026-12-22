@@ -16,6 +16,7 @@ import { ptyManager, type PtySession } from './pty-manager.js';
 import { findCodexSession } from '../codex/provider.js';
 import { getDb } from '../db/index.js';
 import { resolveSkillAttachments } from '../skills/routes.js';
+import { localManager } from './local-runtime.js';
 
 function checkWsOrigin(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
@@ -93,6 +94,7 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
 
   return () => {
     ptyManager.stopAll();
+    localManager.stopAll();
     acpManager.stopAll();
     acpWss.close();
     ptyWss.close();
@@ -108,8 +110,8 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
   }
 
   const projectRow = getDb()
-    .prepare('SELECT s.project_id, s.mode, p.root_path FROM agent_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ? AND s.user_id = ?')
-    .get(sessionId, user.id) as { project_id: string; mode: string; root_path: string } | undefined;
+    .prepare('SELECT s.project_id, s.mode, s.local_model_id, p.root_path FROM agent_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ? AND s.user_id = ?')
+    .get(sessionId, user.id) as { project_id: string; mode: string; local_model_id: string | null; root_path: string } | undefined;
   if (!projectRow) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'Agent session not found' } }));
     ws.close();
@@ -126,7 +128,15 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
     return;
   }
 
-  const runtime = acpManager.getOrCreate(sessionId, user.id) ?? findCodexSession(sessionId, user.id);
+  const canAccessProject = () => canUserAccessProject(user, projectRow.project_id);
+  if (projectRow.mode === 'local') {
+    handleLocalSocket(ws, sessionId, user.id, projectRow.local_model_id, canAccessProject);
+    return;
+  }
+
+  const runtime = projectRow.mode === 'codex'
+    ? findCodexSession(sessionId, user.id)
+    : acpManager.getOrCreate(sessionId, user.id);
   if (!runtime) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'Agent session not found' } }));
     ws.close();
@@ -163,6 +173,12 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
 
   ws.on('message', async (raw) => {
     try {
+      const current = getDb().prepare('SELECT mode FROM agent_sessions WHERE id = ? AND user_id = ?')
+        .get(sessionId, user.id) as { mode: string } | undefined;
+      if (current?.mode !== projectRow.mode || !canAccessProject()) {
+        ws.close(1008, 'Session access or provider changed');
+        return;
+      }
       const msg = JSON.parse(raw.toString('utf8')) as {
         type: string;
         id?: string;
@@ -212,6 +228,73 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
 
   ws.on('close', () => {
     runtime.off('event', onEvent);
+  });
+}
+
+function handleLocalSocket(
+  ws: WebSocket,
+  sessionId: string,
+  userId: string,
+  modelId: string | null,
+  canAccessProject: () => boolean,
+): void {
+  const runtime = localManager.getOrCreate(sessionId, userId, modelId, canAccessProject);
+  const onEvent = (event: AcpEvent) => {
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
+  };
+  const close = () => ws.close(1008, 'Local session closed');
+  const send = (type: AcpEvent['type'], payload: Record<string, unknown>) => onEvent({ type, sessionId, payload });
+
+  runtime.on('event', onEvent);
+  runtime.once('dispose', close);
+  send('status', { status: runtime.getStatus(), mode: runtime.mode });
+  const snapshot = runtime.getSnapshot();
+  if (snapshot) send('turn_snapshot', snapshot);
+  // New conversations may send a prompt immediately without a prepare message.
+  void runtime.prepare();
+
+  ws.on('message', (raw) => {
+    if (ws.readyState !== ws.OPEN) return;
+    try {
+      if (!canAccessProject()) { close(); return; }
+      const msg = JSON.parse(raw.toString('utf8')) as {
+        type?: string; id?: unknown; text?: unknown; modelId?: unknown; attachments?: unknown;
+      };
+      switch (msg.type) {
+        case 'prepare': void runtime.prepare(); break;
+        case 'prompt':
+          if (msg.attachments != null && (!Array.isArray(msg.attachments) || msg.attachments.length > 0)) {
+            runtime.rejectPrompt('Local chat does not support attachments. Paste the text into your message instead.');
+            break;
+          }
+          runtime.sendPrompt(typeof msg.text === 'string' ? msg.text : '');
+          break;
+        case 'set_model':
+        case 'queue_model': {
+          const id = typeof msg.modelId === 'string' ? msg.modelId.trim() : '';
+          if (!id || id.length > 256) { send('model_error', { message: 'Choose a listed local model.' }); break; }
+          if (msg.type === 'set_model') void runtime.setModel(id);
+          else runtime.queueModelSelection(id);
+          break;
+        }
+        case 'queue_edit':
+          if (typeof msg.id === 'string' && typeof msg.text === 'string') runtime.editQueuedPrompt(msg.id, msg.text);
+          break;
+        case 'queue_delete':
+          if (typeof msg.id === 'string') runtime.deleteQueuedPrompt(msg.id);
+          break;
+        case 'cancel': runtime.cancel(); break;
+        // Local chat has no reasoning settings, execution modes or permission RPCs.
+      }
+    } catch {
+      // Ignore malformed messages.
+    }
+  });
+
+  ws.on('close', () => {
+    runtime.off('event', onEvent);
+    runtime.off('dispose', close);
+    localManager.release(sessionId, runtime);
   });
 }
 

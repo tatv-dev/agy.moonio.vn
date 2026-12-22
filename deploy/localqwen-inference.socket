@@ -1,0 +1,12 @@
+[Unit]
+Description=Private socket for AGY Control local inference
+
+[Socket]
+ListenStream=/run/localqwen-inference.sock
+SocketUser=agyweb
+SocketGroup=agyweb
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

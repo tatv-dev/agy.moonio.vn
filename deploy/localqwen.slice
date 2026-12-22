@@ -1,0 +1,7 @@
+[Unit]
+Description=Shared resource limits for AGY Control local inference
+
+[Slice]
+CPUQuota=200%
+MemoryMax=3G
+MemorySwapMax=0

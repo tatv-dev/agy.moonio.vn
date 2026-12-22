@@ -1,0 +1,27 @@
+.commit-push-preview {
+  padding: 10px 12px;
+  margin-block: 0 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 8px;
+  max-height: min(42vh, 320px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.commit-push-preview header,
+.commit-push-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.commit-push-preview dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin-block: 8px;
+}
+.commit-push-preview dt { color: var(--muted); }
+.commit-push-preview dd { margin: 0; white-space: pre-wrap; }
+.commit-push-preview p { margin-block: 8px; }
+.commit-push-preview p[role="alert"] { color: var(--danger); }
+.commit-push-actions { justify-content: flex-end; flex-wrap: wrap; }

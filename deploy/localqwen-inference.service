@@ -1,0 +1,23 @@
+[Unit]
+Description=AGY Control local model inference
+Requires=localqwen-inference.socket
+
+[Service]
+Type=simple
+DynamicUser=yes
+Slice=localqwen.slice
+CPUQuota=200%
+MemoryMax=3G
+MemorySwapMax=0
+ExecStart=/usr/bin/node /opt/agy-control/deploy/localqwen-inference.mjs
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+UMask=0077

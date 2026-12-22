@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import {
-  ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, FileText, History,
+  ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Cpu, FileText, History,
   Paperclip, Pencil, Plus, RefreshCw, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Wrench, X, Zap,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
@@ -8,14 +8,23 @@ import Markdown from 'react-markdown';
 import { api, buildWsUrl } from '../lib/api';
 import { type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
+import { CommitPushSkill, commitPushSkill, isCommitPushCommand, useCommitPushSkill } from './CommitPushSkill';
 import { FilePreviewModal } from './FilePreviewModal';
 import { type WorkspaceSkill } from './SkillsSettings';
 import { UnifiedModelMenu, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
 import type { RequestConfirm } from './WorkspaceConfirm';
-import type { AgentMessage, AgentSession, DefaultModelPref, PermissionRequest, Project } from '../lib/types';
+import type { AgentMessage, AgentSession, ChatProvider as Provider, DefaultModelPref, LocalCatalogModel, PermissionRequest, Project } from '../lib/types';
 
 type LinkState = 'connecting' | 'ready' | 'offline';
-type Provider = 'acp' | 'codex';
+function chatProvider(mode: AgentSession['mode']): Provider {
+  return mode === 'headless' ? 'acp' : mode;
+}
+
+function providerLabel(provider: Provider) {
+  return provider === 'local' ? 'Local' : provider === 'codex' ? 'Codex' : 'Antigravity';
+}
+const composerChevronSpacing = { marginInlineStart: 1, marginInlineEnd: 4 };
+
 type ExecutionMode = 'review' | 'turbo';
 type QueueItem = {
   id: string;
@@ -147,6 +156,10 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   }, [preferredProvider, session]);
   const [codexCatalog, setCodexCatalog] = useState<CodexCatalogModel[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
+  const [localCatalog, setLocalCatalog] = useState<LocalCatalogModel[]>([]);
+  const [localLoading, setLocalLoading] = useState(true);
+  const [localCatalogError, setLocalCatalogError] = useState('');
+  const localCatalogRequest = useRef<AbortController | null>(null);
   const [changing, setChanging] = useState(false);
   const [nextModelLabel, setNextModelLabel] = useState('');
   const [modelError, setModelError] = useState('');
@@ -185,6 +198,23 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   useEffect(() => () => {
     if (filesNotifyTimer.current !== null) window.clearTimeout(filesNotifyTimer.current);
   }, []);
+  const selectedProvider = chatProvider(session?.mode ?? mode);
+  const isLocal = selectedProvider === 'local';
+  const localModelId = isLocal ? session?.local_model_id ?? null : null;
+  const scope = JSON.stringify([project.id, session?.id, selectedProvider, localModelId]);
+  const git = useCommitPushSkill(scope, notifyFilesChangedNow);
+  const attachmentScope = useRef(0);
+  useLayoutEffect(() => {
+    attachmentScope.current += 1;
+    if (isLocal) {
+      setAttachments([]);
+      setDragging(false);
+    }
+    return () => { attachmentScope.current += 1; };
+  }, [scope, isLocal]);
+
+  function notifyFilesChangedNow() { notifyFilesChanged(true); }
+
   const handlePreviewFile = useCallback((path: string, title?: string) => {
     setPreviewFile({ path, title });
   }, []);
@@ -283,7 +313,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
           if (!active) return;
           restoringSession.current = false;
           if (match) {
-            setMode(match.mode === 'codex' ? 'codex' : 'acp');
+            setMode(chatProvider(match.mode));
             setSession(current => current ?? match);
           } else {
             onSessionChangeRef.current?.(null);
@@ -327,6 +357,30 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   useEffect(() => { void fetchCodexCatalog(); }, [fetchCodexCatalog]);
 
+  const fetchLocalCatalog = useCallback(async () => {
+    localCatalogRequest.current?.abort();
+    const request = new AbortController();
+    localCatalogRequest.current = request;
+    setLocalLoading(true);
+    setLocalCatalogError('');
+    try {
+      const data = await api<{ models: LocalCatalogModel[] }>('/api/local/models', { cache: 'no-store', signal: request.signal });
+      if (!request.signal.aborted) setLocalCatalog(data.models);
+    } catch {
+      if (!request.signal.aborted) {
+        setLocalCatalog([]);
+        setLocalCatalogError('Local models are unavailable. Refresh models to retry.');
+      }
+    } finally {
+      if (!request.signal.aborted) setLocalLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchLocalCatalog();
+    return () => localCatalogRequest.current?.abort();
+  }, [fetchLocalCatalog]);
+
   useEffect(() => {
     if (!keepBottom.current || !scroll.current) return;
     const frame = requestAnimationFrame(() => {
@@ -351,7 +405,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   function publish(text: string, files: ClientAttachment[], ws: WebSocket) {
     keepBottom.current = true;
     const wireAttachments = files.map(({ name, mimeType, kind, data, size }) => ({ name, mimeType, kind, data, size }));
-    ws.send(JSON.stringify({ type: 'prompt', text, attachments: wireAttachments }));
+    ws.send(JSON.stringify({ type: 'prompt', text, ...(!isLocal ? { attachments: wireAttachments } : {}) }));
     setMessages(previous => [...previous, {
       id: `local-${Date.now()}`,
       role: 'user',
@@ -413,7 +467,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       if (!active) return;
       reconnectAttempts.current = 0;
       setLink('ready');
-      if (session.mode !== 'codex') {
+      if (session.mode !== 'codex' && session.mode !== 'local') {
         ws.send(JSON.stringify({ type: 'set_execution_mode', mode: execModeRef.current }));
       }
       const first = queued.current;
@@ -466,6 +520,17 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               currentId: p.currentId ?? null,
               reasoning: Array.isArray(p.reasoning?.options) ? { options: p.reasoning.options, currentId: p.reasoning.currentId ?? null } : undefined,
             };
+            if (session.mode === 'local') {
+              const id = nextModels.currentId;
+              if (typeof id === 'string' && id && id !== session.local_model_id) {
+                // HTTP model selections (including from another tab) are broadcast on this socket.
+                git.cancel();
+                setSession(current => current?.id === session.id && current.mode === 'local' ? { ...current, local_model_id: id } : current);
+                setSessions(previous => previous.map(item => item.id === session.id && item.mode === 'local' ? { ...item, local_model_id: id } : item));
+              }
+              setModelError('');
+              break;
+            }
             setModels(nextModels);
             if (session.mode !== 'codex' && nextModels.options.length) {
               setAgyCatalog(nextModels);
@@ -474,7 +539,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
             setChanging(false); setModelError('');
 
             const pending = pendingSelection.current;
-            const sessionProvider: Provider = session.mode === 'codex' ? 'codex' : 'acp';
+            const sessionProvider = chatProvider(session.mode);
             if (pending && pending.provider === sessionProvider) {
               pendingSelection.current = null;
               if (pending.modelId && pending.modelId !== nextModels.currentId && nextModels.options.some(o => o.id === pending.modelId)) {
@@ -502,7 +567,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
             setChanging(false);
             break;
           case 'execution_mode':
-            if (p.mode === 'review' || p.mode === 'turbo') setExecutionMode(p.mode);
+            if (session.mode !== 'local' && (p.mode === 'review' || p.mode === 'turbo')) setExecutionMode(p.mode);
             break;
           case 'session_title':
             if (typeof p.title === 'string' && p.title.trim()) {
@@ -516,10 +581,11 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
             activityBuf.current = '';
             if (flushTimer.current !== null) { window.clearTimeout(flushTimer.current); flushTimer.current = null; }
             setStream(String(p.stream ?? ''));
+            if (Array.isArray(p.queue)) setQueue(p.queue as QueueItem[]);
+            if (session.mode === 'local') break;
             setActivity(String(p.thought ?? '').slice(-16000));
             if (p.tools && typeof p.tools === 'object') setTools(p.tools as Record<string, Record<string, unknown>>);
             if (Array.isArray(p.permissions)) setPermissions(p.permissions as PermissionRequest[]);
-            if (Array.isArray(p.queue)) setQueue(p.queue as QueueItem[]);
             if (p.executionMode === 'review' || p.executionMode === 'turbo') setExecutionMode(p.executionMode);
             break;
           case 'queue_update':
@@ -530,22 +596,28 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
             scheduleFlush();
             break;
           case 'thought_chunk':
+            if (session.mode === 'local') break;
             activityBuf.current = (activityBuf.current + String(p.text ?? '')).slice(-16000);
             scheduleFlush();
             break;
           case 'tool_call': case 'tool_call_update': {
+            if (session.mode === 'local') break;
             const id = String(p.toolCallId ?? p.id ?? `tool-${Date.now()}-${Math.random()}`);
             setTools(prev => ({ ...prev, [id]: { ...prev[id], ...p } }));
             if (type === 'tool_call_update') notifyFilesChanged();
             break;
           }
-          case 'permission_request': setPermissions(prev => [...prev.filter(item => item.rpcId !== p.rpcId), p]); break;
+          case 'permission_request':
+            if (session.mode !== 'local') setPermissions(prev => [...prev.filter(item => item.rpcId !== p.rpcId), p]);
+            break;
           case 'turn_complete':
             flushStream();
             setRunning(false); setPermissions([]); setNextModelLabel(''); sending.current = false; void refresh(true);
             setSessions(previous => previous.map(item => item.id === session.id ? { ...item, status: 'idle', updated_at: Date.now() } : item));
-            notifyFilesChanged(true);
-            if (canViewQuota && session.mode !== 'codex') setQuotaRevision(value => value + 1);
+            if (session.mode !== 'local') {
+              notifyFilesChanged(true);
+              if (canViewQuota && session.mode !== 'codex') setQuotaRevision(value => value + 1);
+            }
             break;
           case 'error':
             flushStream();
@@ -554,15 +626,17 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       } catch { /* Ignore invalid events. */ }
     };
     return () => { active = false; if (reconnectTimer !== null) window.clearTimeout(reconnectTimer); if (socket.current === ws) socket.current = null; ws.close(); };
-  }, [session?.id, session?.mode, reconnect, canViewQuota]);
+  }, [session?.id, session?.mode, session?.local_model_id, reconnect, canViewQuota]);
 
-  const selectedProvider: Provider = (session?.mode ?? mode) === 'codex' ? 'codex' : 'acp';
   // Never block switching or starting a new conversation while the current one runs in the background.
   const canStartNew = !busy;
   const runningBgCount = sessions.filter(item => item.status === 'running' && item.id !== session?.id).length;
 
   function startDraft(next: Provider = preferredProvider, keepPrompt = false) {
     if (busy) return;
+    git.cancel();
+    pendingSelection.current = null;
+    pendingReasoning.current = null;
     queued.current = null;
     sending.current = false;
     setMode(next);
@@ -572,8 +646,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     if (!keepPrompt) { setPrompt(''); setAttachments([]); }
   }
 
-  async function create(text?: string, files: ClientAttachment[] = [], targetProvider: Provider = mode) {
-    if (busy || (targetProvider === 'codex' && !codexConnected)) return;
+  async function create(text?: string, files: ClientAttachment[] = [], targetProvider: Provider = mode, modelId?: string) {
+    if (busy || (targetProvider === 'codex' && !codexConnected) || (targetProvider === 'local' && !modelId)) return;
+    git.cancel();
     setBusy(true); setError('');
     try {
       if (!pendingSelection.current && defaultModel && defaultModel.provider === targetProvider) {
@@ -586,7 +661,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       const titleSource = text || (files.length ? `Attached ${files.map(f => f.name).join(', ')}` : undefined);
       const data = await api<{ session: AgentSession }>(`/api/projects/${project.id}/sessions`, {
         method: 'POST',
-        body: JSON.stringify({ mode: targetProvider, ...(titleSource ? { title: titleSource.replace(/\s+/g, ' ').slice(0, 70) } : {}) }),
+        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'local' ? { modelId } : {}), ...(titleSource ? { title: titleSource.replace(/\s+/g, ' ').slice(0, 70) } : {}) }),
       });
       if (text || files.length) queued.current = { id: data.session.id, text: text ?? '', attachments: files };
       setMode(targetProvider);
@@ -599,23 +674,40 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = prompt.trim();
-    if ((!text && attachments.length === 0) || busy || changing || (selectedProvider === 'codex' && (!codexConnected || (session && !models?.options.length)))) return;
+    if (busy || changing || restoringSession.current) return;
+    if (isCommitPushCommand(text)) {
+      setSkillTrigger(null);
+      if (attachments.length) { setError('Remove attachments before running the commit and push skill.'); return; }
+      setError('');
+      setPrompt('');
+      void git.preview(async (signal) => {
+        if (session) return session.id;
+        // A Git-only draft never opens a chat socket or sends a prompt.
+        const data = await api<{ session: AgentSession }>(`/api/projects/${encodeURIComponent(project.id)}/sessions`, {
+          method: 'POST', signal, body: JSON.stringify({ mode: 'acp', title: 'Commit and push' }),
+        });
+        return data.session.id;
+      }, localModelId ?? undefined);
+      return;
+    }
+    if ((!text && attachments.length === 0) || (isLocal && !localChatAvailable) || (selectedProvider === 'codex' && (!codexConnected || (session && !models?.options.length)))) return;
     setError('');
+    const files = isLocal ? [] : attachments;
     if (!session) {
       if (running || sending.current) return;
-      void create(text, attachments, selectedProvider);
+      void create(text, files, selectedProvider, localModelId ?? undefined);
       return;
     }
     const ws = socket.current;
     if (ws?.readyState === WebSocket.OPEN) {
       if (running || sending.current) {
-        const wireAttachments = attachments.map(({ name, mimeType, kind, data, size }) => ({ name, mimeType, kind, data, size }));
-        ws.send(JSON.stringify({ type: 'prompt', text, attachments: wireAttachments }));
+        const wireAttachments = files.map(({ name, mimeType, kind, data, size }) => ({ name, mimeType, kind, data, size }));
+        ws.send(JSON.stringify({ type: 'prompt', text, ...(!isLocal ? { attachments: wireAttachments } : {}) }));
         setPrompt(previous => previous.trim() === text ? '' : previous);
         setAttachments([]);
       } else {
         sending.current = true;
-        publish(text, attachments, ws);
+        publish(text, files, ws);
       }
     }
   }
@@ -624,6 +716,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     const trimmed = editingQueueText.trim();
     const target = queue.find(item => item.id === id);
     if (!target || (!trimmed && target.attachmentNames.length === 0)) return;
+    if (isCommitPushCommand(trimmed)) { setError('Run commit and push directly from the composer.'); return; }
     if (send({ type: 'queue_edit', id, text: trimmed })) {
       setEditingQueueId(null);
       setEditingQueueText('');
@@ -639,6 +732,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   async function remove() {
     if (!session || pendingConversation.current.id !== session.id || pendingConversation.current.running) return;
+    git.cancel();
     try {
       await api(`/api/sessions/${session.id}`, { method: 'DELETE' });
       setSessions(prev => prev.filter(item => item.id !== session.id));
@@ -647,6 +741,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   }
 
   async function addFiles(fileList: FileList | File[]) {
+    if (isLocal) { setError('Local chat accepts text only.'); return; }
+    const scopeAtStart = attachmentScope.current;
     const incoming = Array.from(fileList);
     if (!incoming.length) return;
     setError('');
@@ -669,7 +765,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       try { added.push(await toAttachment(file)); }
       catch (err) { setError(err instanceof Error ? err.message : 'Could not attach file.'); return; }
     }
-    setAttachments(prev => [...prev, ...added]);
+    if (attachmentScope.current === scopeAtStart) setAttachments(prev => [...prev, ...added]);
   }
 
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -694,17 +790,21 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   async function switchSessionProvider(targetProvider: Provider, modelId: string, reasoningId?: string) {
     if (!session || busy) return;
+    git.cancel();
     setBusy(true); setError(''); setModelError('');
     try {
-      pendingSelection.current = modelId ? { provider: targetProvider, modelId, reasoningId } : null;
+      pendingReasoning.current = null;
+      pendingSelection.current = targetProvider !== 'local' && modelId ? { provider: targetProvider, modelId, reasoningId } : null;
       const data = await api<{ session: AgentSession }>(`/api/sessions/${encodeURIComponent(session.id)}/provider`, {
         method: 'POST',
-        body: JSON.stringify({ mode: targetProvider }),
+        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'local' ? { modelId } : {}) }),
       });
       setMode(targetProvider);
       setSession(data.session);
-      setSessions(previous => previous.map(item => item.id === data.session.id ? { ...item, mode: data.session.mode, updated_at: data.session.updated_at } : item));
-      setProviderNotice(`Switched to ${targetProvider === 'codex' ? 'Codex' : 'Antigravity'} in this conversation. Context carries over on your next message.`);
+      setSessions(previous => previous.map(item => item.id === data.session.id ? data.session : item));
+      setProviderNotice(targetProvider === selectedProvider
+        ? 'Local model changed for this conversation.'
+        : `Switched to ${providerLabel(targetProvider)} in this conversation. Context carries over on your next message.`);
     } catch (err) {
       pendingSelection.current = null;
       setModelError(err instanceof Error ? err.message : 'Could not switch provider.');
@@ -714,8 +814,17 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   }
 
   function handleSelectUnifiedModel(targetProvider: Provider, modelId: string, reasoningId?: string) {
+    if (busy || restoringSession.current) return;
     if (targetProvider === 'codex' && !codexConnected) { onOpenAccounts?.(); return; }
     setModelError('');
+    if (targetProvider === 'local') {
+      if (localLoading || !localCatalog.some(model => model.id === modelId)) { setModelError('This local model is unavailable.'); return; }
+      if (selectedProvider === 'local' && modelId === localModelId) return;
+      if (running || sending.current) { setModelError('Wait for the current turn to finish before selecting a local model.'); return; }
+      if (session) void switchSessionProvider('local', modelId);
+      else void create(undefined, [], 'local', modelId);
+      return;
+    }
     if (running || sending.current) {
       if (targetProvider !== selectedProvider) {
         setModelError('Wait for the current turn to finish before switching providers.');
@@ -746,7 +855,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       }
       return;
     }
-    if (session && targetProvider !== selectedProvider) {
+    if (session && targetProvider !== selectedProvider && selectedProvider !== 'local') {
       void switchSessionProvider(targetProvider, modelId, reasoningId);
       return;
     }
@@ -756,11 +865,10 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   function handleRefreshCatalog() {
     void fetchCodexCatalog();
-    if (session && selectedProvider === 'acp' && link === 'ready') {
-      send({ type: 'prepare' });
-    } else if (!session && !agyCatalog?.options.length) {
-      void create(undefined, [], 'acp');
-    }
+    void fetchLocalCatalog();
+    if (session && selectedProvider !== 'codex' && link === 'ready') send({ type: 'prepare' });
+    // Retain the explicit ACP refresh for the cold catalog without opening ACP on menu hover/open.
+    else if (!session && selectedProvider === 'acp' && !agyCatalog?.options.length && !localCatalog.length && !restoringSession.current) void create(undefined, [], 'acp');
   }
 
   function switchExecutionMode(next: ExecutionMode) {
@@ -774,29 +882,35 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const provider = session?.mode ?? mode;
   const isHeadless = provider === 'headless';
   const isCodex = selectedProvider === 'codex';
-  const settingsDisabled = changing || Boolean(session && link !== 'ready') || (isCodex && !codexConnected);
+  const settingsDisabled = busy || changing || Boolean(session && !isLocal && link !== 'ready');
+  const localChatAvailable = Boolean(localModelId && localCatalog.some(model => model.id === localModelId) && !localLoading);
+  const localCatalogStatus = localLoading ? 'Loading local models…' : localCatalogError || (!localCatalog.length ? 'No local models configured.' : '');
+  const isGitCommand = isCommitPushCommand(prompt.trim());
+  const sendLabel = isGitCommand ? 'Preview commit and push' : running ? 'Queue message' : 'Send message';
 
-  const effectiveAgyModels = !isCodex && models ? models : agyCatalog;
+  const effectiveAgyModels = selectedProvider === 'acp' && models ? models : agyCatalog;
   const draftDefaultMatches = !session && defaultModel && defaultModel.provider === selectedProvider;
   const activeModelId = draftDefaultMatches
     ? defaultModel.modelId
     : isCodex
       ? (models?.currentId ?? null)
       : (effectiveAgyModels?.currentId ?? null);
-  const activeModelName = draftDefaultMatches && defaultModel.label
+  const activeModelName = isLocal
+    ? (localCatalog.find(model => model.id === localModelId)?.name ?? localModelId ?? 'Local')
+    : draftDefaultMatches && defaultModel.label
     ? defaultModel.label
     : isCodex
       ? (models?.options.find(m => m.id === activeModelId)?.name ?? codexCatalog.find(m => m.id === activeModelId)?.name ?? 'Codex')
       : (effectiveAgyModels?.options.find(m => m.id === activeModelId)?.name ?? 'Antigravity');
-  const activeReasoningName = draftDefaultMatches && defaultModel.label
+  const activeReasoningName = isLocal || (draftDefaultMatches && defaultModel.label)
     ? undefined
     : models?.reasoning?.options.find(r => r.id === models.reasoning?.currentId)?.name;
 
   const matchingSkills = skillTrigger
-    ? skills.filter((s) => {
+    ? [commitPushSkill, ...skills.filter(s => s.slug !== commitPushSkill.slug)].filter((s) => {
         const q = skillTrigger.query.toLowerCase();
         return !q || s.slug.toLowerCase().includes(q) || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q);
-      })
+      }).slice(0, 8)
     : [];
 
   function detectSkillTrigger(text: string, caret: number | null) {
@@ -814,7 +928,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     setSkillIndex(0);
   }
 
-  function insertSkill(skill: WorkspaceSkill) {
+  function insertSkill(skill: (typeof matchingSkills)[number]) {
     if (!skillTrigger) return;
     const token = `${skillTrigger.char}${skill.slug} `;
     const next = `${prompt.slice(0, skillTrigger.start)}${token}${prompt.slice(skillTrigger.end)}`;
@@ -846,7 +960,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   return <section className="chat-shell" aria-label="Agent conversation">
     <header className="chat-header">
-      <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {isCodex ? 'Codex' : 'Antigravity'}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
+      <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {providerLabel(selectedProvider)}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
         <button type="button" className="ui-button" aria-label="Conversation history" aria-expanded={historyOpen} aria-controls={historyOpen ? 'conversation-history' : undefined} onClick={onToggleHistory}><History size={16} /><span className="chat-action-label">History</span>{runningBgCount > 0 && <span className="history-bg-badge" title={`${runningBgCount} running in background`}>{runningBgCount}</span>}</button>
         <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { setProviderNotice(''); startDraft(preferredProvider); input.current?.focus(); }} disabled={!canStartNew}><Plus size={17} /><span className="chat-action-label">New</span></button>
@@ -861,7 +975,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         {!sessions.length && <p>No conversations with messages for this project yet.</p>}
         {sessions.map(item => {
           const itemRunning = item.id === session?.id ? running : item.status === 'running';
-          return <button type="button" key={item.id} className="history-item" aria-current={item.id === session?.id} disabled={!canStartNew} onClick={() => { setError(''); setProviderNotice(''); setMode(item.mode === 'codex' ? 'codex' : 'acp'); setSession(item); onCloseHistory(); }}>
+          return <button type="button" key={item.id} className="history-item" aria-current={item.id === session?.id} disabled={!canStartNew} onClick={() => { if (item.id !== session?.id) git.cancel(); setError(''); setProviderNotice(''); setMode(chatProvider(item.mode)); setSession(item); onCloseHistory(); }}>
             <span className="history-item-title">{itemRunning && <span className="history-running-dot" aria-label="Running" title="Working in background" />}{item.title}</span>
             <small>{itemRunning ? 'Working' : new Date(item.updated_at).toLocaleDateString()}</small>
           </button>;
@@ -873,18 +987,20 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         {isEmpty && <div className="chat-welcome"><div className="chat-mark"><Bot size={26} /></div><h1>What are we building?</h1><p>Ask about your code, review changes, or plan your next step in <strong>{project.name}</strong>.</p><div className="chat-suggestions">{suggestions.map(text => <button type="button" key={text} onClick={() => { setPrompt(text); input.current?.focus(); }}>{text}</button>)}</div></div>}
         {groupedMessages.map(entry => entry.kind === 'tools'
           ? <ToolCallGroup key={entry.key} items={entry.items} />
-          : <Message key={entry.message.id} message={entry.message} providerName={isCodex ? 'Codex' : 'Antigravity'} projectId={project.id} onPreviewFile={handlePreviewFile} />)}
-        {activity && <details className="chat-detail"><summary><ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" /><CircleHelp size={14} aria-hidden="true" /><span className="chat-detail-title">Agent activity</span></summary><pre>{activity}</pre></details>}
-        {liveTools.length > 0 && <ToolCallGroup items={liveTools} live />}
-        {streamMessage && <Message providerName={isCodex ? 'Codex' : 'Antigravity'} message={streamMessage} projectId={project.id} onPreviewFile={handlePreviewFile} />}
+          : <Message key={entry.message.id} message={entry.message} providerName={providerLabel(selectedProvider)} projectId={project.id} onPreviewFile={handlePreviewFile} />)}
+        {!isLocal && activity && <details className="chat-detail"><summary><ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" /><CircleHelp size={14} aria-hidden="true" /><span className="chat-detail-title">Agent activity</span></summary><pre>{activity}</pre></details>}
+        {!isLocal && liveTools.length > 0 && <ToolCallGroup items={liveTools} live />}
+        {streamMessage && <Message providerName={providerLabel(selectedProvider)} message={streamMessage} projectId={project.id} onPreviewFile={handlePreviewFile} />}
         {running && !stream && <p className="chat-working" role="status">Agent is working…</p>}
-        {permissions.map(item => <div key={item.rpcId} className="chat-permission"><strong><ShieldAlert size={16} /> Permission required</strong><p>{item.toolCall?.title ?? item.toolCall?.kind ?? 'The agent requested permission to use a tool.'}</p><div className="chat-permission-actions">{(item.options ?? []).map(option => <button type="button" key={option.optionId} className="ui-button" onClick={() => respond(item, option.optionId)}>{option.name}</button>)}<button type="button" className="ui-button" onClick={() => respond(item, null)}>Deny</button></div></div>)}
+        {!isLocal && permissions.map(item => <div key={item.rpcId} className="chat-permission"><strong><ShieldAlert size={16} /> Permission required</strong><p>{item.toolCall?.title ?? item.toolCall?.kind ?? 'The agent requested permission to use a tool.'}</p><div className="chat-permission-actions">{(item.options ?? []).map(option => <button type="button" key={option.optionId} className="ui-button" onClick={() => respond(item, option.optionId)}>{option.name}</button>)}<button type="button" className="ui-button" onClick={() => respond(item, null)}>Deny</button></div></div>)}
       </div>
     </div>
     <footer className="chat-footer">
       {(error || modelError) && <div className="chat-error" role="alert">{error || modelError} <button type="button" onClick={() => { setError(''); setModelError(''); }}>Dismiss</button></div>}
       {session && link === 'offline' && <div className="chat-error" role="status">Disconnected. Your draft stays here. <button type="button" onClick={() => setReconnect(v => v + 1)}><RefreshCw size={13} /> Reconnect</button></div>}
       {providerNotice && <p className="composer-provider-note" role="status">{providerNotice}</p>}
+      {isLocal && !localChatAvailable && <p className="composer-provider-note" role="status">{localCatalogStatus || 'The selected local model is unavailable. Choose another local model.'}</p>}
+      {git.state && <CommitPushSkill state={git.state} onConfirm={() => void git.confirm()} onCancel={() => { git.cancel(); input.current?.focus(); }} />}
       {(() => {
         const pendingQueue = queue.filter(item => item.status === 'pending');
         if (pendingQueue.length === 0) return null;
@@ -959,12 +1075,12 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         className="chat-composer"
         data-dragging={dragging}
         onSubmit={submit}
-        onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+        onDragOver={(e) => { e.preventDefault(); if (!isLocal) setDragging(true); }}
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
       >
         {skillTrigger && (
-          <div className="composer-skill-menu" role="listbox" aria-label="Workspace skills">
+          <div className="composer-skill-menu" role="listbox" aria-label="Composer skills">
             <header className="composer-skill-header">
               <span>Skills ({skillTrigger.char})</span>
               {onOpenSkills && (
@@ -977,26 +1093,27 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               <p className="composer-skill-empty">No matching skills. Create one in Settings → Skills.</p>
             ) : (
               <div className="composer-skill-list">
-                {matchingSkills.slice(0, 8).map((skill, idx) => (
+                {matchingSkills.map((skill, idx) => (
                   <button
                     key={skill.id}
                     type="button"
                     role="option"
                     aria-selected={idx === skillIndex}
                     className="composer-skill-item"
-                    onMouseDown={(e) => { e.preventDefault(); insertSkill(skill); }}
+                    onMouseDown={e => e.preventDefault()}
+                    onClick={() => insertSkill(skill)}
                   >
                     <code>{skillTrigger.char}{skill.slug}</code>
                     <span className="composer-skill-name">{skill.name}</span>
                     {skill.description && <small className="composer-skill-desc">{skill.description}</small>}
-                    {skill.source === 'project' && <span className="composer-skill-badge">project</span>}
+                    {(skill.source === 'project' || skill.source === 'built-in') && <span className="composer-skill-badge">{skill.source}</span>}
                   </button>
                 ))}
               </div>
             )}
           </div>
         )}
-        {attachments.length > 0 && (
+        {!isLocal && attachments.length > 0 && (
           <div className="composer-attachments" aria-label="Attached files">
             {attachments.map(att => (
               <div className="composer-attachment-chip" key={att.id}>
@@ -1019,9 +1136,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
           </div>
         )}
         <textarea
-          aria-label={isCodex ? 'Message Codex' : 'Message Antigravity'}
+          aria-label={`Message ${providerLabel(selectedProvider)}`}
           ref={input}
-          placeholder={running ? 'Queue next message…' : (isCodex ? 'Message Codex…' : 'Message Antigravity… (type / or @ for skills)')}
+          placeholder={running ? 'Queue next message…' : `Message ${providerLabel(selectedProvider)}… (type / or @ for skills)`}
           rows={2}
           value={prompt}
           maxLength={16000}
@@ -1030,8 +1147,11 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
             setPrompt(e.target.value);
             detectSkillTrigger(e.target.value, e.target.selectionStart);
           }}
-          onKeyUp={e => detectSkillTrigger(e.currentTarget.value, e.currentTarget.selectionStart)}
+          onKeyUp={e => {
+            if (!['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown'].includes(e.key)) detectSkillTrigger(e.currentTarget.value, e.currentTarget.selectionStart);
+          }}
           onKeyDown={e => {
+            if (e.key === 'Enter' && isGitCommand && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) { submit(e); return; }
             if (skillTrigger && matchingSkills.length > 0) {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
@@ -1059,36 +1179,38 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         />
         <div className="composer-bar">
           <div className="composer-controls">
-            <input
-              ref={fileInput}
-              type="file"
-              multiple
-              hidden
-              aria-hidden="true"
-              onChange={(e) => {
-                if (e.target.files?.length) void addFiles(e.target.files);
-                e.target.value = '';
-              }}
-            />
-            <button
-              type="button"
-              className="composer-choice composer-attach"
-              aria-label="Attach files or images"
-              title="Attach files, images, or audio"
-              disabled={busy}
-              onClick={() => fileInput.current?.click()}
-            >
-              <Paperclip size={15} />
-            </button>
+            {!isLocal && <>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                hidden
+                aria-hidden="true"
+                onChange={(e) => {
+                  if (e.target.files?.length) void addFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="composer-choice composer-attach"
+                aria-label="Attach files or images"
+                title="Attach files, images, or audio"
+                disabled={busy}
+                onClick={() => fileInput.current?.click()}
+              >
+                <Paperclip size={15} />
+              </button>
+            </>}
 
-            {!isHeadless && (
+            {!isHeadless && !isLocal && (
               <ComposerPopover
                 label={`Mode: ${executionMode === 'turbo' ? 'Turbo' : 'Request Review'}`}
                 disabled={isCodex}
                 trigger={
                   executionMode === 'turbo' && !isCodex
-                    ? <><Zap size={14} /><span>Turbo</span><ChevronDown size={13} /></>
-                    : <><ShieldCheck size={14} /><span>{isCodex ? 'Read-only' : 'Request Review'}</span>{!isCodex && <ChevronDown size={13} />}</>
+                    ? <><Zap size={14} /><span>Turbo</span><ChevronDown size={13} aria-hidden="true" style={composerChevronSpacing} /></>
+                    : <><ShieldCheck size={14} /><span>{isCodex ? 'Read-only' : 'Request Review'}</span>{!isCodex && <ChevronDown size={13} aria-hidden="true" style={composerChevronSpacing} />}</>
                 }
               >
                 {close => (
@@ -1124,14 +1246,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                 label={`Model: ${activeModelName}`}
                 className="composer-unified-popover"
                 disabled={settingsDisabled}
-                onOpenChange={(open) => {
-                  if (open && !session && !agyCatalog?.options.length && !busy) {
-                    void create(undefined, [], 'acp');
-                  }
-                }}
                 trigger={
                   <>
-                    {isCodex ? <Bot size={15} /> : <Sparkles size={15} />}
+                    {isLocal ? <Cpu size={15} /> : isCodex ? <Bot size={15} /> : <Sparkles size={15} />}
                     <span title={running && nextModelLabel ? `Next: ${nextModelLabel}` : activeModelName}>
                       {changing
                         ? 'Applying…'
@@ -1140,7 +1257,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                           : activeModelName}
                       {activeReasoningName && !changing && !(running && nextModelLabel) && <small className="composer-trigger-sub"> {activeReasoningName}</small>}
                     </span>
-                    <ChevronDown size={13} />
+                    <ChevronDown size={13} aria-hidden="true" style={composerChevronSpacing} />
                   </>
                 }
               >
@@ -1149,10 +1266,13 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                     selectedProvider={selectedProvider}
                     agyModels={effectiveAgyModels}
                     codexModels={codexCatalog}
+                    localModels={localCatalog}
+                    activeLocalModelId={localModelId}
+                    localCatalogStatus={localCatalogStatus}
                     activeCodexModelId={isCodex ? (models?.currentId ?? null) : null}
                     activeCodexReasoningId={isCodex ? (models?.reasoning?.currentId ?? null) : null}
                     codexConnected={codexConnected}
-                    loading={catalogLoading || busy || (Boolean(session) && link === 'connecting')}
+                    loading={catalogLoading || localLoading || busy}
                     canViewQuota={canViewQuota}
                     quotaRevision={quotaRevision}
                     quotaUsage={quotaUsage}
@@ -1174,9 +1294,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
             <button
               type="submit"
               className="chat-send"
-              aria-label={running ? 'Queue message' : 'Send message'}
-              title={running ? 'Add to queue' : 'Send message'}
-              disabled={(!prompt.trim() && attachments.length === 0) || busy || changing || (isCodex && (!codexConnected || Boolean(session && !models?.options.length))) || Boolean(session && link !== 'ready')}
+              aria-label={sendLabel}
+              title={sendLabel}
+              disabled={busy || changing || (!isGitCommand && ((!prompt.trim() && attachments.length === 0) || (isLocal && !localChatAvailable) || (isCodex && (!codexConnected || Boolean(session && !models?.options.length))) || Boolean(session && link !== 'ready')))}
             >
               <ArrowUp size={19} />
             </button>
@@ -1196,7 +1316,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   </section>;
 
   function respond(item: PermissionRequest, optionId: string | null) {
-    if (send({ type: 'permission_response', rpcId: item.rpcId, optionId })) setPermissions(prev => prev.filter(p => p.rpcId !== item.rpcId));
+    if (!isLocal && send({ type: 'permission_response', rpcId: item.rpcId, optionId })) setPermissions(prev => prev.filter(p => p.rpcId !== item.rpcId));
   }
 });
 

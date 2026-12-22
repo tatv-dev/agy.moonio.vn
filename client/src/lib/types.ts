@@ -77,11 +77,19 @@ export interface GitCommit {
   subject: string;
 }
 
+export type ChatProvider = 'acp' | 'codex' | 'local';
+
+export interface LocalCatalogModel {
+  id: string;
+  name: string;
+}
+
 export interface AgentSession {
   id: string;
   project_id: string;
   title: string;
-  mode: 'acp' | 'headless' | 'codex';
+  mode: ChatProvider | 'headless';
+  local_model_id?: string | null;
   status: 'idle' | 'running' | 'stopped';
   created_at: number;
   updated_at: number;

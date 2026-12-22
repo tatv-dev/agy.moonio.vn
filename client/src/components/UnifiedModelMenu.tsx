@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Bot, Check, ChevronRight, Cpu, Gauge, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { AgyQuota, type AgyQuotaUsage } from './AgyQuota';
+import type { ChatProvider as Provider, LocalCatalogModel } from '../lib/types';
 
 export type ChoiceOption = { id: string; name: string; description?: string };
 export type SelectionGroup = { options: ChoiceOption[]; currentId: string | null };
@@ -12,8 +13,6 @@ export type CodexCatalogModel = {
   efforts?: ChoiceOption[];
   defaultEffort?: string | null;
 };
-
-type Provider = 'acp' | 'codex';
 
 type LevelChoice = {
   id: string;
@@ -49,6 +48,9 @@ interface UnifiedModelMenuProps {
   selectedProvider: Provider;
   agyModels: AgyModelsState | undefined;
   codexModels: CodexCatalogModel[];
+  localModels: LocalCatalogModel[];
+  activeLocalModelId: string | null;
+  localCatalogStatus: string;
   activeCodexModelId: string | null;
   activeCodexReasoningId: string | null;
   codexConnected: boolean;
@@ -238,12 +240,13 @@ function buildAgyModelRows(agyModels: AgyModelsState | undefined, selectedProvid
 
 function ModelIcon({ provider, name }: { provider: Provider; name: string }) {
   if (provider === 'codex') return <Bot size={15} className="composer-provider-icon codex" aria-hidden="true" />;
-  if (/gemini|orchestrator/i.test(name)) return <Sparkles size={15} className="composer-provider-icon gemini" aria-hidden="true" />;
+  if (provider === 'acp' && /gemini|orchestrator/i.test(name)) return <Sparkles size={15} className="composer-provider-icon gemini" aria-hidden="true" />;
   return <Cpu size={15} className="composer-provider-icon" aria-hidden="true" />;
 }
 
 export function UnifiedModelMenu({
   selectedProvider, agyModels, codexModels, activeCodexModelId, activeCodexReasoningId,
+  localModels, activeLocalModelId, localCatalogStatus,
   codexConnected, loading, canViewQuota, quotaRevision, quotaUsage, onQuotaUsage,
   onSelectModel, onRefresh, onOpenAccounts, onClose,
 }: UnifiedModelMenuProps) {
@@ -291,7 +294,13 @@ export function UnifiedModelMenu({
     };
   });
 
-  const allRows = [...agyRows, ...codexRows];
+  const allRows = [...agyRows, ...codexRows, ...localModels.map((model): GroupedModelRow => ({
+    key: `local-${model.id}`,
+    provider: 'local',
+    name: model.name,
+    defaultModelId: model.id,
+    selected: selectedProvider === 'local' && model.id === activeLocalModelId,
+  }))];
   const term = query.trim().toLowerCase();
   const filtered = term
     ? allRows.filter((row) =>
@@ -369,7 +378,7 @@ export function UnifiedModelMenu({
           </label>
         )}
         <div className="composer-model-list" ref={list} role="group" aria-label="Available models" onScroll={() => closeSubPanels()}>
-          {filtered.map((row) => {
+          {filtered.filter(row => row.provider !== 'local').map((row) => {
             const hasSub = Boolean(row.levels?.length || row.subModels?.length);
             return (
               <div className="composer-model-row" key={row.key}>
@@ -425,6 +434,21 @@ export function UnifiedModelMenu({
               <span><strong>Antigravity</strong><small>{loading ? 'Loading models…' : 'Load Antigravity models'}</small></span>
               {selectedProvider === 'acp' && <Check size={15} aria-hidden="true" />}
             </button>
+          )}
+          {(!term || filtered.some(row => row.provider === 'local')) && (
+            <section aria-label="Local models">
+              <div className="composer-popover-heading"><strong>Local</strong></div>
+              {localCatalogStatus && <p className="composer-popover-heading" role="status">{localCatalogStatus}</p>}
+              {filtered.filter(row => row.provider === 'local').map(row => (
+                <div className="composer-model-row" key={row.key}>
+                  <button type="button" className="composer-option composer-model-main" aria-pressed={row.selected} title={row.name} disabled={Boolean(localCatalogStatus)} onClick={() => select('local', row.defaultModelId)}>
+                    <ModelIcon provider="local" name={row.name} />
+                    <span className="composer-model-text"><strong>{row.name}</strong></span>
+                    {row.selected && <Check size={15} aria-hidden="true" />}
+                  </button>
+                </div>
+              ))}
+            </section>
           )}
           {term && !filtered.length && <p className="composer-popover-heading" role="status">No matching models.</p>}
         </div>

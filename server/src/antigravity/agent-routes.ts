@@ -10,17 +10,41 @@ import { connectedKey, deleteCodexSession, getCodexLiveStatus } from '../codex/p
 import { deriveSessionTitle, isDefaultSessionTitle } from './session-title.js';
 import { clearSessionHandoff, markSessionHandoff } from './session-handoff.js';
 import { getProjectAgyProfileId } from './agy-profiles.js';
+import { listLocalModels } from '../local/inference.js';
+import { localManager } from './local-runtime.js';
 
-const SwitchProviderSchema = z.object({
-  mode: z.enum(['acp', 'codex']),
-});
+const LocalModelId = z.string().trim().min(1).max(256);
+const SwitchProviderSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.enum(['acp', 'codex']) }),
+  z.object({ mode: z.literal('local'), modelId: LocalModelId }),
+]);
 
 const CreateSessionSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
-  mode: z.enum(['acp', 'headless', 'codex']).default('acp'),
-});
+  mode: z.enum(['acp', 'headless', 'codex', 'local']).default('acp'),
+  modelId: LocalModelId.optional(),
+}).refine(session => session.mode !== 'local' || session.modelId !== undefined);
+
+const LOCAL_UNAVAILABLE = 'The local inference service is unavailable.';
+
+function getLiveStatus(sessionId: string, mode: string) {
+  if (mode === 'local') return localManager.getLiveStatus(sessionId);
+  if (mode === 'codex') return getCodexLiveStatus(sessionId);
+  return acpManager.getLiveStatus(sessionId);
+}
 
 export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/local/models', {
+    onRequest: async (_req, reply) => { reply.header('Cache-Control', 'no-store'); },
+    preHandler: requireAuth,
+  }, async (_req, reply) => {
+    try {
+      return { models: await listLocalModels() };
+    } catch {
+      return reply.code(503).send({ error: LOCAL_UNAVAILABLE });
+    }
+  });
+
   app.get('/api/agy/models', { preHandler: requireAuth }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const query = z.object({ projectId: z.string().min(1).optional() }).safeParse(req.query);
@@ -41,7 +65,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     const rows = db
       .prepare(
-        `SELECT s.id, s.project_id, s.title, s.mode, s.status, s.created_at, s.updated_at,
+        `SELECT s.id, s.project_id, s.title, s.mode, s.local_model_id, s.status, s.created_at, s.updated_at,
                 EXISTS (SELECT 1 FROM agent_messages m WHERE m.agent_session_id = s.id) AS has_messages
          FROM agent_sessions s
          WHERE s.project_id = ? AND s.user_id = ?
@@ -52,6 +76,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
         project_id: string;
         title: string;
         mode: string;
+        local_model_id: string | null;
         status: string;
         created_at: number;
         updated_at: number;
@@ -59,9 +84,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       }>;
     const sessions = rows
       .map(({ has_messages, ...s }) => {
-        const liveStatus = s.mode === 'codex'
-          ? getCodexLiveStatus(s.id)
-          : acpManager.getLiveStatus(s.id);
+        const liveStatus = getLiveStatus(s.id, s.mode);
         const status = liveStatus ?? (s.status === 'running' ? 'idle' : s.status);
         let title = s.title;
         if (has_messages && isDefaultSessionTitle(title)) {
@@ -104,6 +127,14 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     const now = Date.now();
     const sessionId = crypto.randomUUID();
     const title = parsed.data.title || `Session ${new Date(now).toISOString().slice(11, 16)}`;
+    const localModelId = parsed.data.mode === 'local' ? parsed.data.modelId! : null;
+    if (localModelId) {
+      const models = await listLocalModels().catch(() => null);
+      if (!models) return reply.code(503).send({ error: LOCAL_UNAVAILABLE });
+      if (!models.some(model => model.id === localModelId)) return reply.code(400).send({ error: 'Choose a listed local model.' });
+      if (!getProjectById(id)) return reply.code(404).send({ error: 'Project not found' });
+      if (!canUserAccessProject(req.authUser!, id)) return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    }
 
     let accountKey: string | null = null;
     if (parsed.data.mode === 'codex') {
@@ -112,8 +143,8 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       if (!accountKey) return reply.code(409).send({ error: 'Connect ChatGPT in Settings before starting a Codex conversation.' });
     }
     db.transaction(() => {
-      db.prepare('INSERT INTO agent_sessions (id, project_id, user_id, title, mode, status, acp_session_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)')
-        .run(sessionId, id, req.authUser!.id, title, parsed.data.mode, 'idle', now, now);
+      db.prepare('INSERT INTO agent_sessions (id, project_id, user_id, title, mode, status, acp_session_id, local_model_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)')
+        .run(sessionId, id, req.authUser!.id, title, parsed.data.mode, 'idle', localModelId, now, now);
       if (accountKey) db.prepare('INSERT INTO codex_sessions (session_id, account_key) VALUES (?, ?)').run(sessionId, accountKey);
     })();
 
@@ -140,37 +171,55 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid provider mode' });
 
     const db = getDb();
-    const existing = db
-      .prepare('SELECT id, mode, project_id FROM agent_sessions WHERE id = ? AND user_id = ?')
-      .get(sessionId, req.authUser!.id) as { id: string; mode: string; project_id: string } | undefined;
+    const findOwnedSession = () => db
+      .prepare('SELECT mode, project_id, local_model_id FROM agent_sessions WHERE id = ? AND user_id = ?')
+      .get(sessionId, req.authUser!.id) as { mode: string; project_id: string; local_model_id: string | null } | undefined;
+    const existing = findOwnedSession();
     if (!existing) return reply.code(404).send({ error: 'Session not found' });
     if (!canUserAccessProject(req.authUser!, existing.project_id)) {
       return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
     }
 
-    const liveStatus = existing.mode === 'codex'
-      ? getCodexLiveStatus(sessionId)
-      : acpManager.getLiveStatus(sessionId);
-    if (liveStatus === 'running') {
-      return reply.code(409).send({ error: 'Wait for the current turn to finish before switching providers.' });
-    }
+    const busy = { error: 'Wait for the current turn to finish before switching providers or models.' };
+    if (getLiveStatus(sessionId, existing.mode) === 'running') return reply.code(409).send(busy);
 
     const targetMode = parsed.data.mode;
-    if (existing.mode !== targetMode) {
-      let accountKey: string | null = null;
-      if (targetMode === 'codex') {
-        if (!canAccessCodex(req.authUser!)) return reply.code(403).send({ error: 'Codex requires the configured CODEX_OWNER admin account.' });
-        accountKey = await connectedKey().catch(() => null);
-        if (!accountKey) return reply.code(409).send({ error: 'Connect ChatGPT in Settings before switching to Codex.' });
-      }
+    if (existing.mode === 'local' && targetMode !== 'local') {
+      return reply.code(409).send({ error: 'Start a new cloud conversation to keep local chat history private.' });
+    }
+    const localModelId = targetMode === 'local' ? parsed.data.modelId : null;
+    let accountKey: string | null = null;
+    let localModels: Awaited<ReturnType<typeof listLocalModels>> | null = null;
+    if (localModelId) {
+      localModels = await listLocalModels().catch(() => null);
+      if (!localModels) return reply.code(503).send({ error: LOCAL_UNAVAILABLE });
+      if (!localModels.some(model => model.id === localModelId)) return reply.code(400).send({ error: 'Choose a listed local model.' });
+    } else if (targetMode === 'codex' && existing.mode !== 'codex') {
+      if (!canAccessCodex(req.authUser!)) return reply.code(403).send({ error: 'Codex requires the configured CODEX_OWNER admin account.' });
+      accountKey = await connectedKey().catch(() => null);
+      if (!accountKey) return reply.code(409).send({ error: 'Connect ChatGPT in Settings before switching to Codex.' });
+    }
 
+    // Catalog and account lookups yield; do not tear down a newer provider or active turn.
+    const current = findOwnedSession();
+    if (!current) return reply.code(404).send({ error: 'Session not found' });
+    if (!canUserAccessProject(req.authUser!, current.project_id)) {
+      return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    }
+    if (current.mode !== existing.mode || current.local_model_id !== existing.local_model_id) {
+      return reply.code(409).send({ error: 'The provider or model changed. Refresh and try again.' });
+    }
+    if (getLiveStatus(sessionId, current.mode) === 'running') return reply.code(409).send(busy);
+
+    if (current.mode !== targetMode) {
+      localManager.stopSession(sessionId);
       acpManager.stopSession(sessionId);
       deleteCodexSession(sessionId);
 
       const now = Date.now();
       db.transaction(() => {
-        db.prepare('UPDATE agent_sessions SET mode = ?, status = ?, acp_session_id = NULL, updated_at = ? WHERE id = ?')
-          .run(targetMode, 'idle', now, sessionId);
+        db.prepare('UPDATE agent_sessions SET mode = ?, status = ?, acp_session_id = NULL, local_model_id = ?, updated_at = ? WHERE id = ?')
+          .run(targetMode, 'idle', localModelId, now, sessionId);
         if (targetMode === 'codex' && accountKey) {
           db.prepare('INSERT OR REPLACE INTO codex_sessions (session_id, account_key, thread_id, model_id) VALUES (?, ?, NULL, NULL)')
             .run(sessionId, accountKey);
@@ -182,7 +231,14 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       const hasMessages = Boolean(
         db.prepare("SELECT 1 FROM agent_messages WHERE agent_session_id = ? AND role IN ('user', 'assistant') LIMIT 1").get(sessionId),
       );
-      if (hasMessages) markSessionHandoff(sessionId);
+      if (targetMode === 'local') clearSessionHandoff(sessionId);
+      else if (hasMessages) markSessionHandoff(sessionId);
+    } else if (localModelId && localModels) {
+      if (current.local_model_id !== localModelId) {
+        db.prepare('UPDATE agent_sessions SET local_model_id = ?, updated_at = ? WHERE id = ?')
+          .run(localModelId, Date.now(), sessionId);
+      }
+      localManager.adoptModel(sessionId, localModelId, localModels);
     }
 
     const session = db.prepare('SELECT * FROM agent_sessions WHERE id = ?').get(sessionId);
@@ -199,6 +255,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     }
 
     clearSessionHandoff(sessionId);
+    localManager.stopSession(sessionId);
     acpManager.stopSession(sessionId);
     deleteCodexSession(sessionId);
     db.prepare('DELETE FROM agent_sessions WHERE id = ?').run(sessionId);

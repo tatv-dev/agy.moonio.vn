@@ -117,6 +117,7 @@ function runMigrations(db: Database.Database): void {
       mode TEXT NOT NULL DEFAULT 'acp',
       status TEXT NOT NULL DEFAULT 'idle',
       acp_session_id TEXT,
+      local_model_id TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
@@ -177,6 +178,11 @@ function runMigrations(db: Database.Database): void {
       updated_at INTEGER NOT NULL
     );
   `);
+
+  const agentSessionCols = db.prepare('PRAGMA table_info(agent_sessions)').all() as Array<{ name: string }>;
+  if (!agentSessionCols.some((c) => c.name === 'local_model_id')) {
+    db.exec('ALTER TABLE agent_sessions ADD COLUMN local_model_id TEXT');
+  }
 
   const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
   if (!userCols.some((c) => c.name === 'agy_profile_id')) {
