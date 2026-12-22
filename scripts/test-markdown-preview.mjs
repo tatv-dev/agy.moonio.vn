@@ -20,6 +20,14 @@ test('file preview renders GitHub tables, checklist, strikethrough and code', ()
   assert.match(html, /<pre><code class="language-js">const a = 1;/);
 });
 
+test('Mermaid fences use the diagram renderer without affecting regular code', () => {
+  const source = ['```mermaid', 'flowchart TD', '  A --> B', '```', '', '```text', 'plain', '```'].join('\n');
+  const html = renderToStaticMarkup(createElement(MarkdownPreview, null, source));
+  assert.match(html, /role="status">Rendering Mermaid diagram/);
+  assert.doesNotMatch(html, /<code class="language-mermaid">/);
+  assert.match(html, /<pre><code class="language-text">plain/);
+});
+
 test('file preview skips raw HTML and preserves caller link components', () => {
   const html = renderToStaticMarkup(createElement(MarkdownPreview, {
     components: { a: ({ href, children }) => createElement('a', { href, rel: 'noreferrer' }, children) },

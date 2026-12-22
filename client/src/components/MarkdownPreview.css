@@ -24,3 +24,7 @@
 .markdown-preview table { width: 100%; border-collapse: collapse; font-size: .94em; }
 .markdown-preview :is(th, td) { padding: .4em .65em; border: 1px solid var(--border); overflow-wrap: normal; }
 .markdown-preview th { background: var(--surface-2); font-weight: 650; }
+.markdown-mermaid { max-width: 100%; overflow: auto; padding: .75em; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+.markdown-mermaid img { display: block; margin-inline: auto; }
+.markdown-mermaid-status { margin-block-end: .35em; color: var(--muted); }
+.markdown-mermaid-measure { position: fixed; inset: 0 auto auto 0; width: min(100vw, 1100px); visibility: hidden; pointer-events: none; }
