@@ -371,7 +371,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
     <header className="work-top">
       <div className="work-context">
         <button type="button" className="ui-button ide-desktop" title="Toggle left sidebar" aria-label="Toggle left sidebar" aria-pressed={Boolean(left)} onClick={() => setLeft(prev => !prev)}><PanelLeft size={17} /></button>
-        <div className="work-brand"><span><Bot size={17} /></span><strong>AGY Control</strong></div>
+        <div className="work-brand" aria-hidden="true"><span><Bot size={17} /></span></div>
         <ChevronRight className="ide-crumb ide-desktop" size={14} />
         <button type="button" className="ui-button work-project" onClick={openProjects} aria-label="Browse projects"><FolderOpen size={15} /><span>{activeProject?.name ?? 'Projects'}</span></button>
       </div>

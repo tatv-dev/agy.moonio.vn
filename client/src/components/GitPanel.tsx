@@ -158,15 +158,15 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
   const unstagedFiles = status?.files.filter((f) => f.unstaged) ?? [];
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto" style={{ backgroundColor: 'var(--surface)' }}>
+    <div className="git-panel h-full min-h-0 overflow-y-auto">
       <div className="git-history-switch" role="group" aria-label="Source control view">
         <button type="button" aria-pressed={view === 'changes'} onClick={() => setView('changes')}>Changes</button>
         <button type="button" aria-pressed={view === 'history'} onClick={() => setView('history')}>History</button>
       </div>
 
-      <div hidden={view !== 'changes'}>
+      <div hidden={view !== 'changes'} className="git-panel-content">
       {/* Header Controls */}
-      <div className="p-2.5 border-b space-y-2 shrink-0" style={{ borderColor: 'var(--border)' }}>
+      <div className="git-panel-card space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <GitBranch size={14} style={{ color: 'var(--accent)' }} className="shrink-0" />
@@ -183,8 +183,8 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
                   await refresh();
                 })
               }
-              className="text-xs font-mono px-2 py-1 border outline-none flex-1 min-w-0"
-              style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
+              className="git-panel-field flex-1"
+              aria-label="Current branch"
             >
               {branches.map((b) => (
                 <option key={b} value={b}>
@@ -195,8 +195,9 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
             <button
               type="button"
               onClick={() => setShowNewBranch((v) => !v)}
-              className="p-1.5 border cursor-pointer"
-              style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}
+              className="git-panel-button"
+              aria-pressed={showNewBranch}
+              aria-label="New branch"
               title="New branch"
             >
               <Plus size={13} />
@@ -217,8 +218,7 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
                   setOutput(res.output || 'Pulled.');
                 })
               }
-              className="px-2 py-1 border text-xs flex items-center gap-1 cursor-pointer"
-              style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
+              className="git-panel-button"
               title="Git pull"
             >
               <ArrowDown size={12} />
@@ -237,8 +237,7 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
                   setOutput(res.output || 'Pushed.');
                 })
               }
-              className="px-2 py-1 border text-xs flex items-center gap-1 cursor-pointer"
-              style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
+              className="git-panel-button"
               title="Git push"
             >
               <ArrowUp size={12} />
@@ -254,8 +253,8 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
               placeholder="feature/new-branch"
               value={newBranch}
               onChange={(e) => setNewBranch(e.target.value)}
-              className="flex-1 px-2 py-1 border text-xs font-mono outline-none"
-              style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
+              className="git-panel-field flex-1"
+              aria-label="New branch name"
             />
             <button
               type="button"
@@ -271,8 +270,7 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
                   await refresh();
                 })
               }
-              className="px-2.5 py-1 text-xs font-medium cursor-pointer"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+              className="git-panel-button git-panel-primary"
             >
               Create
             </button>
@@ -281,14 +279,14 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
       </div>
 
       {/* Commit Box */}
-      <div className="p-2.5 border-b space-y-2 shrink-0" style={{ borderColor: 'var(--border)' }}>
+      <div className="git-panel-card space-y-2">
         <textarea
           rows={2}
           placeholder="Commit message..."
           value={commitMsg}
           onChange={(e) => setCommitMsg(e.target.value)}
-          className="w-full px-2.5 py-1.5 border text-xs font-mono outline-none resize-none"
-          style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
+          className="git-panel-field git-commit-field"
+          aria-label="Commit message"
         />
         <div className="flex items-center justify-between gap-2">
           <button
@@ -309,8 +307,7 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
                 await refresh();
               })
             }
-            className="flex-1 py-1.5 px-3 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+            className="git-panel-button git-panel-primary flex-1"
           >
             <Check size={13} />
             <span>Commit ({stagedFiles.length})</span>
@@ -327,8 +324,7 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
                 setStatus(s);
               })
             }
-            className="px-2.5 py-1.5 border text-xs cursor-pointer disabled:opacity-40"
-            style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
+            className="git-panel-button"
           >
             Stage All
           </button>
@@ -347,11 +343,9 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
       </div>
 
       {/* Changed Files */}
-      <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-        <div className="p-2.5 space-y-1">
-          <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-            Staged ({stagedFiles.length})
-          </div>
+      <div className="git-file-sections">
+        <div className="git-file-section">
+          <h3 className="git-section-heading">Staged <span className="git-section-count">{stagedFiles.length}</span></h3>
           {stagedFiles.map((f) => (
             <div
               key={`staged-${f.path}`}
@@ -389,10 +383,8 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
           ))}
         </div>
 
-        <div className="p-2.5 space-y-1">
-          <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>
-            Changes ({unstagedFiles.length})
-          </div>
+        <div className="git-file-section">
+          <h3 className="git-section-heading">Changes <span className="git-section-count">{unstagedFiles.length}</span></h3>
           {unstagedFiles.map((f) => (
             <div
               key={`unstaged-${f.path}`}
@@ -457,8 +449,8 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
       </div>
 
       {view === 'history' && (
-        <div className="p-2.5 space-y-1.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--muted)' }}>
+        <div className="git-panel-content git-panel-history">
+          <div className="git-section-heading">
             <GitCommitHorizontal size={12} />
             <span>Recent Commits</span>
           </div>
