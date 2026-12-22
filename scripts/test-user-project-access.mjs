@@ -72,11 +72,12 @@ await test('scoped user can only access assigned project folders and admin can m
     assert.deepEqual(devUser.projectIds, ['proj-a']);
 
     // 2. Scoped user logs in
-    const login = await app.inject({
+    const loginAsDev = () => app.inject({
       method: 'POST',
       url: '/api/auth/login',
       payload: { username: 'dev1', password: 'DevPassword123!' },
     });
+    const login = await loginAsDev();
     assert.equal(login.statusCode, 200, login.body);
     const devCookie = login.headers['set-cookie'].split(';')[0];
     const asDev = (method, url, payload) => app.inject({
@@ -142,8 +143,25 @@ await test('scoped user can only access assigned project folders and admin can m
 
     // 5. Admin deactivates user -> session immediately revoked
     const disabled = await asAdmin('PUT', `/api/admin/users/${devUser.id}`, { isActive: false });
-    assert.equal(disabled.statusCode, 200);
+    assert.equal(disabled.statusCode, 200, disabled.body);
+    assert.equal(disabled.json().user.isActive, false);
+    assert.deepEqual(disabled.json().user.allowedPaths, [projBDir, projCDir]);
     assert.equal((await asDev('GET', '/api/projects')).statusCode, 401);
+    assert.equal((await loginAsDev()).statusCode, 401);
+
+    // 6. Reactivation allows a fresh sign-in, but does not restore the revoked session
+    const enabled = await asAdmin('PUT', `/api/admin/users/${devUser.id}`, { isActive: true });
+    assert.equal(enabled.statusCode, 200, enabled.body);
+    assert.equal(enabled.json().user.isActive, true);
+    assert.equal(enabled.json().user.role, 'viewer');
+    assert.deepEqual(enabled.json().user.allowedPaths, [projBDir, projCDir]);
+    assert.equal((await asDev('GET', '/api/projects')).statusCode, 401);
+    assert.equal((await loginAsDev()).statusCode, 200);
+
+    // 7. Admin cannot deactivate their own account
+    const selfDisable = await asAdmin('PUT', '/api/admin/users/admin-1', { isActive: false });
+    assert.equal(selfDisable.statusCode, 400, selfDisable.body);
+    assert.equal((await asAdmin('GET', '/api/admin/users')).statusCode, 200);
   } finally {
     await app.close();
     closeDb();

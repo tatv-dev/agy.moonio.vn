@@ -183,7 +183,6 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   // Edit form
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editRole, setEditRole] = useState<'viewer' | 'admin'>('viewer');
-  const [editActive, setEditActive] = useState(true);
   const [editPassword, setEditPassword] = useState('');
   const [editAgyProfileId, setEditAgyProfileId] = useState('');
   const [editPaths, setEditPaths] = useState<string[]>([]);
@@ -256,7 +255,6 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   function startEdit(u: ManagedUser) {
     setEditingId(u.id);
     setEditRole(u.role);
-    setEditActive(u.isActive);
     setEditPassword('');
     setEditAgyProfileId(u.agyProfileId ?? '');
     const legacyPaths = u.projectIds
@@ -284,7 +282,6 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
         method: 'PUT',
         body: JSON.stringify({
           role: editRole,
-          isActive: editActive,
           agyProfileId: editAgyProfileId || null,
           ...(editPassword ? { password: editPassword } : {}),
           projectIds: [],
@@ -298,6 +295,25 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
       setNotice(`Updated permissions for "${res.user.username}".`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update user.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleActive(u: ManagedUser) {
+    if (busy || u.id === currentUser.id) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const { user } = await api<{ user: ManagedUser }>(`/api/admin/users/${encodeURIComponent(u.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ isActive: !u.isActive }),
+      });
+      setUsers((prev) => prev.map((item) => (item.id === user.id ? user : item)));
+      setNotice(`Account "${user.username}" ${user.isActive ? 'activated' : 'disabled'}.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not change account status.');
     } finally {
       setBusy(false);
     }
@@ -446,18 +462,31 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                         {!u.isActive && <span className="settings-status" data-tone="warning">Disabled</span>}
                       </div>
                     </div>
-                    {!isEditing && (
-                      <div className="users-row-actions">
-                        <button type="button" className="ui-button settings-secondary" aria-label={`Edit ${u.username}`} onClick={() => startEdit(u)}>
+                    <div className="users-row-actions">
+                      <button
+                        type="button"
+                        className="ui-button settings-secondary users-active-switch"
+                        role="switch"
+                        aria-checked={u.isActive}
+                        aria-label={`Active account: ${u.username}`}
+                        title={isSelf ? 'You cannot deactivate your own account' : undefined}
+                        disabled={busy || isSelf}
+                        onClick={() => void handleToggleActive(u)}
+                      >
+                        <span className="users-active-switch-track" aria-hidden="true" />
+                        Active
+                      </button>
+                      {!isEditing && (
+                        <button type="button" className="ui-button settings-secondary" aria-label={`Edit ${u.username}`} disabled={busy} onClick={() => startEdit(u)}>
                           <Pencil size={13} /> Edit
                         </button>
-                        {!isSelf && (
-                          <button type="button" className="ui-button settings-danger" aria-label={`Delete ${u.username}`} disabled={busy} onClick={() => void handleDelete(u)}>
-                            <Trash2 size={13} />
-                          </button>
-                        )}
-                      </div>
-                    )}
+                      )}
+                      {!isEditing && !isSelf && (
+                        <button type="button" className="ui-button settings-danger" aria-label={`Delete ${u.username}`} disabled={busy} onClick={() => void handleDelete(u)}>
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {!isEditing && (
@@ -479,27 +508,16 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                   {isEditing && (
                     <form className="settings-form users-form" onSubmit={(e) => void handleSaveEdit(e, u.id)}>
                       {!isSelf && (
-                        <>
-                          <label>
-                            Role
-                            <div className="users-select-wrap">
-                              <select value={editRole} onChange={(e) => setEditRole(e.target.value as 'viewer' | 'admin')} disabled={busy}>
-                                <option value="viewer">Scoped user (assigned folders only)</option>
-                                <option value="admin">Administrator (all folders & settings)</option>
-                              </select>
-                              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-                            </div>
-                          </label>
-                          <label className="users-project-check">
-                            <input
-                              type="checkbox"
-                              checked={editActive}
-                              onChange={(e) => setEditActive(e.target.checked)}
-                              disabled={busy}
-                            />
-                            <span>Account active</span>
-                          </label>
-                        </>
+                        <label>
+                          Role
+                          <div className="users-select-wrap">
+                            <select value={editRole} onChange={(e) => setEditRole(e.target.value as 'viewer' | 'admin')} disabled={busy}>
+                              <option value="viewer">Scoped user (assigned folders only)</option>
+                              <option value="admin">Administrator (all folders & settings)</option>
+                            </select>
+                            <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+                          </div>
+                        </label>
                       )}
                       <label>
                         Reset password (optional, min 8 chars)

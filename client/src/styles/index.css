@@ -447,7 +447,11 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .users-project-check > span { display: grid; min-width: 0; }
 .users-project-check small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .users-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
-.users-row-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.users-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+.users-active-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.users-active-switch-track { display: inline-flex; align-items: center; flex: none; width: 30px; height: 16px; padding: 2px; box-sizing: border-box; border: 1px solid var(--muted); border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.users-active-switch-track::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.users-active-switch[aria-checked="true"] .users-active-switch-track { justify-content: flex-end; border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .users-assigned-summary { margin-top: 6px; color: var(--muted); }
 .users-project-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .users-project-tag { display: inline-flex; align-items: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 11px; }
