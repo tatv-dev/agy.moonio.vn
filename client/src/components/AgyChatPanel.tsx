@@ -8,7 +8,6 @@ import Markdown from 'react-markdown';
 import { api, buildWsUrl } from '../lib/api';
 import { type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
-import { CommitPushSkill, commitPushSkill, isCommitPushCommand, useCommitPushSkill } from './CommitPushSkill';
 import { FilePreviewModal } from './FilePreviewModal';
 import { type WorkspaceSkill } from './SkillsSettings';
 import { UnifiedModelMenu, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
@@ -216,7 +215,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const isLocal = selectedProvider === 'local';
   const localModelId = isLocal ? session?.local_model_id ?? null : null;
   const scope = JSON.stringify([project.id, session?.id, selectedProvider, localModelId]);
-  const git = useCommitPushSkill(scope, notifyFilesChangedNow);
   const attachmentScope = useRef(0);
   useLayoutEffect(() => {
     attachmentScope.current += 1;
@@ -226,8 +224,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     }
     return () => { attachmentScope.current += 1; };
   }, [scope, isLocal]);
-
-  function notifyFilesChangedNow() { notifyFilesChanged(true); }
 
   const handlePreviewFile = useCallback((path: string, title?: string) => {
     setPreviewFile({ path, title });
@@ -604,7 +600,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               const id = nextModels.currentId;
               if (typeof id === 'string' && id && id !== session.local_model_id) {
                 // HTTP model selections (including from another tab) are broadcast on this socket.
-                git.cancel();
                 setSession(current => current?.id === session.id && current.mode === 'local' ? { ...current, local_model_id: id } : current);
                 setSessions(previous => previous.map(item => item.id === session.id && item.mode === 'local' ? { ...item, local_model_id: id } : item));
               }
@@ -736,7 +731,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   function startDraft(next: Provider = preferredProvider, keepPrompt = false) {
     if (busy) return;
-    git.cancel();
     pendingSelection.current = null;
     pendingReasoning.current = null;
     queued.current = null;
@@ -750,7 +744,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   async function create(text?: string, files: ClientAttachment[] = [], targetProvider: Provider = mode, modelId?: string) {
     if (busy || (targetProvider === 'codex' && !codexConnected) || (targetProvider === 'local' && !modelId)) return;
-    git.cancel();
     setBusy(true); setError('');
     try {
       if (!pendingSelection.current && defaultModel && defaultModel.provider === targetProvider) {
@@ -782,27 +775,10 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     finally { setBusy(false); }
   }
 
-  function runCommitPush(remainingDraft = '') {
-    if (busy || changing || restoringSession.current || git.state?.phase === 'running') return;
-    setSkillTrigger(null);
-    if (attachments.length) { setError('Remove attachments before running the commit and push skill.'); return; }
-    setError('');
-    setPrompt(remainingDraft);
-    void git.run(async (signal) => {
-      if (session) return session.id;
-      // A Git-only draft never opens a chat socket or sends a prompt.
-      const data = await api<{ session: AgentSession }>(`/api/projects/${encodeURIComponent(project.id)}/sessions`, {
-        method: 'POST', signal, body: JSON.stringify({ mode: 'acp', title: 'Commit and push' }),
-      });
-      return data.session.id;
-    }, localModelId ?? undefined);
-  }
-
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = prompt.trim();
     if (busy || changing || restoringSession.current) return;
-    if (isCommitPushCommand(text)) { runCommitPush(); return; }
     if ((!text && attachments.length === 0) || (isLocal && !localChatAvailable) || (selectedProvider === 'codex' && (!codexConnected || (session && !models?.options.length)))) return;
     setError('');
     const files = isLocal ? [] : attachments;
@@ -829,7 +805,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     const trimmed = editingQueueText.trim();
     const target = queue.find(item => item.id === id);
     if (!target || (!trimmed && target.attachmentNames.length === 0)) return;
-    if (isCommitPushCommand(trimmed)) { setError('Run commit and push directly from the composer.'); return; }
     if (send({ type: 'queue_edit', id, text: trimmed })) {
       setEditingQueueId(null);
       setEditingQueueText('');
@@ -847,7 +822,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     if (!isAdmin) return;
     const isActive = pendingConversation.current.id === targetId;
     if (isActive && pendingConversation.current.running) return;
-    if (isActive) git.cancel();
     try {
       await api(`/api/sessions/${encodeURIComponent(targetId)}`, { method: 'DELETE' });
       setSessions(prev => prev.filter(item => item.id !== targetId));
@@ -905,7 +879,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   async function switchSessionProvider(targetProvider: Provider, modelId: string, reasoningId?: string) {
     if (!session || busy) return;
-    git.cancel();
     setBusy(true); setError(''); setModelError('');
     try {
       pendingReasoning.current = null;
@@ -1000,8 +973,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const settingsDisabled = busy || changing || Boolean(session && !isLocal && link !== 'ready');
   const localChatAvailable = Boolean(localModelId && localCatalog.some(model => model.id === localModelId) && !localLoading);
   const localCatalogStatus = localLoading ? 'Loading local models…' : localCatalogError || (!localCatalog.length ? 'No local models configured.' : '');
-  const isGitCommand = isCommitPushCommand(prompt.trim());
-  const sendLabel = isGitCommand ? 'Commit and push now' : running ? 'Queue message' : 'Send message';
+  const sendLabel = running ? 'Queue message' : 'Send message';
 
   const effectiveAgyModels = selectedProvider === 'acp' && models ? models : agyCatalog;
   const draftDefaultMatches = !session && defaultModel && defaultModel.provider === selectedProvider;
@@ -1031,7 +1003,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     : models?.reasoning?.options.find(r => r.id === models.reasoning?.currentId)?.name;
 
   const matchingSkills = skillTrigger
-    ? [commitPushSkill, ...skills.filter(s => s.slug !== commitPushSkill.slug)].filter((s) => {
+    ? skills.filter((s) => {
         const q = skillTrigger.query.toLowerCase();
         return !q || s.slug.toLowerCase().includes(q) || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q);
       }).slice(0, 8)
@@ -1052,12 +1024,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     setSkillIndex(0);
   }
 
-  function insertSkill(skill: (typeof matchingSkills)[number], activate = true) {
+  function insertSkill(skill: (typeof matchingSkills)[number], _activate = true) {
     if (!skillTrigger) return;
-    if (activate && skill.id === commitPushSkill.id) {
-      runCommitPush(`${prompt.slice(0, skillTrigger.start)}${prompt.slice(skillTrigger.end)}`);
-      return;
-    }
     const token = `${skillTrigger.char}${skill.slug} `;
     const next = `${prompt.slice(0, skillTrigger.start)}${token}${prompt.slice(skillTrigger.end)}`;
     setPrompt(next);
@@ -1104,7 +1072,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
           const itemRunning = item.id === session?.id ? running : item.status === 'running';
           const isCurrent = item.id === session?.id;
           return <div key={item.id} className="history-row" data-current={isCurrent || undefined}>
-            <button type="button" className="history-item" aria-current={isCurrent} disabled={!canStartNew} onClick={() => { if (!isCurrent) git.cancel(); if (isLocal && item.mode !== 'local') { setPrompt(''); setSkillTrigger(null); } setError(''); setProviderNotice(''); setMode(chatProvider(item.mode)); setSession(item); onCloseHistory(); }}>
+            <button type="button" className="history-item" aria-current={isCurrent} disabled={!canStartNew} onClick={() => { if (isLocal && item.mode !== 'local') { setPrompt(''); setSkillTrigger(null); } setError(''); setProviderNotice(''); setMode(chatProvider(item.mode)); setSession(item); onCloseHistory(); }}>
               <span className="history-item-title">{itemRunning && <span className="history-running-dot" aria-label="Running" title="Working in background" />}{item.title}</span>
               <small>{itemRunning ? 'Working' : new Date(item.updated_at).toLocaleDateString()}</small>
             </button>
@@ -1149,7 +1117,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       {session && link === 'offline' && <div className="chat-error" role="status">Disconnected. Your draft stays here. <button type="button" onClick={() => setReconnect(v => v + 1)}><RefreshCw size={13} /> Reconnect</button></div>}
       {providerNotice && <p className="composer-provider-note" role="status">{providerNotice}</p>}
       {isLocal && !localChatAvailable && <p className="composer-provider-note" role="status">{localCatalogStatus || 'The selected local model is unavailable. Choose another local model.'}</p>}
-      {git.state && <CommitPushSkill state={git.state} onDismiss={() => { git.cancel(); input.current?.focus(); }} />}
       {(() => {
         const pendingQueue = queue.filter(item => item.status === 'pending');
         if (pendingQueue.length === 0) return null;
@@ -1255,7 +1222,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                     <code>{skillTrigger.char}{skill.slug}</code>
                     <span className="composer-skill-name">{skill.name}</span>
                     {skill.description && <small className="composer-skill-desc">{skill.description}</small>}
-                    {(skill.source === 'project' || skill.source === 'built-in') && <span className="composer-skill-badge">{skill.source}</span>}
+                    {skill.source === 'project' && <span className="composer-skill-badge">{skill.source}</span>}
                   </button>
                 ))}
               </div>
@@ -1300,7 +1267,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
             if (!['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown'].includes(e.key)) detectSkillTrigger(e.currentTarget.value, e.currentTarget.selectionStart);
           }}
           onKeyDown={e => {
-            if (e.key === 'Enter' && isGitCommand && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) { submit(e); return; }
             if (skillTrigger && matchingSkills.length > 0) {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
@@ -1446,7 +1412,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               className="chat-send"
               aria-label={sendLabel}
               title={sendLabel}
-              disabled={busy || changing || (!isGitCommand && ((!prompt.trim() && attachments.length === 0) || (isLocal && !localChatAvailable) || (isCodex && (!codexConnected || Boolean(session && !models?.options.length))) || Boolean(session && link !== 'ready')))}
+              disabled={busy || changing || ((!prompt.trim() && attachments.length === 0) || (isLocal && !localChatAvailable) || (isCodex && (!codexConnected || Boolean(session && !models?.options.length))) || Boolean(session && link !== 'ready'))}
             >
               <ArrowUp size={19} />
             </button>
