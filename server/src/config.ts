@@ -28,6 +28,7 @@ const EnvSchema = z.object({
   ALLOWED_ROOTS: z.string().optional().default(''),
   AGY_BIN: z.string().default('agy'),
   CODEX_BIN: z.string().trim().default(''),
+  CODEX_RUN_AS: z.enum(['', 'agyweb:agyweb']).default(''),
   CODEX_OWNER: z.string().trim().default(''),
   GITHUB_APP_CLIENT_ID: z.string().trim().default(''),
   GITHUB_APP_CLIENT_SECRET: z.string().trim().default(''),
@@ -111,7 +112,7 @@ export const config = {
   appMasterKey: resolveHexKey(raw.APP_MASTER_KEY, 'APP_MASTER_KEY'),
   allowedRoots: [...allowedRoots.values()],
   agyBin: raw.AGY_BIN,
-  codex: { bin: raw.CODEX_BIN, owner: raw.CODEX_OWNER, home: codexHome, ownerFile: codexProfileOwner },
+  codex: { runAs: raw.CODEX_RUN_AS, bin: raw.CODEX_BIN, owner: raw.CODEX_OWNER, home: codexHome, ownerFile: codexProfileOwner },
   github: {
     clientId: raw.GITHUB_APP_CLIENT_ID,
     clientSecret: raw.GITHUB_APP_CLIENT_SECRET,

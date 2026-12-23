@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Database, RefreshCw, Server, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 
-type RuntimeCheck = { id: 'agy' | 'codex'; cli: 'available' | 'unavailable' | 'unknown'; auth: 'signed_in' | 'signed_out' | 'unknown'; detail: string };
+type RuntimeCheck = { runAs?: string; id: 'agy' | 'codex'; cli: 'available' | 'unavailable' | 'unknown'; auth: 'signed_in' | 'signed_out' | 'unknown'; detail: string };
 type RuntimeStatus = { checkedAt: number | string; runtimes: RuntimeCheck[] };
 type CacheStatus = { caches: { id: string; label: string; entries: number }[] };
 const runtimeLabel = { agy: 'Antigravity · AGY', codex: 'OpenAI · Codex' };
@@ -66,6 +66,7 @@ export function ServerSettings({ onOpenAccounts }: { onOpenAccounts: () => void 
         <ul className="settings-audit-list">{status.runtimes.map(runtime => <li key={runtime.id}>
           <div className="settings-card-toolbar"><strong>{runtimeLabel[runtime.id]}</strong><span className="settings-status" data-tone={runtime.cli === 'available' && runtime.auth === 'signed_in' ? 'positive' : 'warning'}>{runtime.cli === 'available' && runtime.auth === 'signed_in' ? 'CLI and sign-in OK' : 'Not confirmed ready'}</span></div>
           <dl className="settings-profile"><div><dt>CLI</dt><dd>{cliLabel[runtime.cli]}</dd></div><div><dt>Sign-in</dt><dd>{authLabel[runtime.auth]}</dd></div></dl>
+          {runtime.runAs && <p>Configured user/group: <code>{runtime.runAs}</code></p>}
           <p>{runtime.detail}</p>
         </li>)}</ul>
         <p>Last checked: {new Date(status.checkedAt).toLocaleString()}</p>

@@ -190,7 +190,11 @@ CODEX_OWNER=admin
 
 In **Settings → Accounts**, choose **Connect ChatGPT** and complete the device code on OpenAI’s verification page. If prompted, enable device-code authentication in your ChatGPT account/workspace settings. Start a **new** conversation, choose **ChatGPT · Codex**, select **Choose model**, and choose any model returned by Codex for the account. Change models when no turn is running; the same conversation continues with the chosen model on the next turn. Provider switches use a new conversation. After a disconnect and new sign-in, start a new Codex conversation; the previous chats remain readable locally.
 
-Codex in this integration is **read-only**, with shell network access disabled and interactive tool approvals rejected. It does not auto-edit, commit, or push. This application setting does not replace OS isolation. Antigravity remains available separately. The Codex account is separate from GitHub and Google.
+Codex supports Read-only and Turbo (workspace-write). Shell network access stays disabled and interactive approvals are rejected. OS permissions still apply.
+
+For an existing Linux deployment running the web service as root, set `CODEX_RUN_AS=agyweb:agyweb` in the service environment to run only Codex (including version and login checks) via `/usr/bin/setpriv` without supplementary groups. Empty means inherit the service identity. Settings shows the configured identities; they are not editable via HTTP. Antigravity is unchanged. Prefer running the entire service unprivileged where possible. Code, binaries and configuration executed as root must not be writable by the CLI account.
+
+Before switching, stop the service, back up the dedicated profile privately and ensure the existing profile and its contents belong to `agyweb:agyweb`, with mode 0700 on the profile directory. Preserve `.agy-owner` (the AGY Control username, not the OS user). For a new split installation, pre-create the private profile and a 0600 `.agy-owner` containing exactly `CODEX_OWNER` without a trailing newline. Grant only required project access to the account, restart and verify `id` in Codex. No automatic recursive ownership changes or retry as root are performed.
 
 ## Development
 

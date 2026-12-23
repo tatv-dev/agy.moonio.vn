@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { stripVTControlCharacters } from 'node:util';
-import { assertCodexProfileOwner, codexFileStoreArgs, codexLaunchEnv } from '../codex/rpc.js';
+import { codexCommand, assertCodexProfileOwner, codexFileStoreArgs, codexLaunchEnv } from '../codex/rpc.js';
 import { getAgyProfileEnv } from '../antigravity/agy-profiles.js';
 import { config } from '../config.js';
 
@@ -92,7 +92,11 @@ async function codexRuntime(): Promise<RuntimeStatus> {
   } catch { /* Do not probe auth against an invalid profile. */ }
 
   const options = { env: codexLaunchEnv(), ...(profile === 'valid' ? { cwd: config.codex.home } : {}) };
-  result.cli = cliState((await probe(config.codex.bin, ['--version'], options)).code);
+  const probeCodex = (args: string[]) => {
+    const command = codexCommand(args);
+    return probe(command.bin, command.args, options);
+  };
+  result.cli = cliState((await probeCodex(['--version'])).code);
   if (result.cli !== 'available') {
     result.detail = result.cli === 'unavailable' ? 'Codex CLI could not be launched by the service.'
       : 'Codex CLI did not complete its version check successfully.';
@@ -102,7 +106,7 @@ async function codexRuntime(): Promise<RuntimeStatus> {
   } else {
     // The app only supports ChatGPT sign-in. Do not claim readiness for API
     // keys, unrecognized CLI output, failures, or partial local credentials.
-    const { code, output } = await probe(config.codex.bin, [...codexFileStoreArgs, 'login', 'status'], options);
+    const { code, output } = await probeCodex([...codexFileStoreArgs, 'login', 'status']);
     const lines = output.split(/\r?\n/).map(line => line.trim());
     if (code === 0 && lines.includes('Logged in using ChatGPT')) {
       result.auth = 'signed_in';

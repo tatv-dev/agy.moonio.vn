@@ -61,7 +61,7 @@ export function listAgyProfiles(): AgyProfileRecord[] {
   return [
     {
       id: DEFAULT_AGY_PROFILE_ID,
-      name: 'Default (Server HOME)',
+      name: 'Default (HOME)',
       isSystem: true,
       isActive: !hasCustomDefault,
       createdAt: 0,

@@ -58,6 +58,15 @@ line.on('line', raw => {
   });
   syncBuiltinESMExports();
   Object.assign(process.env, { CODEX_BIN: process.execPath, CODEX_OWNER: 'owner', DB_PATH: path.join(dir, 'test.db'), ALLOWED_ROOTS: projects, DB_ENCRYPTION_KEY: 'e'.repeat(64), APP_MASTER_KEY: 'f'.repeat(64) });
+  process.env.CODEX_RUN_AS = '';
+  const { codexCommand } = await import('../server/dist/codex/rpc.js');
+  for (const args of [['--version'], ['login','status'], ['app-server']]) {
+    assert.deepEqual(codexCommand(args, 'agyweb:agyweb', 'linux'), {
+      bin: '/usr/bin/setpriv', args: ['--reuid=agyweb','--regid=agyweb','--clear-groups','--no-new-privs','--',process.execPath,...args],
+    });
+  }
+  assert.throws(() => codexCommand([], 'root:root', 'linux'));
+  assert.throws(() => codexCommand([], 'agyweb:agyweb', 'win32'));
   const { getDb, closeDb } = await import('../server/dist/db/index.js');
   const { hashToken } = await import('../server/dist/auth/crypto.js');
   const { registerCodexRoutes } = await import('../server/dist/codex/routes.js');

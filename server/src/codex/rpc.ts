@@ -8,11 +8,21 @@ export const object = (value: unknown): RpcObject => value && typeof value === '
 
 export const codexFileStoreArgs = ['-c', 'cli_auth_credentials_store="file"'] as const;
 
+// Only a deployment-time, fixed unprivileged account; never take identity from a request.
+export function codexCommand(args: string[], runAs = config.codex.runAs, platform = process.platform) {
+  if (!runAs) return { bin: config.codex.bin, args };
+  if (platform !== 'linux' || runAs !== 'agyweb:agyweb') throw new Error('Unsupported Codex account');
+  return { bin: '/usr/bin/setpriv', args: [
+    '--reuid=agyweb', '--regid=agyweb', '--clear-groups', '--no-new-privs', '--', config.codex.bin, ...args,
+  ] };
+}
+
 export function codexLaunchEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { CODEX_HOME: config.codex.home, HOME: config.codex.home, USERPROFILE: config.codex.home };
   for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR']) {
     if (process.env[key]) env[key] = process.env[key];
   }
+  if (config.codex.runAs) Object.assign(env, { USER: 'agyweb', LOGNAME: 'agyweb' });
   return env;
 }
 
@@ -30,12 +40,15 @@ export class CodexRpc extends EventEmitter {
   constructor() {
     super();
     if (!fs.existsSync(config.codex.home)) {
+      if (config.codex.runAs) throw new Error('Provision the Codex profile as agyweb before starting Codex');
       fs.mkdirSync(config.codex.home, { mode: 0o700 });
       fs.writeFileSync(config.codex.ownerFile, config.codex.owner, { flag: 'wx', mode: 0o600 });
     }
     assertCodexProfileOwner();
-    fs.chmodSync(config.codex.home, 0o700);
-    this.proc = spawn(config.codex.bin, [...codexFileStoreArgs, 'app-server'], {
+    if (!config.codex.runAs) fs.chmodSync(config.codex.home, 0o700);
+    else if (fs.lstatSync(config.codex.home).mode & 0o077) throw new Error('Codex profile must be private');
+    const command = codexCommand([...codexFileStoreArgs, 'app-server']);
+    this.proc = spawn(command.bin, command.args, {
       cwd: config.codex.home, env: codexLaunchEnv(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
     });
     let buffer = '';

@@ -20,10 +20,16 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
   const agyVersion = diagnosticCache(checkAgyVersion);
   const runtimeReadiness = diagnosticCache(async () => {
     const agy = await agyVersion.get();
+    const serviceAccount = process.geteuid && process.getegid
+      ? (process.geteuid() === 0 && process.getegid() === 0 ? 'root:root' : 'UID ' + process.geteuid() + ' / GID ' + process.getegid())
+      : 'service account';
     const [agyStatus, codex] = await Promise.all([checkAgyRuntime(agy.cli), checkCodexRuntime()]);
     return {
       checkedAt: agy.checkedAt < codex.checkedAt ? agy.checkedAt : codex.checkedAt,
-      runtimes: [agyStatus, codex.runtime],
+      runtimes: [
+        { ...agyStatus, runAs: serviceAccount },
+        { ...codex.runtime, runAs: config.codex.runAs || serviceAccount },
+      ],
     };
   });
   const caches = [
