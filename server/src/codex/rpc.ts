@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import { stripVTControlCharacters } from 'node:util';
 import { config } from '../config.js';
 import { applyRunAsEnv, getCliRunAs, isDifferentFromServiceIdentity, wrapCliCommand } from '../system/cli-identity.js';
 
@@ -47,7 +48,12 @@ export class CodexRpc extends EventEmitter {
     else if (fs.lstatSync(config.codex.home).mode & 0o077) throw new Error('Codex profile must be private');
     const command = codexCommand([...codexFileStoreArgs, 'app-server']);
     this.proc = spawn(command.bin, command.args, {
-      cwd: config.codex.home, env: codexLaunchEnv(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
+      cwd: config.codex.home, env: codexLaunchEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    });
+    let stderrBuf = '';
+    this.proc.stderr.setEncoding('utf8');
+    this.proc.stderr.on('data', (chunk: string) => {
+      if (stderrBuf.length < 1024) stderrBuf += chunk.slice(0, 1024 - stderrBuf.length);
     });
     let buffer = '';
     this.proc.stdout.setEncoding('utf8');
@@ -61,9 +67,24 @@ export class CodexRpc extends EventEmitter {
         try { this.receive(object(JSON.parse(line))); } catch { this.stop(); return; }
       }
     });
-    this.proc.on('error', () => this.stop());
+    const firstStderrLine = () => stripVTControlCharacters(stderrBuf)
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .find(Boolean)
+      ?.slice(0, 220) ?? '';
+    this.proc.on('error', (err) => {
+      const msg = err instanceof Error ? err.message : 'spawn failed';
+      console.error('[codex] process error:', msg);
+      this.stop(`Codex spawn error: ${msg}`);
+    });
     this.proc.stdin.on('error', () => this.stop());
-    this.proc.on('exit', () => this.stop());
+    this.proc.on('exit', (code, signal) => {
+      const line = firstStderrLine();
+      if ((code !== 0 && code !== null) || line) {
+        console.error(`[codex] process exited (code=${code}, signal=${signal})${line ? `: ${line}` : ''}`);
+      }
+      this.stop(line ? `Codex exited (${code ?? signal}): ${line}` : undefined);
+    });
     this.ready = this.call('initialize', { clientInfo: { name: 'agy_control', title: 'AGY Control', version: '0.1.0' } }).then(result => {
       this.write({ method: 'initialized' });
       return result;
@@ -87,10 +108,10 @@ export class CodexRpc extends EventEmitter {
     });
   }
 
-  stop() {
+  stop(reason?: string) {
     if (this.closed) return;
     this.closed = true;
-    for (const entry of this.pending.values()) entry.settle(new Error('Codex process stopped'));
+    for (const entry of this.pending.values()) entry.settle(new Error(reason || 'Codex process stopped'));
     this.pending.clear();
     this.proc.kill();
     const proc = this.proc;

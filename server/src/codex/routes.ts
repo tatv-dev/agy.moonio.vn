@@ -7,7 +7,15 @@ export function registerCodexRoutes(app: FastifyInstance) {
   app.get('/api/codex/account', options, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     try { return await accountState(req.authUser!.sessionId); }
-    catch { return reply.code(503).send({ error: 'Codex is unavailable. Check the configured CLI on the server.' }); }
+    catch (err) {
+      const detail = err instanceof Error ? err.message.slice(0, 240) : '';
+      console.error('[codex] /api/codex/account failed:', detail);
+      return reply.code(503).send({
+        error: detail && !detail.includes('token') && !detail.includes('auth')
+          ? `Codex is unavailable: ${detail}`
+          : 'Codex is unavailable. Check the configured CLI on the server.',
+      });
+    }
   });
   app.post('/api/codex/login', options, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');

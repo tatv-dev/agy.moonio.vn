@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Database, FolderCheck, RefreshCw, Server, Trash2, Users } from 'lucide-react';
+import { Database, FolderCheck, RefreshCw, Server, Trash2, Users, Wrench } from 'lucide-react';
 import { api } from '../lib/api';
 
 type RuntimeCheck = { runAs?: string; id: 'agy' | 'codex'; cli: 'available' | 'unavailable' | 'unknown'; auth: 'signed_in' | 'signed_out' | 'unknown'; detail: string };
@@ -69,6 +69,7 @@ export function ServerSettings({ onOpenAccounts }: { onOpenAccounts: () => void 
   const [identitiesError, setIdentitiesError] = useState('');
   const [identitiesNotice, setIdentitiesNotice] = useState('');
   const [savingIdentities, setSavingIdentities] = useState(false);
+  const [syncingProfile, setSyncingProfile] = useState(false);
   const [showSystemUsers, setShowSystemUsers] = useState(false);
 
   const [agyUser, setAgyUser] = useState('');
@@ -165,6 +166,25 @@ export function ServerSettings({ onOpenAccounts }: { onOpenAccounts: () => void 
     }
   }
 
+  async function syncCodexProfileOwner() {
+    if (syncingProfile) return;
+    setSyncingProfile(true);
+    setIdentitiesError('');
+    setIdentitiesNotice('');
+    try {
+      const res = await api<{ ok: boolean; owner: string }>('/api/system/cli-identities/fix-codex-profile', {
+        method: 'POST',
+      });
+      setIdentitiesNotice(`Synced Codex profile ownership to ${res.owner}.`);
+      setChecking(true);
+      setCycle(v => v + 1);
+    } catch (err) {
+      setIdentitiesError(message(err, 'Could not sync Codex profile ownership.'));
+    } finally {
+      setSyncingProfile(false);
+    }
+  }
+
   async function runAccessCheck(customRunAs?: string) {
     if (checkingAccess) return;
     setCheckingAccess(true);
@@ -222,140 +242,197 @@ export function ServerSettings({ onOpenAccounts }: { onOpenAccounts: () => void 
       <div className="settings-card-toolbar">
         <header className="settings-card-heading"><Users size={17} /><h3 id="cli-identity-heading">CLI user &amp; group</h3></header>
         {identities && identities.platform === 'linux' && (
-          <label className="text-xs flex items-center gap-1.5 cursor-pointer">
+          <label className="settings-toggle">
             <input type="checkbox" checked={showSystemUsers} onChange={e => setShowSystemUsers(e.target.checked)} />
             Show system accounts
           </label>
         )}
       </div>
-      <p>Choose which Linux user and group run Antigravity CLI and Codex CLI. Leave blank to inherit the service account{identities ? ` (${identities.serviceAccount.label})` : ''}.</p>
+      <p>Assign which Linux user and group run each CLI. Service account: <code>{identities ? identities.serviceAccount.label : '…'}</code>.</p>
       {identitiesLoading && <p role="status">Loading system users and groups…</p>}
       {identitiesError && <p className="chat-error" role="alert">{identitiesError}</p>}
       {identitiesNotice && <p className="settings-positive" role="status">{identitiesNotice}</p>}
       {identities && !identities.canSwitchUser && (
-        <p className="text-xs" style={{ color: 'var(--muted)' }}>
-          Switching OS user/group requires running the AGY Control service as <code>root</code> on Linux. You can still inspect directory access below.
-        </p>
+        <p>Switching OS user/group requires running the AGY Control service as <code>root</code> on Linux. You can still inspect directory access below.</p>
       )}
       {identities && (
-        <div className="space-y-3">
-          <div className="settings-form">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label>
-                Antigravity · AGY user {identities.envDefaults.agy ? <small>(env default: <code>{identities.envDefaults.agy}</code>)</small> : null}
-                <select value={agyUser} disabled={!identities.canSwitchUser || savingIdentities} onChange={e => handleUserChange('agy', e.target.value)}>
-                  <option value="">Inherit service ({identities.serviceAccount.label})</option>
-                  {visibleUsers.map(u => <option key={u.name} value={u.name}>{u.name} (uid {u.uid})</option>)}
-                </select>
-              </label>
-              <label>
-                Antigravity · AGY group
-                <select value={agyGroup} disabled={!identities.canSwitchUser || !agyUser || savingIdentities} onChange={e => setAgyGroup(e.target.value)}>
-                  <option value="">Select group…</option>
-                  {identities.groups.map(g => <option key={g.name} value={g.name}>{g.name} (gid {g.gid})</option>)}
-                </select>
-              </label>
-              <label>
-                OpenAI · Codex user {identities.envDefaults.codex ? <small>(env default: <code>{identities.envDefaults.codex}</code>)</small> : null}
-                <select value={codexUser} disabled={!identities.canSwitchUser || savingIdentities} onChange={e => handleUserChange('codex', e.target.value)}>
-                  <option value="">Inherit service ({identities.serviceAccount.label})</option>
-                  {visibleUsers.map(u => <option key={u.name} value={u.name}>{u.name} (uid {u.uid})</option>)}
-                </select>
-              </label>
-              <label>
-                OpenAI · Codex group
-                <select value={codexGroup} disabled={!identities.canSwitchUser || !codexUser || savingIdentities} onChange={e => setCodexGroup(e.target.value)}>
-                  <option value="">Select group…</option>
-                  {identities.groups.map(g => <option key={g.name} value={g.name}>{g.name} (gid {g.gid})</option>)}
-                </select>
-              </label>
-            </div>
-            <div className="settings-actions">
-              <button type="button" className="ui-button work-primary" disabled={!identities.canSwitchUser || savingIdentities} onClick={() => void saveIdentities()}>
-                {savingIdentities ? 'Saving…' : 'Save CLI accounts'}
-              </button>
-            </div>
+        <>
+          <div className="settings-table-wrap">
+            <table className="settings-table">
+              <thead>
+                <tr>
+                  <th>CLI</th>
+                  <th>User</th>
+                  <th>Group</th>
+                  <th>Env default</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Antigravity · AGY</strong></td>
+                  <td>
+                    <select className="settings-select" aria-label="Antigravity user" value={agyUser} disabled={!identities.canSwitchUser || savingIdentities} onChange={e => handleUserChange('agy', e.target.value)}>
+                      <option value="">Inherit ({identities.serviceAccount.label})</option>
+                      {visibleUsers.map(u => <option key={u.name} value={u.name}>{u.name} (uid {u.uid})</option>)}
+                    </select>
+                  </td>
+                  <td>
+                    <select className="settings-select" aria-label="Antigravity group" value={agyGroup} disabled={!identities.canSwitchUser || !agyUser || savingIdentities} onChange={e => setAgyGroup(e.target.value)}>
+                      <option value="">Select group…</option>
+                      {identities.groups.map(g => <option key={g.name} value={g.name}>{g.name} (gid {g.gid})</option>)}
+                    </select>
+                  </td>
+                  <td><code>{identities.envDefaults.agy || '—'}</code></td>
+                  <td>
+                    <div className="settings-table-actions">
+                      <button
+                        type="button"
+                        className="ui-button settings-secondary"
+                        disabled={checkingAccess}
+                        onClick={() => {
+                          const runAs = agyUser ? `${agyUser}:${agyGroup || agyUser}` : '';
+                          setProbeUser(agyUser);
+                          setProbeGroup(agyGroup);
+                          void runAccessCheck(runAs);
+                        }}
+                      >
+                        <FolderCheck size={14} /> Check access
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>OpenAI · Codex</strong></td>
+                  <td>
+                    <select className="settings-select" aria-label="Codex user" value={codexUser} disabled={!identities.canSwitchUser || savingIdentities} onChange={e => handleUserChange('codex', e.target.value)}>
+                      <option value="">Inherit ({identities.serviceAccount.label})</option>
+                      {visibleUsers.map(u => <option key={u.name} value={u.name}>{u.name} (uid {u.uid})</option>)}
+                    </select>
+                  </td>
+                  <td>
+                    <select className="settings-select" aria-label="Codex group" value={codexGroup} disabled={!identities.canSwitchUser || !codexUser || savingIdentities} onChange={e => setCodexGroup(e.target.value)}>
+                      <option value="">Select group…</option>
+                      {identities.groups.map(g => <option key={g.name} value={g.name}>{g.name} (gid {g.gid})</option>)}
+                    </select>
+                  </td>
+                  <td><code>{identities.envDefaults.codex || '—'}</code></td>
+                  <td>
+                    <div className="settings-table-actions">
+                      <button
+                        type="button"
+                        className="ui-button settings-secondary"
+                        disabled={checkingAccess}
+                        onClick={() => {
+                          const runAs = codexUser ? `${codexUser}:${codexGroup || codexUser}` : '';
+                          setProbeUser(codexUser);
+                          setProbeGroup(codexGroup);
+                          void runAccessCheck(runAs);
+                        }}
+                      >
+                        <FolderCheck size={14} /> Check access
+                      </button>
+                      {identities.canSwitchUser && (
+                        <button
+                          type="button"
+                          className="ui-button settings-secondary"
+                          disabled={syncingProfile || savingIdentities}
+                          title="Run chown -R on the Codex profile directory to match the saved Codex user/group"
+                          onClick={() => void syncCodexProfileOwner()}
+                        >
+                          <Wrench size={14} /> {syncingProfile ? 'Syncing…' : 'Sync profile owner'}
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
 
-          <div className="pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
-            <header className="settings-card-heading mb-2"><FolderCheck size={16} /><h4>Directory access check</h4></header>
-            <p className="text-xs mb-2" style={{ color: 'var(--muted)' }}>Test effective Read / Write / Execute permissions on projects, allowed roots, and the Codex profile.</p>
-            <div className="grid gap-3 sm:grid-cols-2 mb-2">
-              <label>
-                Check as user
-                <select value={probeUser} disabled={checkingAccess} onChange={e => handleUserChange('probe', e.target.value)}>
-                  <option value="">Service account ({identities.serviceAccount.label})</option>
+          <div className="settings-actions">
+            <button type="button" className="ui-button work-primary" disabled={!identities.canSwitchUser || savingIdentities} onClick={() => void saveIdentities()}>
+              {savingIdentities ? 'Saving…' : 'Save CLI accounts'}
+            </button>
+          </div>
+
+          <div className="settings-divider">
+            <header className="settings-card-heading"><FolderCheck size={16} /><h4>Directory access check</h4></header>
+            <p>Verify effective Read / Write / Execute permissions on projects, allowed roots, and the Codex profile.</p>
+            <div className="settings-access-bar">
+              <label className="settings-access-field">
+                User
+                <select className="settings-select" value={probeUser} disabled={checkingAccess} onChange={e => handleUserChange('probe', e.target.value)}>
+                  <option value="">Service ({identities.serviceAccount.label})</option>
                   {visibleUsers.map(u => <option key={u.name} value={u.name}>{u.name} (uid {u.uid})</option>)}
                 </select>
               </label>
-              <label>
-                Check as group
-                <select value={probeGroup} disabled={!probeUser || checkingAccess} onChange={e => setProbeGroup(e.target.value)}>
+              <label className="settings-access-field">
+                Group
+                <select className="settings-select" value={probeGroup} disabled={!probeUser || checkingAccess} onChange={e => setProbeGroup(e.target.value)}>
                   <option value="">Select group…</option>
                   {identities.groups.map(g => <option key={g.name} value={g.name}>{g.name} (gid {g.gid})</option>)}
                 </select>
               </label>
-            </div>
-            <div className="settings-actions">
               <button type="button" className="ui-button settings-secondary" disabled={checkingAccess} onClick={() => void runAccessCheck()}>
-                {checkingAccess ? 'Checking…' : 'Check selected'}
-              </button>
-              <button type="button" className="ui-button settings-secondary" disabled={checkingAccess} onClick={() => {
-                const a = splitRunAs(identities.current.agy);
-                setProbeUser(a.user); setProbeGroup(a.group);
-                void runAccessCheck(identities.current.agy);
-              }}>
-                Check AGY ({identities.current.agy || identities.serviceAccount.label})
-              </button>
-              <button type="button" className="ui-button settings-secondary" disabled={checkingAccess} onClick={() => {
-                const c = splitRunAs(identities.current.codex);
-                setProbeUser(c.user); setProbeGroup(c.group);
-                void runAccessCheck(identities.current.codex);
-              }}>
-                Check Codex ({identities.current.codex || identities.serviceAccount.label})
+                <FolderCheck size={14} /> {checkingAccess ? 'Checking…' : 'Check access'}
               </button>
             </div>
-            {accessError && <p className="chat-error mt-2" role="alert">{accessError}</p>}
+            {accessError && <p className="chat-error" role="alert">{accessError}</p>}
             {accessResult && (
-              <div className="mt-3">
-                <p className="text-xs mb-2">Effective permissions as <code>{accessResult.resolvedAs}</code>:</p>
+              <>
+                <p>Effective permissions as <code>{accessResult.resolvedAs}</code>:</p>
                 {accessResult.paths.length === 0 ? (
-                  <p className="text-xs" style={{ color: 'var(--muted)' }}>No projects or allowed roots configured.</p>
+                  <p>No projects or allowed roots configured.</p>
                 ) : (
-                  <ul className="settings-audit-list">
-                    {accessResult.paths.map(entry => (
-                      <li key={entry.path}>
-                        <div className="settings-card-toolbar">
-                          <div>
-                            <strong>{entry.label}</strong>{' '}
-                            <span className="text-xs" style={{ color: 'var(--muted)' }}>({pathKindLabel[entry.kind]})</span>
-                            <div><code>{entry.path}</code></div>
-                          </div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {!entry.exists ? (
-                              <span className="settings-status" data-tone="warning">Missing</span>
-                            ) : (
-                              <>
-                                <span className="settings-status" data-tone={entry.read ? 'positive' : 'warning'}>Read: {entry.read ? 'Yes' : 'No'}</span>
-                                <span className="settings-status" data-tone={entry.write ? 'positive' : 'warning'}>Write: {entry.write ? 'Yes' : 'No'}</span>
-                                <span className="settings-status" data-tone={entry.execute ? 'positive' : 'warning'}>Exec: {entry.execute ? 'Yes' : 'No'}</span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                        {entry.exists && entry.owner && (
-                          <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
-                            Owner: <code>{entry.owner}</code> · Mode: <code>{entry.mode}</code>
-                          </p>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="settings-table-wrap">
+                    <table className="settings-table">
+                      <thead>
+                        <tr>
+                          <th>Directory</th>
+                          <th>Owner / Mode</th>
+                          <th className="settings-cell-center">Read</th>
+                          <th className="settings-cell-center">Write</th>
+                          <th className="settings-cell-center">Exec</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {accessResult.paths.map(entry => (
+                          <tr key={entry.path}>
+                            <td>
+                              <strong>{entry.label}</strong>{' '}
+                              <span className="settings-status">{pathKindLabel[entry.kind]}</span>
+                              <span className="settings-table-sub"><code>{entry.path}</code></span>
+                            </td>
+                            <td>
+                              {entry.exists ? (
+                                <>
+                                  <code>{entry.owner}</code>
+                                  <span className="settings-table-sub"><code>{entry.mode}</code></span>
+                                </>
+                              ) : (
+                                <span className="settings-status" data-tone="warning">Missing</span>
+                              )}
+                            </td>
+                            <td className="settings-cell-center">
+                              {entry.exists ? <span className="settings-status" data-tone={entry.read ? 'positive' : 'danger'}>{entry.read ? 'Yes' : 'No'}</span> : '—'}
+                            </td>
+                            <td className="settings-cell-center">
+                              {entry.exists ? <span className="settings-status" data-tone={entry.write ? 'positive' : 'danger'}>{entry.write ? 'Yes' : 'No'}</span> : '—'}
+                            </td>
+                            <td className="settings-cell-center">
+                              {entry.exists ? <span className="settings-status" data-tone={entry.execute ? 'positive' : 'danger'}>{entry.execute ? 'Yes' : 'No'}</span> : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
-              </div>
+              </>
             )}
           </div>
-        </div>
+        </>
       )}
     </section>
 

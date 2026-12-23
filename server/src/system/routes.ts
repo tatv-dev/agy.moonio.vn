@@ -11,6 +11,7 @@ import { checkAgyRuntime, checkAgyVersion, checkCodexRuntime } from './runtime-s
 import {
   applyRunAsEnv,
   checkDirectoryAccess,
+  fixCodexProfileOwnership,
   getCliRunAs,
   getEnvDefaultRunAs,
   getServiceIdentity,
@@ -128,6 +129,22 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
       return await checkDirectoryAccess(rawRunAs);
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : 'Could not check directory access.' });
+    }
+  });
+
+  app.post('/api/system/cli-identities/fix-codex-profile', {
+    preHandler: requireAdmin,
+    config: { rateLimit: { max: 6, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    try {
+      stopCodex();
+      const result = await fixCodexProfileOwnership();
+      runtimeReadiness.clear();
+      logAudit(req.authUser!.id, 'system.codex_profile_chown', result.owner, req.ip);
+      return { ok: true, owner: result.owner };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Could not sync Codex profile ownership.' });
     }
   });
 
