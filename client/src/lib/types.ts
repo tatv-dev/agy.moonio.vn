@@ -87,6 +87,9 @@ export interface LocalCatalogModel {
 export interface AgentSession {
   id: string;
   project_id: string;
+  user_id?: string;
+  owner_username?: string;
+  owner_role?: string;
   title: string;
   mode: ChatProvider | 'headless';
   local_model_id?: string | null;

@@ -127,7 +127,7 @@ export function Topbar({
 
         <button
           type="button"
-          onClick={() => onOpenSecurity('partitions')}
+          onClick={() => onOpenSecurity('server')}
           className="px-2 py-1.5 border text-xs flex items-center gap-1.5 cursor-pointer"
           style={{
             backgroundColor: 'var(--surface-2)',

@@ -63,17 +63,23 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     if (!canUserAccessProject(req.authUser!, id)) return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
 
     const db = getDb();
+    const isAdmin = req.authUser!.role === 'admin';
     const rows = db
       .prepare(
-        `SELECT s.id, s.project_id, s.title, s.mode, s.local_model_id, s.status, s.created_at, s.updated_at,
+        `SELECT s.id, s.project_id, s.user_id, u.username AS owner_username, u.role AS owner_role,
+                s.title, s.mode, s.local_model_id, s.status, s.created_at, s.updated_at,
                 EXISTS (SELECT 1 FROM agent_messages m WHERE m.agent_session_id = s.id) AS has_messages
          FROM agent_sessions s
-         WHERE s.project_id = ? AND s.user_id = ?
+         JOIN users u ON u.id = s.user_id
+         WHERE s.project_id = ?${isAdmin ? '' : ' AND s.user_id = ?'}
          ORDER BY s.updated_at DESC`,
       )
-      .all(id, req.authUser!.id) as Array<{
+      .all(...(isAdmin ? [id] : [id, req.authUser!.id])) as Array<{
         id: string;
         project_id: string;
+        user_id: string;
+        owner_username: string;
+        owner_role: string;
         title: string;
         mode: string;
         local_model_id: string | null;
@@ -155,9 +161,15 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/sessions/:sessionId', { preHandler: requireAuth }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
+    const isAdmin = req.authUser!.role === 'admin';
     const session = db
-      .prepare('SELECT * FROM agent_sessions WHERE id = ? AND user_id = ?')
-      .get(sessionId, req.authUser!.id) as { project_id: string } | undefined;
+      .prepare(
+        `SELECT s.*, u.username AS owner_username, u.role AS owner_role
+         FROM agent_sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.id = ?${isAdmin ? '' : ' AND s.user_id = ?'}`,
+      )
+      .get(...(isAdmin ? [sessionId] : [sessionId, req.authUser!.id])) as { project_id: string } | undefined;
     if (!session) return reply.code(404).send({ error: 'Session not found' });
     if (!canUserAccessProject(req.authUser!, session.project_id)) {
       return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
@@ -248,7 +260,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/sessions/:sessionId', { preHandler: requireAdmin }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
-    const existing = db.prepare('SELECT id, project_id FROM agent_sessions WHERE id = ? AND user_id = ?').get(sessionId, req.authUser!.id) as { id: string; project_id: string } | undefined;
+    const existing = db.prepare('SELECT id, project_id FROM agent_sessions WHERE id = ?').get(sessionId) as { id: string; project_id: string } | undefined;
     if (!existing) return reply.code(404).send({ error: 'Session not found' });
     if (!canUserAccessProject(req.authUser!, existing.project_id)) {
       return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
@@ -265,7 +277,10 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/sessions/:sessionId/messages', { preHandler: requireAuth }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
-    const existing = db.prepare('SELECT id, project_id FROM agent_sessions WHERE id = ? AND user_id = ?').get(sessionId, req.authUser!.id) as { id: string; project_id: string } | undefined;
+    const isAdmin = req.authUser!.role === 'admin';
+    const existing = db
+      .prepare(`SELECT id, project_id FROM agent_sessions WHERE id = ?${isAdmin ? '' : ' AND user_id = ?'}`)
+      .get(...(isAdmin ? [sessionId] : [sessionId, req.authUser!.id])) as { id: string; project_id: string } | undefined;
     if (!existing) return reply.code(404).send({ error: 'Session not found' });
     if (!canUserAccessProject(req.authUser!, existing.project_id)) {
       return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });

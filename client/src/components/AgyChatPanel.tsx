@@ -106,11 +106,12 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, isAdmin = false, quotaUsage, onQuotaUsage, onOpenAccounts, codexConnected, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange }: {
+export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexConnected, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange }: {
   project: Project;
   onOpenProjects: () => void;
   canViewQuota: boolean;
   isAdmin?: boolean;
+  currentUserId?: string;
   quotaUsage: AgyQuotaUsage | undefined;
   onQuotaUsage: (usage: AgyQuotaUsage) => void;
   onOpenAccounts?: () => void;
@@ -531,6 +532,11 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       } catch (err) { if (active && !request.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load conversation.'); }
     }
     void refresh();
+    const viewingOther = Boolean(session.user_id && currentUserId && session.user_id !== currentUserId);
+    if (viewingOther) {
+      setLink('ready');
+      return () => { active = false; latestRequest?.abort(); };
+    }
     setLink('connecting');
     const ws = new WebSocket(buildWsUrl(`/ws/acp?sessionId=${encodeURIComponent(session.id)}`));
     socket.current = ws;
@@ -970,6 +976,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const provider = session?.mode ?? mode;
   const isHeadless = provider === 'headless';
   const isCodex = selectedProvider === 'codex';
+  const isViewingOtherUser = Boolean(session?.user_id && currentUserId && session.user_id !== currentUserId);
   const settingsDisabled = busy || changing || Boolean(session && !isLocal && link !== 'ready');
   const localChatAvailable = Boolean(localModelId && localCatalog.some(model => model.id === localModelId) && !localLoading);
   const localCatalogStatus = localLoading ? 'Loading local models…' : localCatalogError || (!localCatalog.length ? 'No local models configured.' : '');
@@ -1074,7 +1081,18 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
           return <div key={item.id} className="history-row" data-current={isCurrent || undefined}>
             <button type="button" className="history-item" aria-current={isCurrent} disabled={!canStartNew} onClick={() => { if (isLocal && item.mode !== 'local') { setPrompt(''); setSkillTrigger(null); } setError(''); setProviderNotice(''); setMode(chatProvider(item.mode)); setSession(item); onCloseHistory(); }}>
               <span className="history-item-title">{itemRunning && <span className="history-running-dot" aria-label="Running" title="Working in background" />}{item.title}</span>
-              <small>{itemRunning ? 'Working' : new Date(item.updated_at).toLocaleDateString()}</small>
+              <div className="history-item-meta">
+                {isAdmin && item.owner_username && (
+                  <span
+                    className="history-user-tag"
+                    data-other={item.user_id && currentUserId && item.user_id !== currentUserId ? 'true' : undefined}
+                    title={`Owner: ${item.owner_username}`}
+                  >
+                    @{item.owner_username}
+                  </span>
+                )}
+                <small>{itemRunning ? 'Working' : new Date(item.updated_at).toLocaleDateString()}</small>
+              </div>
             </button>
             {isAdmin && <button
               type="button"
@@ -1114,7 +1132,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     </div>
     <footer className="chat-footer">
       {(error || modelError) && <div className="chat-error" role="alert">{error || modelError} <button type="button" onClick={() => { setError(''); setModelError(''); }}>Dismiss</button></div>}
-      {session && link === 'offline' && <div className="chat-error" role="status">Disconnected. Your draft stays here. <button type="button" onClick={() => setReconnect(v => v + 1)}><RefreshCw size={13} /> Reconnect</button></div>}
+      {session && link === 'offline' && !isViewingOtherUser && <div className="chat-error" role="status">Disconnected. Your draft stays here. <button type="button" onClick={() => setReconnect(v => v + 1)}><RefreshCw size={13} /> Reconnect</button></div>}
       {providerNotice && <p className="composer-provider-note" role="status">{providerNotice}</p>}
       {isLocal && !localChatAvailable && <p className="composer-provider-note" role="status">{localCatalogStatus || 'The selected local model is unavailable. Choose another local model.'}</p>}
       {(() => {
@@ -1187,6 +1205,14 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
           </section>
         );
       })()}
+      {isViewingOtherUser ? (
+        <div className="chat-readonly-bar" role="status">
+          <span>Viewing chat history of <strong>@{session?.owner_username || 'user'}</strong> (read-only)</span>
+          <button type="button" className="ui-button settings-secondary" onClick={() => { setProviderNotice(''); startDraft(preferredProvider); input.current?.focus(); }}>
+            <Plus size={14} /> New conversation
+          </button>
+        </div>
+      ) : (
       <form
         className="chat-composer"
         data-dragging={dragging}
@@ -1419,6 +1445,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
           </div>
         </div>
       </form>
+      )}
       <div className="composer-caption"><button type="button" onClick={onOpenProjects}>Project: {project.name}</button><span>{changing ? 'Applying settings…' : 'Shift + Enter for a new line'}</span></div>
     </footer>
     {previewFile && (

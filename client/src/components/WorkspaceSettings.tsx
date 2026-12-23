@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, ChevronDown, Cpu, ExternalLink, FolderLock, Gauge, LogIn, Pencil, Plus, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
@@ -13,8 +13,7 @@ const sections = [
   { id: 'accounts', label: 'Accounts', description: 'Your workspace profile and the provider accounts used by this server.', icon: UserRound, admin: false },
   { id: 'users', label: 'Users', description: 'Create accounts and control which project folders each user can access.', icon: Users, admin: true },
   { id: 'skills', label: 'Skills', description: 'Reusable instructions you can call in chat with / or @.', icon: Sparkles, admin: false },
-  { id: 'server', label: 'Server', description: 'Check provider readiness and manage temporary server caches.', icon: Server, admin: true },
-  { id: 'partitions', label: 'Folders', description: 'Server folders available for project operations.', icon: FolderLock, admin: true },
+  { id: 'server', label: 'Server', description: 'Check provider readiness, allowed folders, and temporary server caches.', icon: Server, admin: true },
   { id: 'audit', label: 'Audit', description: 'Review activity recorded by AGY Control.', icon: ScrollText, admin: true },
 ] as const;
 export type SettingsTab = typeof sections[number]['id'];
@@ -34,6 +33,15 @@ type AgyProfile = {
   createdAt: number;
 };
 
+type AgyProfileQuota = {
+  profileId: string;
+  profileName: string;
+  authState: 'signed_in' | 'signed_out' | 'error' | 'unknown';
+  checkedAt: string | null;
+  summary: string;
+  error?: string;
+};
+
 type AgyRouting = {
   fallback: 'user' | 'workspace';
   assignments: Array<{ projectId: string; profileId: string }>;
@@ -49,8 +57,9 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
   const [newProfileName, setNewProfileName] = useState('');
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
   const [editingProfileName, setEditingProfileName] = useState('');
-  const [quotaByProfile, setQuotaByProfile] = useState<Record<string, string>>({});
+  const [quotaByProfile, setQuotaByProfile] = useState<Record<string, AgyProfileQuota>>({});
   const [quotaChecking, setQuotaChecking] = useState<string | null>(null);
+  const [refreshingAllQuotas, setRefreshingAllQuotas] = useState(false);
   const [busy, setBusy] = useState(false);
   const [callback, setCallback] = useState('');
   const [error, setError] = useState('');
@@ -64,7 +73,33 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
     } catch { /* Non-fatal if profiles endpoint fails transiently */ }
   }
 
+  async function loadCachedQuotas(force = false) {
+    if (force) setRefreshingAllQuotas(true);
+    try {
+      const data = await api<{ profiles: AgyProfileQuota[]; refreshing: boolean }>(
+        `/api/system/agy-usage/profiles${force ? '?refresh=1' : ''}`,
+        { cache: 'no-store' },
+      );
+      setQuotaByProfile(Object.fromEntries(data.profiles.map((q) => [q.profileId, q])));
+      return data.refreshing;
+    } catch {
+      return false;
+    } finally {
+      if (force) setRefreshingAllQuotas(false);
+    }
+  }
+
   useEffect(() => { void refreshProfiles(); }, []);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+    void loadCachedQuotas(false).then((refreshing) => {
+      if (!cancelled && refreshing) {
+        timer = setTimeout(() => { void loadCachedQuotas(false); }, 4000);
+      }
+    });
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
+  }, [profiles.length, status?.state]);
   useEffect(() => {
     const controller = new AbortController();
     void api<AgyRouting>('/api/agy/routing', { cache: 'no-store', signal: controller.signal })
@@ -205,14 +240,27 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
   }
 
   async function checkProfileQuota(id: string) {
-    if (quotaChecking) return;
+    if (quotaChecking || refreshingAllQuotas) return;
     setQuotaChecking(id); setError('');
     try {
-      const res = await api<{ text: string }>(`/api/system/agy-usage?profileId=${encodeURIComponent(id)}`, { cache: 'no-store' });
-      const firstLine = res.text.split(/\r?\n/).find(l => l.trim()) ?? 'Signed in';
-      setQuotaByProfile(prev => ({ ...prev, [id]: firstLine.slice(0, 120) }));
+      const res = await api<{ checkedAt: string | null; summary?: string; authState?: AgyProfileQuota['authState']; text: string }>(
+        `/api/system/agy-usage?profileId=${encodeURIComponent(id)}&refresh=1`,
+        { cache: 'no-store' },
+      );
+      const firstLine = res.summary || res.text.split(/\r?\n/).find(l => l.trim()) || 'Signed in';
+      const profileName = profiles.find(p => p.id === id)?.name ?? id;
+      setQuotaByProfile(prev => ({
+        ...prev,
+        [id]: {
+          profileId: id,
+          profileName,
+          authState: res.authState ?? 'signed_in',
+          checkedAt: res.checkedAt ?? new Date().toISOString(),
+          summary: firstLine.slice(0, 160),
+        },
+      }));
     } catch {
-      setQuotaByProfile(prev => ({ ...prev, [id]: 'Not signed in or quota unavailable' }));
+      await loadCachedQuotas(false);
     } finally { setQuotaChecking(null); }
   }
 
@@ -225,7 +273,18 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
   }[status.state];
 
   return <section className="settings-card" aria-labelledby="agy-account-heading">
-    <header className="settings-card-heading"><Terminal size={17} /><h3 id="agy-account-heading">Google · Antigravity</h3></header>
+    <div className="settings-card-toolbar">
+      <header className="settings-card-heading"><Terminal size={17} /><h3 id="agy-account-heading">Google · Antigravity</h3></header>
+      <button
+        type="button"
+        className="ui-button settings-secondary"
+        disabled={busy || refreshingAllQuotas || quotaChecking !== null}
+        onClick={() => void loadCachedQuotas(true)}
+        title="Refresh sign-in status and quota for all sandboxes (cached automatically every 5 minutes)"
+      >
+        <RefreshCw size={14} /> {refreshingAllQuotas ? 'Checking…' : 'Refresh all'}
+      </button>
+    </div>
     {label && <p className="settings-status" role="status">{label}</p>}
     {error && <p className="chat-error" role="alert">{error}</p>}
     {status?.state === 'failed' && status.error && <p className="chat-error" role="alert">{status.error}</p>}
@@ -266,7 +325,21 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
               </form>
             ) : (
               <>
-                <div>
+                <div className="agy-profile-title">
+                  {(() => {
+                    const q = quotaByProfile[p.id];
+                    const authState = q?.authState ?? 'unknown';
+                    if (authState === 'signed_in') {
+                      return <span title="Signed in"><CheckCircle2 size={15} className="agy-profile-icon is-signed-in" aria-label="Signed in" /></span>;
+                    }
+                    if (authState === 'signed_out') {
+                      return <span title="Not signed in"><CircleOff size={15} className="agy-profile-icon is-signed-out" aria-label="Not signed in" /></span>;
+                    }
+                    if (authState === 'error') {
+                      return <span title={q?.error || 'Authentication error'}><AlertTriangle size={15} className="agy-profile-icon is-error" aria-label="Authentication error" /></span>;
+                    }
+                    return <span title="Status not checked yet"><HelpCircle size={15} className="agy-profile-icon is-unknown" aria-label="Status unknown" /></span>;
+                  })()}
                   <strong>{p.name}</strong>
                   {p.isActive && <span className="settings-status agy-profile-badge" data-tone="positive">Active default</span>}
                 </div>
@@ -277,7 +350,7 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
                   <button type="button" className="ui-button settings-secondary" disabled={busy || pending} aria-label={`Sign in to ${p.name}`} title="Sign in" onClick={() => void act('start', p.id)}>
                     <LogIn size={15} aria-hidden="true" />
                   </button>
-                  <button type="button" className="ui-button settings-secondary" disabled={busy || quotaChecking !== null} aria-busy={quotaChecking === p.id} aria-label={`Check sign-in and quota for ${p.name}`} title="Check sign-in and quota" onClick={() => void checkProfileQuota(p.id)}>
+                  <button type="button" className="ui-button settings-secondary" disabled={busy || refreshingAllQuotas || quotaChecking !== null} aria-busy={quotaChecking === p.id} aria-label={`Check sign-in and quota for ${p.name}`} title="Check sign-in and quota" onClick={() => void checkProfileQuota(p.id)}>
                     <Gauge size={15} aria-hidden="true" />
                   </button>
                   <button type="button" className="ui-button settings-secondary" disabled={busy || p.isSystem} aria-label={`Rename profile ${p.name}`} title={p.isSystem ? 'The server default profile cannot be renamed' : 'Rename profile'} onClick={() => { setEditingProfileId(p.id); setEditingProfileName(p.name); }}>
@@ -290,7 +363,16 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
               </>
             )}
           </div>
-          {quotaByProfile[p.id] && <small className="agy-profile-quota">{quotaByProfile[p.id]}</small>}
+          {quotaByProfile[p.id] && quotaByProfile[p.id].authState !== 'unknown' && (
+            <div className="agy-profile-quota-row">
+              <small className="agy-profile-quota">{quotaByProfile[p.id].summary}</small>
+              {quotaByProfile[p.id].checkedAt && (
+                <small className="agy-profile-quota-time">
+                  {new Date(quotaByProfile[p.id].checkedAt!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </small>
+              )}
+            </div>
+          )}
         </li>
       ))}
     </ul>
@@ -706,13 +788,8 @@ export function WorkspaceSettings({ user, roots, projects = [], codexConnected =
       </>}
       {active.id === 'users' && admin && <UsersSettings currentUser={user} projects={projects} />}
       {active.id === 'skills' && <SkillsSettings onChanged={onSkillsChanged} />}
-      {active.id === 'server' && admin && <ServerSettings onOpenAccounts={() => setTab('accounts')} />}
+      {active.id === 'server' && admin && <ServerSettings roots={roots} onOpenAccounts={() => setTab('accounts')} />}
       {active.id === 'audit' && admin && <AuditSettings />}
-      {active.id === 'partitions' && <section className="settings-card" aria-labelledby="folders-heading">
-        <header className="settings-card-heading"><FolderLock size={17} /><h3 id="folders-heading">Allowed project folders</h3></header>
-        {admin && <p>To change this list, edit <code>ALLOWED_ROOTS</code> in the server <code>.env</code> and restart the service.</p>}
-        {roots.length === 0 ? <p>No allowed project folders are configured.</p> : <ul className="settings-audit-list">{roots.map(root => <li key={root.id}><div className="settings-card-toolbar"><strong>{root.label}</strong><span className="settings-status" data-tone={root.exists ? 'positive' : 'warning'}>{root.exists ? 'Available' : 'Unavailable'}</span></div><code className="settings-audit-target">{root.path}</code></li>)}</ul>}
-      </section>}
     </div>
   </div>;
 }

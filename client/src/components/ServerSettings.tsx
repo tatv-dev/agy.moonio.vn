@@ -1,10 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Database, FolderCheck, RefreshCw, Server, Trash2, Users, Wrench } from 'lucide-react';
+import { ChevronDown, Database, FolderCheck, FolderLock, RefreshCw, Server, Trash2, Users, Wrench } from 'lucide-react';
 import { api } from '../lib/api';
+import type { AllowedRoot } from '../lib/types';
 
 type RuntimeCheck = { runAs?: string; id: 'agy' | 'codex'; cli: 'available' | 'unavailable' | 'unknown'; auth: 'signed_in' | 'signed_out' | 'unknown'; detail: string };
 type RuntimeStatus = { checkedAt: number | string; runtimes: RuntimeCheck[] };
-type CacheStatus = { caches: { id: string; label: string; entries: number }[] };
+type CacheStatus = { caches: { id: string; label: string; location?: string; entries: number; bytes?: number }[] };
+
+function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 type SystemUser = { name: string; uid: number; gid: number; primaryGroup: string; home: string; shell: string; system: boolean };
 type SystemGroup = { name: string; gid: number; members: string[] };
@@ -51,7 +59,7 @@ function splitRunAs(raw: string): { user: string; group: string } {
   return { user, group };
 }
 
-export function ServerSettings({ onOpenAccounts }: { onOpenAccounts: () => void }) {
+export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]; onOpenAccounts: () => void }) {
   const [status, setStatus] = useState<RuntimeStatus>();
   const [caches, setCaches] = useState<CacheStatus>();
   const [checking, setChecking] = useState(true);
@@ -272,16 +280,22 @@ export function ServerSettings({ onOpenAccounts }: { onOpenAccounts: () => void 
                 <tr>
                   <td><strong>Antigravity · AGY</strong></td>
                   <td>
-                    <select className="settings-select" aria-label="Antigravity user" value={agyUser} disabled={!identities.canSwitchUser || savingIdentities} onChange={e => handleUserChange('agy', e.target.value)}>
-                      <option value="">Inherit ({identities.serviceAccount.label})</option>
-                      {visibleUsers.map(u => <option key={u.name} value={u.name}>{u.name} (uid {u.uid})</option>)}
-                    </select>
+                    <span className="settings-select-wrap">
+                      <select className="settings-select" aria-label="Antigravity user" value={agyUser} disabled={!identities.canSwitchUser || savingIdentities} onChange={e => handleUserChange('agy', e.target.value)}>
+                        <option value="">Inherit ({identities.serviceAccount.label})</option>
+                        {visibleUsers.map(u => <option key={u.name} value={u.name}>{u.name} (uid {u.uid})</option>)}
+                      </select>
+                      <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+                    </span>
                   </td>
                   <td>
-                    <select className="settings-select" aria-label="Antigravity group" value={agyGroup} disabled={!identities.canSwitchUser || !agyUser || savingIdentities} onChange={e => setAgyGroup(e.target.value)}>
-                      <option value="">Select group…</option>
-                      {identities.groups.map(g => <option key={g.name} value={g.name}>{g.name} (gid {g.gid})</option>)}
-                    </select>
+                    <span className="settings-select-wrap">
+                      <select className="settings-select" aria-label="Antigravity group" value={agyGroup} disabled={!identities.canSwitchUser || !agyUser || savingIdentities} onChange={e => setAgyGroup(e.target.value)}>
+                        <option value="">Select group…</option>
+                        {identities.groups.map(g => <option key={g.name} value={g.name}>{g.name} (gid {g.gid})</option>)}
+                      </select>
+                      <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+                    </span>
                   </td>
                   <td><code>{identities.envDefaults.agy || '—'}</code></td>
                   <td>
@@ -305,16 +319,22 @@ export function ServerSettings({ onOpenAccounts }: { onOpenAccounts: () => void 
                 <tr>
                   <td><strong>OpenAI · Codex</strong></td>
                   <td>
-                    <select className="settings-select" aria-label="Codex user" value={codexUser} disabled={!identities.canSwitchUser || savingIdentities} onChange={e => handleUserChange('codex', e.target.value)}>
-                      <option value="">Inherit ({identities.serviceAccount.label})</option>
-                      {visibleUsers.map(u => <option key={u.name} value={u.name}>{u.name} (uid {u.uid})</option>)}
-                    </select>
+                    <span className="settings-select-wrap">
+                      <select className="settings-select" aria-label="Codex user" value={codexUser} disabled={!identities.canSwitchUser || savingIdentities} onChange={e => handleUserChange('codex', e.target.value)}>
+                        <option value="">Inherit ({identities.serviceAccount.label})</option>
+                        {visibleUsers.map(u => <option key={u.name} value={u.name}>{u.name} (uid {u.uid})</option>)}
+                      </select>
+                      <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+                    </span>
                   </td>
                   <td>
-                    <select className="settings-select" aria-label="Codex group" value={codexGroup} disabled={!identities.canSwitchUser || !codexUser || savingIdentities} onChange={e => setCodexGroup(e.target.value)}>
-                      <option value="">Select group…</option>
-                      {identities.groups.map(g => <option key={g.name} value={g.name}>{g.name} (gid {g.gid})</option>)}
-                    </select>
+                    <span className="settings-select-wrap">
+                      <select className="settings-select" aria-label="Codex group" value={codexGroup} disabled={!identities.canSwitchUser || !codexUser || savingIdentities} onChange={e => setCodexGroup(e.target.value)}>
+                        <option value="">Select group…</option>
+                        {identities.groups.map(g => <option key={g.name} value={g.name}>{g.name} (gid {g.gid})</option>)}
+                      </select>
+                      <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+                    </span>
                   </td>
                   <td><code>{identities.envDefaults.codex || '—'}</code></td>
                   <td>
@@ -362,17 +382,23 @@ export function ServerSettings({ onOpenAccounts }: { onOpenAccounts: () => void 
             <div className="settings-access-bar">
               <label className="settings-access-field">
                 User
-                <select className="settings-select" value={probeUser} disabled={checkingAccess} onChange={e => handleUserChange('probe', e.target.value)}>
-                  <option value="">Service ({identities.serviceAccount.label})</option>
-                  {visibleUsers.map(u => <option key={u.name} value={u.name}>{u.name} (uid {u.uid})</option>)}
-                </select>
+                <span className="settings-select-wrap">
+                  <select className="settings-select" value={probeUser} disabled={checkingAccess} onChange={e => handleUserChange('probe', e.target.value)}>
+                    <option value="">Service ({identities.serviceAccount.label})</option>
+                    {visibleUsers.map(u => <option key={u.name} value={u.name}>{u.name} (uid {u.uid})</option>)}
+                  </select>
+                  <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+                </span>
               </label>
               <label className="settings-access-field">
                 Group
-                <select className="settings-select" value={probeGroup} disabled={!probeUser || checkingAccess} onChange={e => setProbeGroup(e.target.value)}>
-                  <option value="">Select group…</option>
-                  {identities.groups.map(g => <option key={g.name} value={g.name}>{g.name} (gid {g.gid})</option>)}
-                </select>
+                <span className="settings-select-wrap">
+                  <select className="settings-select" value={probeGroup} disabled={!probeUser || checkingAccess} onChange={e => setProbeGroup(e.target.value)}>
+                    <option value="">Select group…</option>
+                    {identities.groups.map(g => <option key={g.name} value={g.name}>{g.name} (gid {g.gid})</option>)}
+                  </select>
+                  <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+                </span>
               </label>
               <button type="button" className="ui-button settings-secondary" disabled={checkingAccess} onClick={() => void runAccessCheck()}>
                 <FolderCheck size={14} /> {checkingAccess ? 'Checking…' : 'Check access'}
@@ -436,6 +462,12 @@ export function ServerSettings({ onOpenAccounts }: { onOpenAccounts: () => void 
       )}
     </section>
 
+    <section className="settings-card" aria-labelledby="folders-heading">
+      <header className="settings-card-heading"><FolderLock size={17} /><h3 id="folders-heading">Allowed project folders</h3></header>
+      <p>To change this list, edit <code>ALLOWED_ROOTS</code> in the server <code>.env</code> and restart the service.</p>
+      {roots.length === 0 ? <p>No allowed project folders are configured.</p> : <ul className="settings-audit-list">{roots.map(root => <li key={root.id}><div className="settings-card-toolbar"><strong>{root.label}</strong><span className="settings-status" data-tone={root.exists ? 'positive' : 'warning'}>{root.exists ? 'Available' : 'Unavailable'}</span></div><code className="settings-audit-target">{root.path}</code></li>)}</ul>}
+    </section>
+
     <section className="settings-card" aria-labelledby="cache-heading">
       <header className="settings-card-heading"><Database size={17} /><h3 id="cache-heading">Server cache</h3></header>
       <p>Only temporary diagnostics stored by AGY Control are listed here. Clearing them does not remove conversations, account credentials, or project files.</p>
@@ -445,8 +477,12 @@ export function ServerSettings({ onOpenAccounts }: { onOpenAccounts: () => void 
       {cacheError && !caches && <div className="settings-actions"><button type="button" className="ui-button settings-secondary" disabled={loadingCache} onClick={() => { setCacheError(''); setLoadingCache(true); setCacheCycle(v => v + 1); }}>Retry</button></div>}
       {caches && <ul className="settings-audit-list">{caches.caches.map(cache => <li key={cache.id}>
         <div className="settings-card-toolbar">
-          <div><strong>{cache.label}</strong><p>{cache.entries === 1 ? '1 cached entry' : `${cache.entries} cached entries`}</p></div>
-          {confirming !== cache.id && <button type="button" className="ui-button settings-secondary" aria-label={`Clear ${cache.label} cache`} disabled={!cache.entries || checking || loadingCache || !!clearing} onClick={() => { setNotice(''); setCacheError(''); setConfirming(cache.id); }}><Trash2 size={14} /> Clear</button>}
+          <div>
+            <strong>{cache.label}</strong>
+            <p>{cache.entries === 1 ? '1 cached entry' : `${cache.entries} cached entries`}{cache.bytes !== undefined ? ` · ${formatBytes(cache.bytes)}` : ''}</p>
+            {cache.location && <span className="settings-table-sub"><code>{cache.location}</code></span>}
+          </div>
+          {confirming !== cache.id && <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label={`Clear ${cache.label} cache`} title={`Clear ${cache.label} cache`} disabled={!cache.entries || checking || loadingCache || !!clearing} onClick={() => { setNotice(''); setCacheError(''); setConfirming(cache.id); }}><Trash2 size={14} aria-hidden="true" /></button>}
         </div>
         {confirming === cache.id && <div className="settings-inline-confirm"><p>Clear this cache? The next check will rebuild it.</p><div className="settings-actions">
           <button type="button" className="ui-button settings-secondary" disabled={!!clearing} onClick={() => setConfirming(undefined)}>Cancel</button>

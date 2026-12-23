@@ -26,7 +26,96 @@ export function getCodexLiveStatus(sessionId: string): string | null {
   return runtimes.get(sessionId)?.getStatus() ?? null;
 }
 
-export function stopCodex() { clearLogin(); process?.stop(); }
+export type CodexQuotaWindow = { label: string; usedPercent: number; remainingPercent: number; resetsAt: string | null };
+export type CodexQuotaBucket = { id: string; name: string; windows: CodexQuotaWindow[] };
+export type CodexQuotaSnapshot = {
+  checkedAt: string;
+  planType: string | null;
+  buckets: CodexQuotaBucket[];
+  credits: { hasCredits: boolean; unlimited: boolean; balance: string | null } | null;
+};
+
+const CODEX_QUOTA_TTL_MS = 5 * 60_000;
+let codexQuotaCache: { snapshot: CodexQuotaSnapshot; fetchedAt: number } | undefined;
+
+function formatWindowLabel(mins: unknown, fallback: string): string {
+  if (typeof mins !== 'number' || !Number.isFinite(mins) || mins <= 0) return fallback;
+  if (mins === 300) return '5h window';
+  if (mins === 10080) return 'Weekly';
+  if (mins < 60) return `${Math.round(mins)}m window`;
+  if (mins < 1440) return `${Math.round(mins / 60)}h window`;
+  return `${Math.round(mins / 1440)}d window`;
+}
+
+function parseResetTime(raw: unknown): string | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    const ms = raw < 1e12 ? raw * 1000 : raw;
+    return new Date(ms).toISOString();
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const ts = Date.parse(raw);
+    if (Number.isFinite(ts) && ts > 0) return new Date(ts).toISOString();
+  }
+  return null;
+}
+
+function parseQuotaWindow(raw: unknown, fallbackLabel: string): CodexQuotaWindow | null {
+  const w = object(raw);
+  if (typeof w.usedPercent !== 'number' || !Number.isFinite(w.usedPercent)) return null;
+  const usedPercent = Math.max(0, Math.min(100, Math.round(w.usedPercent)));
+  return {
+    label: formatWindowLabel(w.windowDurationMins, fallbackLabel),
+    usedPercent,
+    remainingPercent: Math.max(0, 100 - usedPercent),
+    resetsAt: parseResetTime(w.resetsAt),
+  };
+}
+
+function parseQuotaBucket(idFallback: string, nameFallback: string, raw: unknown): CodexQuotaBucket | null {
+  const entry = object(raw);
+  const windows: CodexQuotaWindow[] = [];
+  const primary = parseQuotaWindow(entry.primary, 'Primary');
+  if (primary) windows.push(primary);
+  const secondary = parseQuotaWindow(entry.secondary, 'Secondary');
+  if (secondary) windows.push(secondary);
+  if (!windows.length) return null;
+  return {
+    id: typeof entry.limitId === 'string' && entry.limitId ? entry.limitId : idFallback,
+    name: typeof entry.limitName === 'string' && entry.limitName ? entry.limitName : nameFallback,
+    windows,
+  };
+}
+
+function parseCodexRateLimits(raw: RpcObject): CodexQuotaSnapshot {
+  const rateLimits = object(raw.rateLimits);
+  const byId = object(raw.rateLimitsByLimitId);
+  const buckets: CodexQuotaBucket[] = [];
+  for (const [key, val] of Object.entries(byId)) {
+    const b = parseQuotaBucket(key, key, val);
+    if (b) buckets.push(b);
+  }
+  if (buckets.length === 0) {
+    const single = parseQuotaBucket('codex', 'Codex', rateLimits);
+    if (single) buckets.push(single);
+  }
+  const rawCredits = object(rateLimits.credits);
+  const credits = Object.keys(rawCredits).length > 0 && typeof rawCredits.hasCredits === 'boolean'
+    ? {
+        hasCredits: rawCredits.hasCredits,
+        unlimited: rawCredits.unlimited === true,
+        balance: typeof rawCredits.balance === 'string' ? rawCredits.balance : null,
+      }
+    : null;
+  const planType = typeof rateLimits.planType === 'string' && rateLimits.planType ? rateLimits.planType : null;
+  return {
+    checkedAt: new Date().toISOString(),
+    planType,
+    buckets,
+    credits,
+  };
+}
+
+export function stopCodex() { clearLogin(); codexQuotaCache = undefined; process?.stop(); }
 
 async function rpc() {
   if (!enabled()) throw new Error('Codex not configured');
@@ -36,6 +125,9 @@ async function rpc() {
     child.on('stopped', () => { if (process !== child) return; process = undefined; clearLogin(); active?.finish(false); for (const session of runtimes.values()) session.thread = null; });
     child.on('notification', (method: string, params: RpcObject) => {
       if (method === 'account/login/completed' && login && typeof params.loginId === 'string' && login.id === params.loginId) clearLogin();
+      if (method === 'account/rateLimits/updated') {
+        codexQuotaCache = { snapshot: parseCodexRateLimits(params), fetchedAt: Date.now() };
+      }
       active?.notify(method, params);
     });
   }
@@ -97,8 +189,21 @@ export async function cancelLogin(session: string) {
 export async function disconnect() {
   if (changing || login || active) throw new Error('Stop the active Codex operation before disconnecting');
   changing = true;
-  try { await (await rpc()).call('account/logout'); resetProfile(); }
+  try { await (await rpc()).call('account/logout'); resetProfile(); codexQuotaCache = undefined; }
   finally { stopCodex(); changing = false; }
+}
+
+export async function getCodexQuota(force = false): Promise<{ connected: boolean; quota: CodexQuotaSnapshot | null }> {
+  if (!enabled() || !(await connectedKey())) {
+    return { connected: false, quota: null };
+  }
+  if (!force && codexQuotaCache && Date.now() - codexQuotaCache.fetchedAt < CODEX_QUOTA_TTL_MS) {
+    return { connected: true, quota: codexQuotaCache.snapshot };
+  }
+  const raw = await (await rpc()).call('account/rateLimits/read', {});
+  const snapshot = parseCodexRateLimits(raw);
+  codexQuotaCache = { snapshot, fetchedAt: Date.now() };
+  return { connected: true, quota: snapshot };
 }
 
 export async function connectedKey() {

@@ -68,6 +68,8 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [showGit, setShowGit] = useState(() => localStorage.getItem('agy-git-visible') !== 'false');
   const [sidebarWidth, setSidebarWidth] = useState(() => preference('agy-sidebar-width', 302, minSidebarWidth, 560));
   const [widthLimit, setWidthLimit] = useState(maxSidebarWidth);
+  const [inspectorWidth, setInspectorWidth] = useState(() => preference('agy-inspector-width', 520, 360, 960));
+  const [inspectorWidthLimit, setInspectorWidthLimit] = useState(() => Math.max(460, Math.min(960, Math.round(window.innerWidth * 0.72))));
   const [fileShare, setFileShare] = useState(() => preference('agy-sidebar-split', 52, 25, 75));
   const sidebarStack = useRef<HTMLDivElement>(null);
   const [filesRevision, setFilesRevision] = useState(0);
@@ -171,12 +173,16 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
   }, [activeProjectId, setAgyCatalog]);
 
   useEffect(() => {
-    const resize = () => setWidthLimit(maxSidebarWidth());
+    const resize = () => {
+      setWidthLimit(maxSidebarWidth());
+      setInspectorWidthLimit(Math.max(460, Math.min(960, Math.round(window.innerWidth * 0.72))));
+    };
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, []);
   useEffect(() => localStorage.setItem('agy-git-visible', String(showGit)), [showGit]);
   useEffect(() => localStorage.setItem('agy-sidebar-width', String(sidebarWidth)), [sidebarWidth]);
+  useEffect(() => localStorage.setItem('agy-inspector-width', String(inspectorWidth)), [inspectorWidth]);
   useEffect(() => localStorage.setItem('agy-sidebar-split', String(fileShare)), [fileShare]);
 
   async function loadProjects() {
@@ -480,9 +486,17 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         </div>
       </aside>
       {left && <SidebarSplitter axis="x" controls="workspace-sidebar" label="Resize workspace sidebar" min={minSidebarWidth} max={widthLimit} step={16} value={Math.min(sidebarWidth, widthLimit)} onChange={setSidebarWidth} />}
-      <main className="ide-workbench" data-center={center} data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen)} data-history={historyOpen} data-terminal={terminalOpen}>
+      <main
+        className="ide-workbench"
+        data-center={center}
+        data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen)}
+        data-inspector={inspector}
+        data-history={historyOpen}
+        data-terminal={terminalOpen}
+        style={inspector ? ({ '--inspector-width': `${clamp(inspectorWidth, 360, inspectorWidthLimit)}px` } as CSSProperties) : undefined}
+      >
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
-          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? handleOpenAccounts : undefined} canViewQuota={admin} isAdmin={admin} quotaUsage={activeQuotaUsage} onQuotaUsage={handleQuotaUsage} initialSessionId={sessionId} onSessionChange={handleSessionChange} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={handleToggleHistory} onCloseHistory={handleCloseHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={handleOpenSkills} defaultModel={defaultModel} sharedAgyCatalog={agyCatalog} onAgyCatalogChange={setAgyCatalog} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
+          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? handleOpenAccounts : undefined} canViewQuota={admin} isAdmin={admin} currentUserId={user.id} quotaUsage={activeQuotaUsage} onQuotaUsage={handleQuotaUsage} initialSessionId={sessionId} onSessionChange={handleSessionChange} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={handleToggleHistory} onCloseHistory={handleCloseHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={handleOpenSkills} defaultModel={defaultModel} sharedAgyCatalog={agyCatalog} onAgyCatalogChange={setAgyCatalog} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel projectId={activeProject.id} theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} searchTarget={searchTarget} onSearchTargetRevealed={setSearchTarget} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
@@ -500,12 +514,26 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
             <ProjectTasksPanel project={activeProject} onCountChange={setTaskCount} />
           </div>
         </aside>}
-        {inspector && <aside className="ide-right" aria-label="Workspace inspector">
-          <header className="ide-pane-bar ide-inspector-bar"><strong>Settings</strong><button type="button" className="ui-button" aria-label="Close inspector" onClick={closeInspector}><X size={16} /></button></header>
-          <div className="ide-fill ide-inspector-content">
-            <WorkspaceSettings key={settingsTab} user={user} roots={roots} projects={projects} codexConnected={codex?.connected ?? false} agyCatalog={agyCatalog} defaultModel={defaultModel} onDefaultModelChange={setDefaultModel} initialTab={settingsTab} onCodexChange={setCodex} onSkillsChanged={() => setSkillsRevision(v => v + 1)} onAgyRoutingChanged={handleAgyRoutingChanged} />
-          </div>
-        </aside>}
+        {inspector && <>
+          <SidebarSplitter
+            axis="x"
+            className="ide-inspector-splitter"
+            controls="workspace-inspector"
+            label="Resize settings panel"
+            min={360}
+            max={inspectorWidthLimit}
+            step={24}
+            scale={-1}
+            value={clamp(inspectorWidth, 360, inspectorWidthLimit)}
+            onChange={setInspectorWidth}
+          />
+          <aside id="workspace-inspector" className="ide-right ide-inspector-pane" aria-label="Workspace inspector">
+            <header className="ide-pane-bar ide-inspector-bar"><strong>Settings</strong><button type="button" className="ui-button" aria-label="Close inspector" onClick={closeInspector}><X size={16} /></button></header>
+            <div className="ide-fill ide-inspector-content">
+              <WorkspaceSettings key={settingsTab} user={user} roots={roots} projects={projects} codexConnected={codex?.connected ?? false} agyCatalog={agyCatalog} defaultModel={defaultModel} onDefaultModelChange={setDefaultModel} initialTab={settingsTab} onCodexChange={setCodex} onSkillsChanged={() => setSkillsRevision(v => v + 1)} onAgyRoutingChanged={handleAgyRoutingChanged} />
+            </div>
+          </aside>
+        </>}
         {activeProject && terminalProject === activeProject.id && <section className="ide-bottom" data-open={terminalOpen} aria-label="Terminal dock">
           <header className="ide-pane-bar"><strong>Terminal</strong><button type="button" className="ui-button" aria-label="Hide terminal dock" title="Hide terminal dock (keeps session running)" onClick={closeTerminal}><X size={16} /></button></header>
           <div className="ide-fill"><Suspense fallback={<p className="work-loading">Loading terminal…</p>}><TerminalDrawer key={activeProject.id} project={activeProject} theme={theme} /></Suspense></div>

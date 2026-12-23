@@ -33,6 +33,7 @@ line.on('line', raw => {
     return;
   }
   if (method === 'account/logout') { fs.rmSync(auth,{force:true}); return reply({}); }
+  if (method === 'account/rateLimits/read') return reply({rateLimits:{limitId:'codex',limitName:'Codex',planType:'plus',primary:{usedPercent:15,windowDurationMins:300,resetsAt:1798000000},secondary:{usedPercent:40,windowDurationMins:10080,resetsAt:1798500000}}});
   if (method === 'model/list') return reply({data:[{id:'catalog-default',model:'fast-code',displayName:'Fast',isDefault:true,defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'medium'},{reasoningEffort:'xhigh',description:'Extra depth'}]},{id:'catalog-review',model:'review-code',displayName:'Review'},{id:'hidden',hidden:true}],nextCursor:null});
   if (method === 'thread/start' && params.approvalPolicy === 'never' && params.sandbox === 'read-only') return reply({thread:{id:'one-thread'}});
   if (method === 'turn/start' && params.threadId === 'one-thread' && (params.sandboxPolicy.type === 'readOnly' || params.sandboxPolicy.type === 'workspaceWrite') && !params.sandboxPolicy.networkAccess && (params.model === 'fast-code' ? params.effort === 'xhigh' : params.effort === undefined)) {
@@ -136,6 +137,11 @@ line.on('line', raw => {
       assert.equal(events.filter(e=>e.type==='message_chunk').at(-1).payload.text,'Using '+model+(model === 'fast-code' ? ':readOnly+img' : ':workspaceWrite'));
     }
     assert.deepEqual((await inject('GET',`/api/sessions/${id}/messages`)).json().messages.map(m=>m.content.text),['Review','Using fast-code:readOnly+img','Review','Using review-code:workspaceWrite']);
+    const quota = (await inject('GET','/api/codex/quota')).json();
+    assert.equal(quota.connected, true);
+    assert.equal(quota.quota.planType, 'plus');
+    assert.equal(quota.quota.buckets[0].windows[0].remainingPercent, 85);
+    assert.equal(quota.quota.buckets[0].windows[1].remainingPercent, 60);
     assert.equal((await inject('DELETE','/api/codex/account')).statusCode,200);
     await session.prepare();
     assert.equal(events.at(-1).type,'model_error');

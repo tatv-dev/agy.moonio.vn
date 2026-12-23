@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { applyRunAsEnv, wrapCliCommand } from '../system/cli-identity.js';
+import { fetchAgyProfileQuota, invalidateAgyProfileQuota } from '../system/agy-quota-cache.js';
 import { logAudit, requireAdmin } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import {
@@ -180,7 +181,10 @@ function startAgyLoginProcess(profileId?: string): void {
     status.exitCode = code ?? null;
     if (status.state === 'awaiting_auth') {
       status.state = code === 0 ? 'completed' : 'failed';
-      if (code !== 0 && !status.error) {
+      if (code === 0) {
+        invalidateAgyProfileQuota(resolvedProfileId);
+        void fetchAgyProfileQuota(resolvedProfileId, true);
+      } else if (!status.error) {
         status.error = `Process exited with code ${code ?? 'unknown'}`;
       }
     }

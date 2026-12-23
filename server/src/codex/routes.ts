@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { requireCodexOwner } from '../auth/session.js';
-import { accountState, cancelLogin, disconnect, listCodexModels, startLogin } from './provider.js';
+import { accountState, cancelLogin, disconnect, getCodexQuota, listCodexModels, startLogin } from './provider.js';
 
 export function registerCodexRoutes(app: FastifyInstance) {
   const options = { preHandler: requireCodexOwner, config: { rateLimit: { max: 40, timeWindow: '1 minute' } } };
@@ -36,5 +36,15 @@ export function registerCodexRoutes(app: FastifyInstance) {
     reply.header('Cache-Control', 'no-store');
     try { return await listCodexModels(); }
     catch { return { connected: false, models: [] }; }
+  });
+  app.get('/api/codex/quota', options, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { refresh } = req.query as { refresh?: string };
+    const force = refresh === '1' || refresh === 'true';
+    try { return await getCodexQuota(force); }
+    catch (err) {
+      console.error('[codex] /api/codex/quota failed:', err instanceof Error ? err.message : err);
+      return reply.code(503).send({ error: 'Could not read Codex quota.' });
+    }
   });
 }
