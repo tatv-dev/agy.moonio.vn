@@ -37,7 +37,6 @@ export function CodexAccount({ onChange }: { onChange: (state: CodexAccountState
 
   return <section className="settings-card" aria-labelledby="codex-account-heading">
     <header className="settings-card-heading"><Bot size={17} /><h3 id="codex-account-heading">ChatGPT · Codex</h3></header>
-    <p className="text-xs" style={{ color: 'var(--muted)' }}>Connect on OpenAI’s official page. AGY Control does not ask for your password or API token.</p>
     {error && <p className="chat-error" role="alert">{error}</p>}
     {!state && !error && <p role="status">Checking account…</p>}
     {state?.configured === false && <p>Codex is disabled. Configure CODEX_BIN and CODEX_OWNER on the server.</p>}

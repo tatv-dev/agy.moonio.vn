@@ -35,11 +35,11 @@ line.on('line', raw => {
   if (method === 'account/logout') { fs.rmSync(auth,{force:true}); return reply({}); }
   if (method === 'model/list') return reply({data:[{id:'catalog-default',model:'fast-code',displayName:'Fast',isDefault:true,defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'medium'},{reasoningEffort:'xhigh',description:'Extra depth'}]},{id:'catalog-review',model:'review-code',displayName:'Review'},{id:'hidden',hidden:true}],nextCursor:null});
   if (method === 'thread/start' && params.approvalPolicy === 'never' && params.sandbox === 'read-only') return reply({thread:{id:'one-thread'}});
-  if (method === 'turn/start' && params.threadId === 'one-thread' && params.sandboxPolicy.type === 'readOnly' && !params.sandboxPolicy.networkAccess && (params.model === 'fast-code' ? params.effort === 'xhigh' : params.effort === undefined)) {
+  if (method === 'turn/start' && params.threadId === 'one-thread' && (params.sandboxPolicy.type === 'readOnly' || params.sandboxPolicy.type === 'workspaceWrite') && !params.sandboxPolicy.networkAccess && (params.model === 'fast-code' ? params.effort === 'xhigh' : params.effort === undefined)) {
     const turn = {id:'turn-'+(++count),status:'completed'};
     reply({turn}); note('turn/started',{threadId:params.threadId,turn});
     note('item/agentMessage/delta',{threadId:'other-thread',turnId:turn.id,itemId:'other',delta:'not ours'});
-    note('item/agentMessage/delta',{threadId:params.threadId,turnId:turn.id,itemId:'output',delta:'Using '+params.model+(params.input.some(i=>i.type==='image'&&i.image_url==='data:image/png;base64,AAAA')?'+img':'')});
+    note('item/agentMessage/delta',{threadId:params.threadId,turnId:turn.id,itemId:'output',delta:'Using '+params.model+':'+params.sandboxPolicy.type+(params.input.some(i=>i.type==='image'&&i.image_url==='data:image/png;base64,AAAA')?'+img':'')});
     return note('turn/completed',{threadId:params.threadId,turn});
   }
   send({id,error:{code:-1,message:'Unexpected test fixture request'}});
@@ -116,12 +116,13 @@ line.on('line', raw => {
         await session.setReasoning('xhigh');
         assert.equal(events.at(-1).payload.reasoning.currentId, 'xhigh');
       } else assert.equal(events.at(-1).payload.reasoning, undefined);
+      if (model === 'review-code') session.setExecutionMode('turbo');
       const done=once(session,'fixtureTurnComplete',{signal:AbortSignal.timeout(2000)});
       await session.sendPrompt('Review', model === 'fast-code' ? [{ name: 'shot.png', mimeType: 'image/png', kind: 'image', data: 'AAAA', size: 4 }] : []);
       await done;
-      assert.equal(events.filter(e=>e.type==='message_chunk').at(-1).payload.text,'Using '+model+(model === 'fast-code' ? '+img' : ''));
+      assert.equal(events.filter(e=>e.type==='message_chunk').at(-1).payload.text,'Using '+model+(model === 'fast-code' ? ':readOnly+img' : ':workspaceWrite'));
     }
-    assert.deepEqual((await inject('GET',`/api/sessions/${id}/messages`)).json().messages.map(m=>m.content.text),['Review','Using fast-code+img','Review','Using review-code']);
+    assert.deepEqual((await inject('GET',`/api/sessions/${id}/messages`)).json().messages.map(m=>m.content.text),['Review','Using fast-code:readOnly+img','Review','Using review-code:workspaceWrite']);
     assert.equal((await inject('DELETE','/api/codex/account')).statusCode,200);
     await session.prepare();
     assert.equal(events.at(-1).type,'model_error');

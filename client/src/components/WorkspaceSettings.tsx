@@ -218,7 +218,7 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
 
   const signingProfileName = profiles.find(p => p.id === status?.profileId)?.name ?? status?.profileId ?? 'Default';
   const label = !status ? (error ? 'Status unavailable' : 'Checking sign-in…') : {
-    idle: 'No active sign-in request',
+    idle: '',
     awaiting_auth: `Waiting for Google sign-in (${signingProfileName})`,
     completed: `Sign-in completed (${signingProfileName})`,
     failed: `Sign-in failed (${signingProfileName})`,
@@ -226,8 +226,7 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
 
   return <section className="settings-card" aria-labelledby="agy-account-heading">
     <header className="settings-card-heading"><Terminal size={17} /><h3 id="agy-account-heading">Google · Antigravity</h3></header>
-    <p>Each profile runs in its own isolated <code>HOME</code> sandbox, allowing multiple Google accounts to run independently.</p>
-    <p className="settings-status" role="status">{label}</p>
+    {label && <p className="settings-status" role="status">{label}</p>}
     {error && <p className="chat-error" role="alert">{error}</p>}
     {status?.state === 'failed' && status.error && <p className="chat-error" role="alert">{status.error}</p>}
     {notice && <p className="settings-positive" role="status">{notice}</p>}

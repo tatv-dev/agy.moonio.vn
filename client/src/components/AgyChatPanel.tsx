@@ -543,7 +543,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       if (!active) return;
       reconnectAttempts.current = 0;
       setLink('ready');
-      if (session.mode !== 'codex' && session.mode !== 'local') {
+      if (session.mode !== 'local') {
         ws.send(JSON.stringify({ type: 'set_execution_mode', mode: execModeRef.current }));
       }
       const first = queued.current;
@@ -988,7 +988,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   function switchExecutionMode(next: ExecutionMode) {
     setExecutionMode(next);
-    if (session && selectedProvider === 'acp' && link === 'ready') {
+    if (session && (selectedProvider === 'acp' || selectedProvider === 'codex') && link === 'ready') {
       send({ type: 'set_execution_mode', mode: next });
     }
   }
@@ -1354,17 +1354,16 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
             {!isHeadless && !isLocal && (
               <ComposerPopover
-                label={`Mode: ${executionMode === 'turbo' ? 'Turbo' : 'Request Review'}`}
-                disabled={isCodex}
+                label={`Mode: ${executionMode === 'turbo' ? 'Turbo' : isCodex ? 'Read-only' : 'Request Review'}`}
                 trigger={
-                  executionMode === 'turbo' && !isCodex
+                  executionMode === 'turbo'
                     ? <><Zap size={14} /><span>Turbo</span><ChevronDown size={13} aria-hidden="true" style={composerChevronSpacing} /></>
-                    : <><ShieldCheck size={14} /><span>{isCodex ? 'Read-only' : 'Request Review'}</span>{!isCodex && <ChevronDown size={13} aria-hidden="true" style={composerChevronSpacing} />}</>
+                    : <><ShieldCheck size={14} /><span>{isCodex ? 'Read-only' : 'Request Review'}</span><ChevronDown size={13} aria-hidden="true" style={composerChevronSpacing} /></>
                 }
               >
                 {close => (
                   <div className="composer-picker">
-                    <div className="composer-popover-heading"><strong>Approval mode</strong></div>
+                    <div className="composer-popover-heading"><strong>{isCodex ? 'Codex sandbox mode' : 'Approval mode'}</strong></div>
                     <button
                       type="button"
                       className="composer-option"
@@ -1372,7 +1371,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                       onClick={() => { switchExecutionMode('review'); close(); }}
                     >
                       <ShieldCheck size={15} />
-                      <span><strong>Request Review</strong><small>Ask before running commands or editing</small></span>
+                      <span><strong>{isCodex ? 'Read-only' : 'Request Review'}</strong><small>{isCodex ? 'Inspect code without editing files' : 'Ask before running commands or editing'}</small></span>
                       {executionMode === 'review' && <Check size={15} />}
                     </button>
                     <button
@@ -1382,7 +1381,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                       onClick={() => { switchExecutionMode('turbo'); close(); }}
                     >
                       <Zap size={15} />
-                      <span><strong>Turbo</strong><small>Auto-approve tool permissions in this session</small></span>
+                      <span><strong>Turbo</strong><small>{isCodex ? 'Allow Codex to edit files in this project (workspace-write)' : 'Auto-approve tool permissions in this session'}</small></span>
                       {executionMode === 'turbo' && <Check size={15} />}
                     </button>
                   </div>

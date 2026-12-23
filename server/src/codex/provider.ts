@@ -154,6 +154,7 @@ export class CodexSession extends EventEmitter {
   private activePrompt: QueuedPrompt | null = null;
   private queue: QueuedPrompt[] = [];
   private queuedSelection: { modelId?: string; reasoningId?: string } | null = null;
+  private executionMode: ExecutionMode = 'review';
 
   constructor(private id: string, private root: string) { super(); }
   getStatus() { return active === this ? 'running' : 'idle'; }
@@ -188,6 +189,7 @@ export class CodexSession extends EventEmitter {
       tools: {},
       permissions: [],
       queue: this.getQueueView(),
+      executionMode: this.executionMode,
     };
   }
   private event(type: string, payload: RpcObject) { if (!this.stopping) this.emit('event', { type, sessionId: this.id, payload }); }
@@ -242,7 +244,10 @@ export class CodexSession extends EventEmitter {
     this.announceModels();
   }
 
-  setExecutionMode(_mode: ExecutionMode) { /* Codex runs strictly read-only */ }
+  setExecutionMode(mode: ExecutionMode) {
+    this.executionMode = mode;
+    this.event('execution_mode', { mode });
+  }
 
   async sendPrompt(text: string, attachments: PromptAttachment[] = []) {
     const trimmed = text.trim();
@@ -311,8 +316,13 @@ export class CodexSession extends EventEmitter {
       const effort = this.effortFor(selected);
       if (active !== this || this.cancelRequested) { this.finish(false); return; }
       const cwd = assertPathInAllowedRoots(this.root);
+      const writable = this.executionMode === 'turbo';
+      const sandbox = writable ? 'workspace-write' : 'read-only';
+      const sandboxPolicy = writable
+        ? { type: 'workspaceWrite', networkAccess: false }
+        : { type: 'readOnly', networkAccess: false };
       if (!this.thread) {
-        const result = await child.call(saved.thread_id ? 'thread/resume' : 'thread/start', { ...(saved.thread_id ? { threadId: saved.thread_id } : {}), cwd, model, approvalPolicy: 'never', sandbox: 'read-only' });
+        const result = await child.call(saved.thread_id ? 'thread/resume' : 'thread/start', { ...(saved.thread_id ? { threadId: saved.thread_id } : {}), cwd, model, approvalPolicy: 'never', sandbox });
         if (active !== this || this.stopping) return;
         const id = object(result.thread).id;
         if (typeof id !== 'string' || (saved.thread_id && id !== saved.thread_id)) throw new Error('Invalid thread identifier');
@@ -344,7 +354,7 @@ export class CodexSession extends EventEmitter {
           .filter((a) => a.kind === 'image')
           .map((a) => ({ type: 'image', image_url: `data:${a.mimeType};base64,${a.data}` })),
       ];
-      const started = await child.call('turn/start', { threadId: this.thread, cwd, model, ...(effort ? { effort } : {}), approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false }, input });
+      const started = await child.call('turn/start', { threadId: this.thread, cwd, model, ...(effort ? { effort } : {}), approvalPolicy: 'never', sandboxPolicy, input });
       if (active === this && !this.turn) this.turn = typeof object(started.turn).id === 'string' ? String(object(started.turn).id) : null;
       if (this.cancelRequested && active === this) this.cancel();
     } catch {
