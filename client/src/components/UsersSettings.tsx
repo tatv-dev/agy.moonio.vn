@@ -351,8 +351,8 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
         <div className="settings-card-toolbar">
           <header className="settings-card-heading"><Users size={17} /><h3 id="users-heading">Workspace accounts</h3></header>
           {!creating && (
-            <button type="button" className="ui-button settings-secondary" onClick={() => { setCreating(true); setError(''); setNotice(''); }}>
-              <UserPlus size={14} /> New account
+            <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="New account" title="New account" onClick={() => { setCreating(true); setError(''); setNotice(''); }}>
+              <UserPlus size={16} aria-hidden="true" />
             </button>
           )}
         </div>

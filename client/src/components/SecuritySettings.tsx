@@ -92,7 +92,7 @@ export function AuditSettings() {
   return <section className="settings-card" aria-labelledby="audit-heading">
     <div className="settings-card-toolbar">
       <header className="settings-card-heading"><ScrollText size={17} /><h3 id="audit-heading">Audit log</h3></header>
-      <button type="button" className="ui-button settings-secondary" disabled={loading} onClick={() => { setLoading(true); setError(''); setRefresh(v => v + 1); }}><RefreshCw size={14} /> Refresh</button>
+      <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="Refresh audit log" title="Refresh audit log" disabled={loading} onClick={() => { setLoading(true); setError(''); setRefresh(v => v + 1); }}><RefreshCw size={16} aria-hidden="true" /></button>
     </div>
     <p>Search the latest 100 recorded workspace events.</p>
     {logs !== null && logs.length > 0 && <label className="settings-search"><Search size={15} /><input type="search" aria-label="Search audit log" placeholder="Action, target, user, or IP" value={query} onChange={e => setQuery(e.target.value)} /></label>}

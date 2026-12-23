@@ -138,8 +138,8 @@ export function SkillsSettings({ onChanged }: { onChanged?: () => void }) {
           <h3 id="skills-heading">Workspace skills</h3>
         </header>
         {!formOpen && (
-          <button type="button" className="ui-button settings-secondary" onClick={openCreate}>
-            <Plus size={14} /> New skill
+          <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="New skill" title="New skill" onClick={openCreate}>
+            <Plus size={16} aria-hidden="true" />
           </button>
         )}
       </div>

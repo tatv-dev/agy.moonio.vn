@@ -229,7 +229,7 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
     <section className="settings-card" aria-labelledby="runtime-heading">
       <div className="settings-card-toolbar">
         <header className="settings-card-heading"><Server size={17} /><h3 id="runtime-heading">Provider readiness</h3></header>
-        <button type="button" className="ui-button settings-secondary" disabled={checking || loadingCache || !!clearing} onClick={() => { setChecking(true); setCheckError(''); setCacheError(''); setConfirming(undefined); setNotice(''); setCycle(v => v + 1); }}><RefreshCw size={14} /> {status ? 'Refresh' : 'Check now'}</button>
+        <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label={status ? 'Refresh' : 'Check now'} title={status ? 'Refresh' : 'Check now'} disabled={checking || loadingCache || !!clearing} onClick={() => { setChecking(true); setCheckError(''); setCacheError(''); setConfirming(undefined); setNotice(''); setCycle(v => v + 1); }}><RefreshCw size={16} aria-hidden="true" /></button>
       </div>
       <p>Checks the CLI and sign-in separately using the server configuration. No conversation or model request is sent.</p>
       {checking && <p role="status">Checking server…</p>}
