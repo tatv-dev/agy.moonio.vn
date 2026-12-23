@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import readline from 'node:readline';
 import { config } from '../config.js';
+import { applyRunAsEnv, wrapCliCommand } from '../system/cli-identity.js';
 import { getDb } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { parseModels, type ModelState } from './acp-models.js';
@@ -320,9 +321,10 @@ class AcpSessionRuntime extends EventEmitter {
 
   private async startAcp(): Promise<void> {
     const validRoot = assertPathInAllowedRoots(this.projectRoot);
-    const proc = spawn(config.agyBin, ['acp', '--add-dir', validRoot], {
+    const acpCmd = wrapCliCommand('agy', config.agyBin, ['acp', '--add-dir', validRoot]);
+    const proc = spawn(acpCmd.bin, acpCmd.args, {
       cwd: validRoot,
-      env: getAgyProfileEnv(this.profileId),
+      env: applyRunAsEnv(getAgyProfileEnv(this.profileId), 'agy'),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -677,12 +679,13 @@ class AcpSessionRuntime extends EventEmitter {
 
   private async runHeadlessPrompt(promptText: string): Promise<void> {
     const validRoot = assertPathInAllowedRoots(this.projectRoot);
-    const env = getAgyProfileEnv(this.profileId);
+    const env = applyRunAsEnv(getAgyProfileEnv(this.profileId), 'agy');
     this.updateDbStatus('running');
 
+    const headlessCmd = wrapCliCommand('agy', config.agyBin, ['-p', promptText, '--output-format', 'stream-json']);
     const proc = spawn(
-      config.agyBin,
-      ['-p', promptText, '--output-format', 'stream-json'],
+      headlessCmd.bin,
+      headlessCmd.args,
       {
         cwd: validRoot,
         env,

@@ -3,6 +3,7 @@ import readline from 'node:readline';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config.js';
+import { applyRunAsEnv, wrapCliCommand } from '../system/cli-identity.js';
 import { logAudit, requireAdmin } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import {
@@ -138,13 +139,14 @@ function startAgyLoginProcess(profileId?: string): void {
   status.exitCode = null;
   status.error = null;
 
-  const proc = spawn(config.agyBin, ['acp', '--login'], {
+  const authCmd = wrapCliCommand('agy', config.agyBin, ['acp', '--login']);
+  const proc = spawn(authCmd.bin, authCmd.args, {
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: {
+    env: applyRunAsEnv({
       ...getAgyProfileEnv(resolvedProfileId),
       NO_BROWSER: '1',
       BROWSER: 'true',
-    },
+    }, 'agy'),
     windowsHide: true,
   });
   activeProc = proc;

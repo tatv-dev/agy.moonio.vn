@@ -109,6 +109,12 @@ function runMigrations(db: Database.Database): void {
       fallback TEXT NOT NULL CHECK (fallback IN ('user', 'workspace'))
     );
 
+    CREATE TABLE IF NOT EXISTS cli_runtime_identities (
+      provider TEXT PRIMARY KEY CHECK (provider IN ('agy', 'codex')),
+      run_as TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS agent_sessions (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,

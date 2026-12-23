@@ -4,6 +4,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { codexCommand, assertCodexProfileOwner, codexFileStoreArgs, codexLaunchEnv } from '../codex/rpc.js';
 import { getAgyProfileEnv } from '../antigravity/agy-profiles.js';
 import { config } from '../config.js';
+import { applyRunAsEnv, wrapCliCommand } from './cli-identity.js';
 
 type CliState = 'available' | 'unavailable' | 'unknown';
 type AuthState = 'signed_in' | 'signed_out' | 'unknown';
@@ -36,7 +37,8 @@ function cliState(code: number | string | null): CliState {
 }
 
 export async function checkAgyVersion() {
-  const { code, output } = await probe(config.agyBin, ['--version']);
+  const versionCmd = wrapCliCommand('agy', config.agyBin, ['--version']);
+  const { code, output } = await probe(versionCmd.bin, versionCmd.args, { env: applyRunAsEnv(process.env, 'agy') });
   const cli = cliState(code);
   // Preserve the existing version display without returning arbitrary diagnostics.
   const version = cli === 'available'
@@ -57,8 +59,9 @@ export async function checkAgyRuntime(cli: CliState, profileId?: string): Promis
     };
   }
 
-  const env = getAgyProfileEnv(profileId);
-  const loginStatus = await probe(config.agyBin, ['login', '--status'], { env });
+  const env = applyRunAsEnv(getAgyProfileEnv(profileId), 'agy');
+  const statusCmd = wrapCliCommand('agy', config.agyBin, ['login', '--status']);
+  const loginStatus = await probe(statusCmd.bin, statusCmd.args, { env });
   if (loginStatus.code === 0) {
     return { id: 'agy', cli, auth: 'signed_in', detail: 'AGY CLI reports an active sign-in.' };
   }
@@ -67,7 +70,8 @@ export async function checkAgyRuntime(cli: CliState, profileId?: string): Promis
   }
 
   // Older AGY CLI builds (e.g. 1.5.26) do not expose `agy login --status`; fall back to `agy usage`.
-  const usage = await probe(config.agyBin, ['usage', '--output-format', 'text'], { env, timeout: 10_000, maxBuffer: 32 * 1024 });
+  const usageCmd = wrapCliCommand('agy', config.agyBin, ['usage', '--output-format', 'text']);
+  const usage = await probe(usageCmd.bin, usageCmd.args, { env, timeout: 10_000, maxBuffer: 32 * 1024 });
   if (usage.code === 0 && usage.output.trim().length > 0 && !SIGNED_OUT_RE.test(usage.output)) {
     return { id: 'agy', cli, auth: 'signed_in', detail: 'AGY CLI returned account usage for the signed-in profile.' };
   }

@@ -64,11 +64,19 @@ await test('settings routes protect and audit cache clears and use the isolated 
       return app.inject({ method, url, headers: { ...(role && { cookie: `agy_session=${role}-session-for-test` }), ...(origin && { origin }) }, payload });
     }
     const clearCache = id => inject(clear, { method: 'POST', payload: { id } });
-    for (const url of [diagnostics, inventory, clear]) {
+    for (const url of [diagnostics, inventory, clear, '/api/system/cli-identities']) {
       const method = url === clear ? 'POST' : 'GET';
       assert.equal((await inject(url, { method, role: '' })).statusCode, 401);
       assert.equal((await inject(url, { method, role: 'viewer' })).statusCode, 403);
     }
+    assert.equal((await inject('/api/system/cli-identities/check-access', { method: 'POST', role: 'viewer', payload: { runAs: '' } })).statusCode, 403);
+    const idPayload = await inject('/api/system/cli-identities');
+    assert.equal(idPayload.statusCode, 200);
+    assert.ok(idPayload.json().serviceAccount?.label);
+    assert.deepEqual(idPayload.json().current, { agy: '', codex: '' });
+    const accessCheck = await inject('/api/system/cli-identities/check-access', { method: 'POST', payload: { runAs: '' } });
+    assert.equal(accessCheck.statusCode, 200, accessCheck.body);
+    assert.ok(Array.isArray(accessCheck.json().paths));
     assert.equal((await inject(clear, { method: 'POST', payload: { id: 'agy-version' }, origin: 'https://other.example' })).statusCode, 403);
     assert.equal((await clearCache('../codex-profile')).statusCode, 400);
     assert.equal((await inject(clear, { method: 'POST', payload: { id: 'agy-version', path: tmp } })).statusCode, 400);

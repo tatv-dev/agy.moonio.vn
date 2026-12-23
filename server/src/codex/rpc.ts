@@ -2,19 +2,16 @@ import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { config } from '../config.js';
+import { applyRunAsEnv, getCliRunAs, isDifferentFromServiceIdentity, wrapCliCommand } from '../system/cli-identity.js';
 
 export type RpcObject = Record<string, unknown>;
 export const object = (value: unknown): RpcObject => value && typeof value === 'object' && !Array.isArray(value) ? value as RpcObject : {};
 
 export const codexFileStoreArgs = ['-c', 'cli_auth_credentials_store="file"'] as const;
 
-// Only a deployment-time, fixed unprivileged account; never take identity from a request.
-export function codexCommand(args: string[], runAs = config.codex.runAs, platform = process.platform) {
-  if (!runAs) return { bin: config.codex.bin, args };
-  if (platform !== 'linux' || runAs !== 'agyweb:agyweb') throw new Error('Unsupported Codex account');
-  return { bin: '/usr/bin/setpriv', args: [
-    '--reuid=agyweb', '--regid=agyweb', '--clear-groups', '--no-new-privs', '--', config.codex.bin, ...args,
-  ] };
+// Only a deployment-time or admin-configured account; never take identity from an unauthenticated request.
+export function codexCommand(args: string[], runAs?: string, platform = process.platform) {
+  return wrapCliCommand('codex', config.codex.bin, args, { runAs, platform });
 }
 
 export function codexLaunchEnv(): NodeJS.ProcessEnv {
@@ -22,8 +19,7 @@ export function codexLaunchEnv(): NodeJS.ProcessEnv {
   for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR']) {
     if (process.env[key]) env[key] = process.env[key];
   }
-  if (config.codex.runAs) Object.assign(env, { USER: 'agyweb', LOGNAME: 'agyweb' });
-  return env;
+  return applyRunAsEnv(env, 'codex');
 }
 
 export function assertCodexProfileOwner(): void {
@@ -39,13 +35,15 @@ export class CodexRpc extends EventEmitter {
 
   constructor() {
     super();
+    const effectiveRunAs = getCliRunAs('codex');
+    const delegated = isDifferentFromServiceIdentity(effectiveRunAs);
     if (!fs.existsSync(config.codex.home)) {
-      if (config.codex.runAs) throw new Error('Provision the Codex profile as agyweb before starting Codex');
+      if (delegated) throw new Error(`Provision the Codex profile owned by ${effectiveRunAs} before starting Codex`);
       fs.mkdirSync(config.codex.home, { mode: 0o700 });
       fs.writeFileSync(config.codex.ownerFile, config.codex.owner, { flag: 'wx', mode: 0o600 });
     }
     assertCodexProfileOwner();
-    if (!config.codex.runAs) fs.chmodSync(config.codex.home, 0o700);
+    if (!delegated) fs.chmodSync(config.codex.home, 0o700);
     else if (fs.lstatSync(config.codex.home).mode & 0o077) throw new Error('Codex profile must be private');
     const command = codexCommand([...codexFileStoreArgs, 'app-server']);
     this.proc = spawn(command.bin, command.args, {

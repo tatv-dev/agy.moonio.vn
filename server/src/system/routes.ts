@@ -8,6 +8,17 @@ import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
 import { parseAgyUsage } from './agy-usage.js';
 import { diagnosticCache } from './diagnostic-cache.js';
 import { checkAgyRuntime, checkAgyVersion, checkCodexRuntime } from './runtime-status.js';
+import {
+  applyRunAsEnv,
+  checkDirectoryAccess,
+  getCliRunAs,
+  getEnvDefaultRunAs,
+  getServiceIdentity,
+  listSystemUsersAndGroups,
+  setCliRunAs,
+  wrapCliCommand,
+} from './cli-identity.js';
+import { stopCodex } from '../codex/provider.js';
 import { agyProfileExists, getActiveAgyProfileId, getAgyProfileEnv, getProjectAgyProfileId, listAgyProfiles } from '../antigravity/agy-profiles.js';
 import { acpManager } from '../antigravity/acp-bridge.js';
 import { getDb } from '../db/index.js';
@@ -20,15 +31,13 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
   const agyVersion = diagnosticCache(checkAgyVersion);
   const runtimeReadiness = diagnosticCache(async () => {
     const agy = await agyVersion.get();
-    const serviceAccount = process.geteuid && process.getegid
-      ? (process.geteuid() === 0 && process.getegid() === 0 ? 'root:root' : 'UID ' + process.geteuid() + ' / GID ' + process.getegid())
-      : 'service account';
+    const service = getServiceIdentity();
     const [agyStatus, codex] = await Promise.all([checkAgyRuntime(agy.cli), checkCodexRuntime()]);
     return {
       checkedAt: agy.checkedAt < codex.checkedAt ? agy.checkedAt : codex.checkedAt,
       runtimes: [
-        { ...agyStatus, runAs: serviceAccount },
-        { ...codex.runtime, runAs: config.codex.runAs || serviceAccount },
+        { ...agyStatus, runAs: getCliRunAs('agy') || service.label },
+        { ...codex.runtime, runAs: getCliRunAs('codex') || service.label },
       ],
     };
   });
@@ -62,6 +71,66 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
     logAudit(req.authUser!.id, 'system.cache_clear', cache.id, req.ip);
     return { ...cacheState(), cleared: { id: cache.id, entries } };
   });
+
+  const buildIdentityPayload = () => {
+    const sys = listSystemUsersAndGroups();
+    return {
+      ...sys,
+      serviceAccount: getServiceIdentity(),
+      envDefaults: {
+        agy: getEnvDefaultRunAs('agy'),
+        codex: getEnvDefaultRunAs('codex'),
+      },
+      current: {
+        agy: getCliRunAs('agy'),
+        codex: getCliRunAs('codex'),
+      },
+    };
+  };
+
+  app.get('/api/system/cli-identities', adminReads, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return buildIdentityPayload();
+  });
+
+  app.put('/api/system/cli-identities', {
+    preHandler: requireAdmin,
+    config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const body = req.body as { agy?: unknown; codex?: unknown } | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return reply.code(400).send({ error: 'Invalid request body.' });
+    }
+    const prevCodex = getCliRunAs('codex');
+    try {
+      if (typeof body.agy === 'string') setCliRunAs('agy', body.agy);
+      if (typeof body.codex === 'string') setCliRunAs('codex', body.codex);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Invalid user or group.' });
+    }
+    const nextCodex = getCliRunAs('codex');
+    if (nextCodex !== prevCodex) stopCodex();
+    agyVersion.clear();
+    runtimeReadiness.clear();
+    logAudit(req.authUser!.id, 'system.cli_identity_update', `agy=${getCliRunAs('agy') || 'default'},codex=${nextCodex || 'default'}`, req.ip);
+    return buildIdentityPayload();
+  });
+
+  app.post('/api/system/cli-identities/check-access', {
+    preHandler: requireAdmin,
+    config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const body = req.body as { runAs?: unknown } | undefined;
+    const rawRunAs = typeof body?.runAs === 'string' ? body.runAs : '';
+    try {
+      return await checkDirectoryAccess(rawRunAs);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Could not check directory access.' });
+    }
+  });
+
   // Quota belongs to the Google account of the selected AGY profile, not the AGY Control user.
   const quotaInFlight = new Map<string, Promise<{ text: string; checkedAt: string; profileId: string; profileName: string } & ReturnType<typeof parseAgyUsage>>>();
   app.get('/api/system/agy-usage', { preHandler: requireAdmin, config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }, async (req, reply) => {
@@ -106,8 +175,9 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
     const profileName = listAgyProfiles().find(p => p.id === targetProfileId)?.name ?? targetProfileId;
     let pending = quotaInFlight.get(targetProfileId);
     if (!pending) {
-      pending = execFileAsync(config.agyBin, ['usage', '--output-format', 'text'], {
-        env: getAgyProfileEnv(targetProfileId),
+      const usageCmd = wrapCliCommand('agy', config.agyBin, ['usage', '--output-format', 'text']);
+      pending = execFileAsync(usageCmd.bin, usageCmd.args, {
+        env: applyRunAsEnv(getAgyProfileEnv(targetProfileId), 'agy'),
         timeout: 12_000,
         maxBuffer: 32 * 1024,
         windowsHide: true,

@@ -27,8 +27,9 @@ const EnvSchema = z.object({
   APP_MASTER_KEY: z.string().optional().default(''),
   ALLOWED_ROOTS: z.string().optional().default(''),
   AGY_BIN: z.string().default('agy'),
+  AGY_RUN_AS: z.string().trim().regex(/^(?:[a-z_][a-z0-9._-]{0,31}:[a-z_][a-z0-9._-]{0,31})?$/i, 'Use user:group or leave empty').default(''),
   CODEX_BIN: z.string().trim().default(''),
-  CODEX_RUN_AS: z.enum(['', 'agyweb:agyweb']).default(''),
+  CODEX_RUN_AS: z.string().trim().regex(/^(?:[a-z_][a-z0-9._-]{0,31}:[a-z_][a-z0-9._-]{0,31})?$/i, 'Use user:group or leave empty').default(''),
   CODEX_OWNER: z.string().trim().default(''),
   GITHUB_APP_CLIENT_ID: z.string().trim().default(''),
   GITHUB_APP_CLIENT_SECRET: z.string().trim().default(''),
@@ -112,6 +113,7 @@ export const config = {
   appMasterKey: resolveHexKey(raw.APP_MASTER_KEY, 'APP_MASTER_KEY'),
   allowedRoots: [...allowedRoots.values()],
   agyBin: raw.AGY_BIN,
+  agyRunAs: raw.AGY_RUN_AS,
   codex: { runAs: raw.CODEX_RUN_AS, bin: raw.CODEX_BIN, owner: raw.CODEX_OWNER, home: codexHome, ownerFile: codexProfileOwner },
   github: {
     clientId: raw.GITHUB_APP_CLIENT_ID,
