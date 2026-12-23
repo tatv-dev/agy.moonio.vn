@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSPrope
 import { Activity, Bot, ChevronDown, ChevronRight, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeft, PanelRight, Server, Settings, Sun, Terminal, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AllowedRoot, AuthUser, DefaultModelPref, GitStatusResult, OpenTab, Project, SearchLocation, SystemStatus } from '../lib/types';
-import type { AgyModelsState } from '../components/UnifiedModelMenu';
+import type { AgyModelsState, ChatCodexProfile } from '../components/UnifiedModelMenu';
 import { ProjectSidebar } from '../components/ProjectSidebar';
 import { ProjectPickerPanel } from '../components/ProjectPickerPanel';
 import { FilePreviewModal } from '../components/FilePreviewModal';
@@ -57,6 +57,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [projectId, setProjectId] = useState(() => readUrlSelection().project || localStorage.getItem('agy-project') || '');
   const [sessionId, setSessionId] = useState(() => readUrlSelection().session);
   const [roots, setRoots] = useState<AllowedRoot[]>([]);
+  const [codexProfiles, setCodexProfiles] = useState<ChatCodexProfile[]>();
   const [codex, setCodex] = useState<CodexAccountState>();
   const [defaultModel, setDefaultModel] = useState<DefaultModelPref | null>(() => user.defaultModel ?? null);
   const [agyCatalogEntry, setAgyCatalogEntry] = useState<{ projectId?: string; models: AgyModelsState }>();
@@ -197,6 +198,24 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
     } catch (err) { setError(message(err)); }
     finally { setLoading(false); }
   }
+
+  useEffect(() => {
+    let pending: AbortController | undefined;
+    function loadProfiles() {
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      api<{ profiles: ChatCodexProfile[]; canManage: boolean }>('/api/codex/profiles', { cache: 'no-store', signal: controller.signal })
+        .then(data => { if (!controller.signal.aborted) setCodexProfiles(data.profiles); })
+        .catch(() => { if (!controller.signal.aborted) setCodexProfiles([]); });
+    }
+    loadProfiles();
+    window.addEventListener('codex-profiles-changed', loadProfiles);
+    return () => {
+      pending?.abort();
+      window.removeEventListener('codex-profiles-changed', loadProfiles);
+    };
+  }, [user.id]);
 
   useEffect(() => {
     void loadProjects();
@@ -496,7 +515,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         style={inspector ? ({ '--inspector-width': `${clamp(inspectorWidth, 360, inspectorWidthLimit)}px` } as CSSProperties) : undefined}
       >
         <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
-          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexConnected={codex?.connected ?? false} onOpenAccounts={admin ? handleOpenAccounts : undefined} canViewQuota={admin} isAdmin={admin} currentUserId={user.id} quotaUsage={activeQuotaUsage} onQuotaUsage={handleQuotaUsage} initialSessionId={sessionId} onSessionChange={handleSessionChange} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={handleToggleHistory} onCloseHistory={handleCloseHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={handleOpenSkills} defaultModel={defaultModel} sharedAgyCatalog={agyCatalog} onAgyCatalogChange={setAgyCatalog} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
+          {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexProfiles={codexProfiles} onOpenAccounts={admin ? handleOpenAccounts : undefined} canViewQuota={admin} isAdmin={admin} currentUserId={user.id} quotaUsage={activeQuotaUsage} onQuotaUsage={handleQuotaUsage} initialSessionId={sessionId} onSessionChange={handleSessionChange} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={handleToggleHistory} onCloseHistory={handleCloseHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={handleOpenSkills} defaultModel={defaultModel} sharedAgyCatalog={agyCatalog} onAgyCatalogChange={setAgyCatalog} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel projectId={activeProject.id} theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} searchTarget={searchTarget} onSearchTargetRevealed={setSearchTarget} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}

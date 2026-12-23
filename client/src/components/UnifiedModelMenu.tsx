@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Bot, Check, ChevronRight, Cpu, Gauge, RefreshCw, Search, Sparkles, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, ChevronRight, Cpu, Gauge, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { AgyQuota, CodexUsage, type AgyQuotaUsage } from './AgyQuota';
 import type { ChatProvider as Provider, LocalCatalogModel } from '../lib/types';
 
 export type ChoiceOption = { id: string; name: string; description?: string };
 export type SelectionGroup = { options: ChoiceOption[]; currentId: string | null };
 export type AgyModelsState = SelectionGroup & { reasoning?: SelectionGroup };
+export type ChatCodexProfile = { id: string; name: string; connected: boolean; isDefault: boolean };
 export type CodexCatalogModel = {
   id: string;
   name: string;
@@ -53,7 +54,9 @@ interface UnifiedModelMenuProps {
   localCatalogStatus: string;
   activeCodexModelId: string | null;
   activeCodexReasoningId: string | null;
-  codexConnected: boolean;
+  codexProfiles?: ChatCodexProfile[];
+  codexProfile?: ChatCodexProfile;
+  onCodexProfileChange?: (id: string) => void;
   loading: boolean;
   canViewQuota: boolean;
   quotaRevision: number;
@@ -249,10 +252,12 @@ function ModelIcon({ provider, name }: { provider: Provider; name: string }) {
 export function UnifiedModelMenu({
   selectedProvider, agyModels, codexModels, activeCodexModelId, activeCodexReasoningId,
   localModels, activeLocalModelId, localCatalogStatus,
-  codexConnected, loading, canViewQuota, quotaRevision, quotaUsage, onQuotaUsage, projectId, sessionId,
+  codexProfiles, codexProfile, onCodexProfileChange, loading, canViewQuota: canViewAgyQuota, quotaRevision, quotaUsage, onQuotaUsage, projectId, sessionId,
   onSelectModel, onRefresh, onOpenAccounts, onClose,
 }: UnifiedModelMenuProps) {
   const [query, setQuery] = useState('');
+  const codexConnected = !!codexProfile?.connected;
+  const canViewQuota = canViewAgyQuota || codexConnected;
   const [usageOpen, setUsageOpen] = useState(false);
   const [activeRowKey, setActiveRowKey] = useState<string>();
   const [activeSubModelKey, setActiveSubModelKey] = useState<string>();
@@ -363,6 +368,19 @@ export function UnifiedModelMenu({
             <RefreshCw size={14} aria-hidden="true" />
           </button>
         </header>
+        {codexProfiles && codexProfiles.length > 0 && onCodexProfileChange && (
+          <label style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '100%' }}>
+            <select aria-label="Codex account" value={codexProfile?.id ?? ''}
+              onChange={event => { closeSubPanels(); setUsageOpen(false); onCodexProfileChange(event.target.value); }}
+              style={{ appearance: 'none', WebkitAppearance: 'none', width: '100%', minWidth: 0, padding: '5px 34px 5px 10px', cursor: 'pointer', color: 'inherit', background: 'var(--surface)', border: '1px solid var(--model-control-border)', borderRadius: 6 }}>
+              {!codexProfile && <option value="" disabled>Choose a Codex account</option>}
+              {codexProfiles.map(profile => <option key={profile.id} value={profile.id} disabled={!profile.connected}>
+                Codex · {profile.name}{!profile.connected ? ' (disconnected)' : ''}
+              </option>)}
+            </select>
+            <ChevronDown size={15} aria-hidden="true" style={{ position: 'absolute', right: 10, color: 'var(--muted)', pointerEvents: 'none' }} />
+          </label>
+        )}
         {allRows.length > 5 && (
           <label className="composer-search">
             <Search size={14} aria-hidden="true" />
@@ -580,8 +598,8 @@ export function UnifiedModelMenu({
 
       {canViewQuota && usageOpen && (
         <div id={usageId} ref={usagePanel} className="composer-usage-popup" role="dialog" aria-label="Usage" tabIndex={-1}>
-          <AgyQuota embedded revision={quotaRevision} usage={quotaUsage} onUsage={onQuotaUsage} onClose={closeUsage} projectId={projectId} sessionId={sessionId} />
-          {codexConnected && <CodexUsage />}
+          {canViewAgyQuota && <AgyQuota embedded revision={quotaRevision} usage={quotaUsage} onUsage={onQuotaUsage} onClose={closeUsage} projectId={projectId} sessionId={sessionId} />}
+          {codexProfile?.connected && <CodexUsage key={codexProfile.id} profileId={codexProfile.id} name={codexProfile.name} onClose={canViewAgyQuota ? undefined : closeUsage} />}
         </div>
       )}
     </div>

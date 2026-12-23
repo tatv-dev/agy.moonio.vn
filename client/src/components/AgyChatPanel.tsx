@@ -10,7 +10,7 @@ import { type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
 import { FilePreviewModal } from './FilePreviewModal';
 import { type WorkspaceSkill } from './SkillsSettings';
-import { UnifiedModelMenu, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
+import { UnifiedModelMenu, type AgyModelsState, type ChatCodexProfile, type CodexCatalogModel } from './UnifiedModelMenu';
 import type { RequestConfirm } from './WorkspaceConfirm';
 import type { AgentMessage, AgentSession, ChatProvider as Provider, DefaultModelPref, LocalCatalogModel, PermissionRequest, Project } from '../lib/types';
 
@@ -106,7 +106,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexConnected, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange }: {
+export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexProfiles, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange }: {
   project: Project;
   onOpenProjects: () => void;
   canViewQuota: boolean;
@@ -115,7 +115,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   quotaUsage: AgyQuotaUsage | undefined;
   onQuotaUsage: (usage: AgyQuotaUsage) => void;
   onOpenAccounts?: () => void;
-  codexConnected: boolean;
+  codexProfiles?: ChatCodexProfile[];
   requestConfirm: RequestConfirm;
   initialSessionId?: string;
   onSessionChange?: (sessionId: string | null) => void;
@@ -130,10 +130,19 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   sharedAgyCatalog?: AgyModelsState;
   onAgyCatalogChange?: (models: AgyModelsState) => void;
 }) {
-  const preferredProvider: Provider = defaultModel?.provider === 'codex' && codexConnected ? 'codex' : 'acp';
   const [quotaRevision, setQuotaRevision] = useState(0);
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [session, setSession] = useState<AgentSession>();
+  const [draftProfileId, setDraftProfileId] = useState<string>();
+  // Legacy Codex conversations belong to the original account, not the first available one.
+  const boundProfileId = session?.codexProfileId ?? (session?.mode === 'codex' ? 'default' : undefined);
+  const profileId = boundProfileId ?? draftProfileId;
+  const codexProfile = profileId != null
+    ? codexProfiles?.find(profile => profile.id === profileId)
+    : codexProfiles?.find(profile => profile.isDefault && profile.connected) ?? codexProfiles?.find(profile => profile.connected);
+  const codexConnected = !!codexProfile?.connected;
+  const codexBlocked = session?.mode === 'codex' && !codexConnected;
+  const preferredProvider: Provider = defaultModel?.provider === 'codex' && codexProfiles?.some(profile => profile.connected) ? 'codex' : 'acp';
   const [mode, setMode] = useState<Provider>(preferredProvider);
   const [executionMode, setExecutionMode] = useState<ExecutionMode>(() => localStorage.getItem('agy-exec-mode') === 'turbo' ? 'turbo' : 'review');
   const [providerNotice, setProviderNotice] = useState('');
@@ -168,7 +177,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   useEffect(() => {
     if (!session) setMode(preferredProvider);
   }, [preferredProvider, session]);
-  const [codexCatalog, setCodexCatalog] = useState<CodexCatalogModel[]>([]);
+  const [catalog, setCatalog] = useState<{ profile: ChatCodexProfile; models: CodexCatalogModel[] }>();
+  const codexCatalog = catalog && catalog.profile === codexProfile ? catalog.models : [];
+  const catalogRequest = useRef<AbortController | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [localCatalog, setLocalCatalog] = useState<LocalCatalogModel[]>([]);
   const [localLoading, setLocalLoading] = useState(true);
@@ -357,16 +368,23 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   }, [session?.id]);
 
   const fetchCodexCatalog = useCallback(async () => {
-    if (!codexConnected) { setCodexCatalog([]); return; }
+    catalogRequest.current?.abort();
+    if (!codexProfile?.connected) { setCatalog(undefined); setCatalogLoading(false); return; }
+    const request = new AbortController();
+    catalogRequest.current = request;
     setCatalogLoading(true);
     try {
-      const data = await api<{ connected: boolean; models: CodexCatalogModel[] }>('/api/codex/models', { cache: 'no-store' });
-      setCodexCatalog(data.connected ? data.models : []);
+      const data = await api<{ connected: boolean; models: CodexCatalogModel[] }>(
+        '/api/codex/models?profileId=' + encodeURIComponent(codexProfile.id), { cache: 'no-store', signal: request.signal });
+      if (!request.signal.aborted) setCatalog({ profile: codexProfile, models: data.connected ? data.models : [] });
     } catch { /* Non-fatal if Codex catalog cannot be preloaded. */ }
-    finally { setCatalogLoading(false); }
-  }, [codexConnected]);
+    finally { if (!request.signal.aborted) setCatalogLoading(false); }
+  }, [codexProfile]);
 
-  useEffect(() => { void fetchCodexCatalog(); }, [fetchCodexCatalog]);
+  useEffect(() => {
+    void fetchCodexCatalog();
+    return () => catalogRequest.current?.abort();
+  }, [fetchCodexCatalog]);
 
   const fetchLocalCatalog = useCallback(async () => {
     localCatalogRequest.current?.abort();
@@ -533,8 +551,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     }
     void refresh();
     const viewingOther = Boolean(session.user_id && currentUserId && session.user_id !== currentUserId);
-    if (viewingOther) {
-      setLink('ready');
+    if (viewingOther || codexBlocked) {
+      setLink(viewingOther ? 'ready' : 'offline');
       return () => { active = false; latestRequest?.abort(); };
     }
     setLink('connecting');
@@ -729,7 +747,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       } catch { /* Ignore invalid events. */ }
     };
     return () => { active = false; latestRequest?.abort(); if (reconnectTimer !== null) window.clearTimeout(reconnectTimer); if (socket.current === ws) socket.current = null; ws.close(); };
-  }, [session?.id, session?.mode, session?.local_model_id, reconnect, canViewQuota, showLatestMessages]);
+  }, [session?.id, session?.mode, session?.local_model_id, codexBlocked, reconnect, canViewQuota, showLatestMessages]);
 
   // Never block switching or starting a new conversation while the current one runs in the background.
   const canStartNew = !busy;
@@ -741,6 +759,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     pendingReasoning.current = null;
     queued.current = null;
     sending.current = false;
+    setDraftProfileId(undefined);
     setMode(next);
     setSession(undefined);
     setError('');
@@ -762,7 +781,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       const titleSource = text || (files.length ? `Attached ${files.map(f => f.name).join(', ')}` : undefined);
       const data = await api<{ session: AgentSession }>(`/api/projects/${project.id}/sessions`, {
         method: 'POST',
-        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'local' ? { modelId } : {}), ...(titleSource ? { title: titleSource.replace(/\s+/g, ' ').slice(0, 70) } : {}) }),
+        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'codex' ? { codexProfileId: codexProfile?.id } : {}), ...(targetProvider === 'local' ? { modelId } : {}), ...(titleSource ? { title: titleSource.replace(/\s+/g, ' ').slice(0, 70) } : {}) }),
       });
       if (text || files.length) queued.current = { id: data.session.id, text: text ?? '', attachments: files };
       setMode(targetProvider);
@@ -891,7 +910,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       pendingSelection.current = targetProvider !== 'local' && modelId ? { provider: targetProvider, modelId, reasoningId } : null;
       const data = await api<{ session: AgentSession }>(`/api/sessions/${encodeURIComponent(session.id)}/provider`, {
         method: 'POST',
-        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'local' ? { modelId } : {}) }),
+        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'codex' ? { codexProfileId: codexProfile?.id } : {}), ...(targetProvider === 'local' ? { modelId } : {}) }),
       });
       setMode(targetProvider);
       setSession(data.session);
@@ -1063,7 +1082,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   return <section className="chat-shell" aria-label="Agent conversation">
     <header className="chat-header">
-      <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {providerLabel(selectedProvider)}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
+      <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {providerLabel(selectedProvider)}{isCodex && codexProfile && ' · ' + codexProfile.name}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
         <button type="button" className="ui-button" aria-label="Conversation history" aria-expanded={historyOpen} aria-controls={historyOpen ? 'conversation-history' : undefined} onClick={onToggleHistory}><History size={16} /><span className="chat-action-label">History</span>{runningBgCount > 0 && <span className="history-bg-badge" title={`${runningBgCount} running in background`}>{runningBgCount}</span>}</button>
         <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { setProviderNotice(''); startDraft(preferredProvider); input.current?.focus(); }} disabled={!canStartNew}><Plus size={17} /><span className="chat-action-label">New</span></button>
@@ -1221,6 +1240,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
       >
+        {codexBlocked && codexProfiles && <p className="chat-error" role="status">
+          This conversation’s Codex account is unavailable. Reconnect it or start a new conversation with another account.
+        </p>}
         {skillTrigger && (
           <div className="composer-skill-menu" role="listbox" aria-label="Composer skills">
             <header className="composer-skill-header">
@@ -1411,7 +1433,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                     localCatalogStatus={localCatalogStatus}
                     activeCodexModelId={isCodex ? (draftDefaultMatches ? defaultModel.modelId : (models?.currentId ?? null)) : null}
                     activeCodexReasoningId={isCodex ? (draftDefaultMatches ? (defaultModel.reasoningId ?? null) : (models?.reasoning?.currentId ?? null)) : null}
-                    codexConnected={codexConnected}
+                    codexProfiles={codexProfiles}
+                    codexProfile={codexProfile}
+                    onCodexProfileChange={boundProfileId == null && !busy ? setDraftProfileId : undefined}
                     loading={catalogLoading || localLoading || busy}
                     canViewQuota={canViewQuota}
                     quotaRevision={quotaRevision}

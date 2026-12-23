@@ -81,8 +81,8 @@ function QuotaGroups({ groups }: { groups: NonNullable<AgyQuotaUsage['groups']> 
   ));
 }
 
-export function CodexUsage() {
-  const { quota, quotaLoading, quotaError, fetchQuota } = useCodexQuota(true);
+export function CodexUsage({ profileId, name, onClose }: { profileId: string; name: string; onClose?: () => void }) {
+  const { quota, quotaLoading, quotaError, fetchQuota } = useCodexQuota(true, profileId);
   const groups = (quota?.buckets ?? []).filter(bucket => bucket.windows.length).map(bucket => ({
     name: bucket.name,
     limits: bucket.windows.map(({ label, remainingPercent, resetsAt }) => ({
@@ -93,10 +93,11 @@ export function CodexUsage() {
   return (
     <section className="quota-body quota-embedded" aria-label="ChatGPT usage" aria-busy={quotaLoading}>
       <header className="composer-menu-header">
-        <strong>ChatGPT · Codex</strong>
+        <strong>Codex · {name}</strong>
         <button type="button" className="ui-button quota-refresh" title="Refresh ChatGPT usage" aria-label="Refresh ChatGPT usage" disabled={quotaLoading} data-refreshing={quotaLoading} onClick={() => void fetchQuota(true)}>
           <RefreshCw size={14} aria-hidden="true" />
         </button>
+        {onClose && <button type="button" className="ui-button" aria-label="Close usage" onClick={onClose}><X size={14} /></button>}
       </header>
       {quotaError && <p className="chat-error" role="alert">{quotaError}</p>}
       {!groups.length && !quotaError && <p className="quota-meta" role="status">{quotaLoading ? 'Checking usage…' : 'No quota limits reported'}</p>}

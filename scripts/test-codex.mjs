@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 
-await test('Codex device login, owner-only access and model changes across turns', async t => {
+await test('Codex multi-profile login, concurrent turns, grants, quota and account binding', async t => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-codex-test-')));
   const app = Fastify();
   const childCode = String.raw`
@@ -17,6 +17,7 @@ const line = require('node:readline').createInterface({input:process.stdin});
 const fs = require('node:fs');
 const auth = require('node:path').join(process.env.CODEX_HOME, 'fixture-auth');
 const send = packet => process.stdout.write(JSON.stringify(packet)+'\n');
+const original = process.env.CODEX_HOME.endsWith('codex-profile');
 let count = 0;
 line.on('line', raw => {
   const {id,method,params} = JSON.parse(raw);
@@ -24,7 +25,7 @@ line.on('line', raw => {
   const note = (method,params) => send({method,params});
   if (method === 'initialized') return;
   if (method === 'initialize') return reply({});
-  if (method === 'account/read') return reply({account:fs.existsSync(auth)?{type:'chatgpt',email:'test@example.org',planType:'plus'}:null});
+  if (method === 'account/read') return reply({account:fs.existsSync(auth)?{type:'chatgpt',email:original?'test@example.org':'second@example.org',planType:'plus'}:null});
   if (method === 'account/login/start' && params.type === 'chatgptDeviceCode') {
     reply({type:'chatgptDeviceCode',loginId:'fixture-id',verificationUrl:'https://auth.openai.com/codex/device',userCode:'FIXTURE'});
     const timer = setInterval(() => { if (fs.existsSync(require('node:path').join(process.env.CODEX_HOME, 'authorized'))) {
@@ -33,7 +34,7 @@ line.on('line', raw => {
     return;
   }
   if (method === 'account/logout') { fs.rmSync(auth,{force:true}); return reply({}); }
-  if (method === 'account/rateLimits/read') return reply({rateLimits:{limitId:'codex',limitName:'Codex',planType:'plus',primary:{usedPercent:15,windowDurationMins:300,resetsAt:1798000000},secondary:{usedPercent:40,windowDurationMins:10080,resetsAt:1798500000}}});
+  if (method === 'account/rateLimits/read') return reply({rateLimits:{limitId:'codex',limitName:'Codex',planType:'plus',primary:{usedPercent:original?15:44,windowDurationMins:300,resetsAt:1798000000},secondary:{usedPercent:40,windowDurationMins:10080,resetsAt:1798500000}}});
   if (method === 'model/list') return reply({data:[{id:'catalog-default',model:'fast-code',displayName:'Fast',isDefault:true,defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'medium'},{reasoningEffort:'xhigh',description:'Extra depth'}]},{id:'catalog-review',model:'review-code',displayName:'Review'},{id:'hidden',hidden:true}],nextCursor:null});
   if (method === 'thread/start' && params.approvalPolicy === 'never' && params.sandbox === 'read-only') return reply({thread:{id:'one-thread'}});
   if (method === 'turn/start' && params.threadId === 'one-thread' && (params.sandboxPolicy.type === 'readOnly' || params.sandboxPolicy.type === 'workspaceWrite') && !params.sandboxPolicy.networkAccess && (params.model === 'fast-code' ? params.effort === 'xhigh' : params.effort === undefined)) {
@@ -82,7 +83,15 @@ line.on('line', raw => {
     await app.register(cookie);
     registerCodexRoutes(app);
     await registerAgentRoutes(app);
+    // Reopen a disposable legacy schema and verify the original binding survives migration.
+    const legacy = getDb();
+    legacy.exec(`DROP TABLE codex_grants; DROP TABLE codex_profiles;
+      CREATE TABLE codex_profile(id INTEGER PRIMARY KEY, account_key TEXT, identity TEXT);
+      INSERT INTO codex_profile VALUES (1, 'legacy-key', 'legacy-account');
+      ALTER TABLE codex_sessions DROP COLUMN profile_id;`);
+    closeDb();
     const db = getDb();
+    assert.equal(db.prepare("SELECT account_key FROM codex_profiles WHERE id = 'default'").pluck().get(), 'legacy-key');
     for (const name of ['owner','other']) db.prepare('INSERT INTO users (id,username,password_hash,role,created_at,updated_at) VALUES (?,?,?,\'admin\',0,0)').run(name,name,'unused');
     for (const [sid, uid] of [['owner-browser-session','owner'],['owner-second-session','owner'],['other-browser-session','other']]) {
       db.prepare('INSERT INTO sessions (id,user_id,token_hash,expires_at,created_at) VALUES (?,?,?,?,0)').run(sid,uid,hashToken(sid),Date.now()+60000);
@@ -142,7 +151,49 @@ line.on('line', raw => {
     assert.equal(quota.quota.planType, 'plus');
     assert.equal(quota.quota.buckets[0].windows[0].remainingPercent, 85);
     assert.equal(quota.quota.buckets[0].windows[1].remainingPercent, 60);
-    assert.equal((await inject('DELETE','/api/codex/account')).statusCode,200);
+    const other = 'other-browser-session';
+    const profiles = '/api/codex/profiles';
+    assert.equal(create.json().session.codexProfileId, 'default');
+    assert.deepEqual((await inject('GET', profiles, other)).json().profiles, []);
+    assert.equal((await inject('POST', profiles, other, { name: 'Secondary' })).statusCode, 403);
+    const added = await inject('POST', profiles, undefined, { name: 'Secondary' });
+    assert.equal(added.statusCode, 200, added.body);
+    const second = added.json().id;
+    const query = '?profileId=' + second;
+    const patch = payload => inject('PATCH', profiles + '/' + second, undefined, payload);
+    assert.equal((await inject('GET', '/api/codex/account' + query)).json().connected, false);
+    assert.equal((await inject('POST', '/api/codex/login' + query)).json().device.code, 'FIXTURE');
+    assert.equal((await inject('GET', '/api/codex/account')).json().account.email, 'test@example.org');
+    fs.writeFileSync(path.join(dir, 'codex-profile-' + second, 'authorized'), 'approved');
+    let state;
+    for (let i = 0; i < 40 && !state?.connected; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      state = (await inject('GET', '/api/codex/account' + query)).json();
+    }
+    assert.equal(state.account.email, 'second@example.org');
+    assert.equal((await inject('GET', '/api/codex/quota' + query, other)).statusCode, 403);
+    assert.equal((await patch({ isDefault: true, userIds: ['other'] })).statusCode, 200);
+    assert.equal((await inject('GET', '/api/codex/quota', other)).json().quota.buckets[0].windows[0].remainingPercent, 56);
+    assert.equal((await inject('GET', '/api/codex/quota?profileId=default')).json().quota.buckets[0].windows[0].remainingPercent, 85);
+    assert.equal((await inject('GET', '/api/codex/quota?profileId=default', other)).statusCode, 403);
+    assert.equal((await inject('GET', '/api/codex/account' + query, other)).statusCode, 403);
+    assert.equal((await inject('GET', '/api/sessions/' + id)).json().session.codexProfileId, 'default');
+    assert.equal((await inject('POST', '/api/sessions/' + id + '/provider', undefined, {mode:'codex',codexProfileId:second})).statusCode,409);
+    const another = (await inject('POST','/api/projects/p/sessions',other,{mode:'codex'})).json().session;
+    assert.equal(another.codexProfileId, second);
+    const parallel = findCodexSession(another.id,'other');
+    await parallel.prepare();
+    await parallel.setModel('review-code');
+    parallel.on('event', event => { if (event.type === 'turn_complete') parallel.emit('fixtureTurnComplete'); });
+    const completions = [session, parallel].map(runtime => once(runtime, 'fixtureTurnComplete', {signal:AbortSignal.timeout(3000)}));
+    await Promise.all([session.sendPrompt('First'), parallel.sendPrompt('Second'), ...completions]);
+    assert.equal((await patch({userIds:[]})).statusCode,200);
+    assert.equal(findCodexSession(another.id,'other'),null);
+    assert.equal((await inject('GET', '/api/codex/quota' + query, other)).statusCode, 403);
+    assert.equal((await inject('DELETE','/api/codex/account?profileId=default')).statusCode,200);
+    assert.equal((await inject('GET', '/api/codex/account')).json().account.email, 'second@example.org');
+    closeDb();
+    assert.equal(getDb().prepare('SELECT id FROM codex_profiles WHERE is_default = 1').pluck().get(), second);
     await session.prepare();
     assert.equal(events.at(-1).type,'model_error');
   } finally {

@@ -177,7 +177,7 @@ sudo systemctl restart agy-web
 
 In the chat composer, choose **Choose model** to load the provider's options. When the current session reports a separate **Reasoning** selector, use it between turns. Only levels reported by the CLI for that model are shown. If the provider lists effort variants as separate models, choose the variant from the model list.
 
-## Optional ChatGPT / Codex (single trusted admin)
+## Optional ChatGPT / Codex (multiple profiles)
 
 Install a current [Codex CLI](https://developers.openai.com/codex/cli) with App Server device-code support on the VPS. Confirm `agyweb` can execute the binary. Set the following in the server `.env`, then restart `agy-web`:
 
@@ -186,9 +186,11 @@ CODEX_BIN=/absolute/path/to/codex
 CODEX_OWNER=admin
 ```
 
-`CODEX_OWNER` is the **AGY Control username**, not the ChatGPT email. This opt-in mode deliberately restricts **all** web and WebSocket sessions to that admin so other web users cannot launch shells under the same service identity. Do not enable it on a shared instance, or authorize untrusted projects/OS users. Keep the DB directory and `codex-profile/` private and outside `ALLOWED_ROOTS`; the profile is stored beside the DB and must be writable by `agyweb` (the default systemd unit already permits `/opt/agy-control/data`). Use a separate OS identity or instance before sharing this feature. To return to multi-user mode, disconnect ChatGPT, stop the service, securely remove the dedicated `codex-profile/` directory, then unset both values and start again.
+`CODEX_OWNER` is the **AGY Control admin username**, not the ChatGPT email. Only this owner can manage sign-ins and access. The original profile keeps its existing directory and session bindings. Additional profiles use private sibling directories named `codex-profile-<UUID>/`. Keep all of them and the database outside `ALLOWED_ROOTS`. Back up the DB and profile directories together before upgrading.
 
-In **Settings → Accounts**, choose **Connect ChatGPT** and complete the device code on OpenAI’s verification page. If prompted, enable device-code authentication in your ChatGPT account/workspace settings. Start a **new** conversation, choose **ChatGPT · Codex**, select **Choose model**, and choose any model returned by Codex for the account. Change models when no turn is running; the same conversation continues with the chosen model on the next turn. Provider switches use a new conversation. After a disconnect and new sign-in, start a new Codex conversation; the previous chats remain readable locally.
+In **Settings → Accounts → ChatGPT · Codex**, add a named profile, then use **Connect ChatGPT** and complete device verification on OpenAI’s site. Enable device-code authentication if prompted. The star selects the default for new conversations. Choose the profile in the chat model menu. Existing chats remain bound to their original profile and account; after disconnecting and signing in again, start a new chat. Different profiles can run turns concurrently. Quota is cached per profile for five minutes.
+
+Use **Manage trusted users** to grant chat and quota access per connected profile. Disconnecting clears that profile’s grants. Grant access only to trusted operators: profiles separate CLI state, not OS permissions. They run under the same configured Codex OS identity. Do not grant access to untrusted tenants; use separate isolated instances for those. To disable Codex, disconnect all profiles, stop the service, securely remove their private directories and unset both variables.
 
 Codex supports Read-only and Turbo (workspace-write). Shell network access stays disabled and interactive approvals are rejected. OS permissions still apply.
 

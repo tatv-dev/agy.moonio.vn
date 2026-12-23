@@ -93,6 +93,7 @@ export interface AgentSession {
   title: string;
   mode: ChatProvider | 'headless';
   local_model_id?: string | null;
+  codexProfileId?: string | null;
   status: 'idle' | 'running' | 'stopped';
   created_at: number;
   updated_at: number;

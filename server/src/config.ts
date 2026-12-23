@@ -92,9 +92,13 @@ if ((raw.CODEX_BIN && (!path.isAbsolute(raw.CODEX_BIN) || !raw.CODEX_OWNER)) || 
   process.exit(1);
 }
 
-if (fs.existsSync(codexHome)) {
+const profileDirs = fs.existsSync(path.dirname(dbPath))
+  ? fs.readdirSync(path.dirname(dbPath)).filter(name => /^codex-profile(?:-[a-f0-9-]{36})?$/.test(name)) : [];
+for (const name of profileDirs) {
+  const home = path.join(path.dirname(dbPath), name);
+  const marker = path.join(home, '.agy-owner');
   try {
-    if (!fs.lstatSync(codexHome).isDirectory() || !fs.lstatSync(codexProfileOwner).isFile() || fs.readFileSync(codexProfileOwner, 'utf8') !== raw.CODEX_OWNER) throw new Error('Profile owner mismatch');
+    if (!raw.CODEX_OWNER || !fs.lstatSync(home).isDirectory() || !fs.lstatSync(marker).isFile() || fs.readFileSync(marker, 'utf8') !== raw.CODEX_OWNER) throw new Error('Profile owner mismatch');
   } catch {
     console.error('FATAL: Codex profile owner does not match CODEX_OWNER. Disconnect and remove the old profile before changing the owner.');
     process.exit(1);

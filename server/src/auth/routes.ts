@@ -1,3 +1,4 @@
+import { resolveProfile } from '../codex/profiles.js';
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -12,7 +13,6 @@ import {
   SESSION_COOKIE_NAME,
   setSessionCookie,
   authenticateSessionToken,
-  canAccessCodex,
 } from './session.js';
 import { listUserAllowedPaths, listUserProjectIds, setUserAllowedPaths, setUserProjectIds } from '../projects/access.js';
 import { PathAccessError } from '../projects/fs-safe.js';
@@ -243,8 +243,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'Invalid default model preference' });
     }
     const next = parsed.data.defaultModel;
-    if (next?.provider === 'codex' && !canAccessCodex(req.authUser!)) {
-      return reply.code(403).send({ error: 'Codex is restricted to the configured CODEX_OWNER account' });
+    if (next?.provider === 'codex' && !resolveProfile(req.authUser!)) {
+      return reply.code(403).send({ error: 'Codex profile access denied' });
     }
     const db = getDb();
     const now = Date.now();

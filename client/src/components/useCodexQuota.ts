@@ -10,7 +10,7 @@ type CodexQuotaSnapshot = {
   credits: { hasCredits: boolean; unlimited: boolean; balance: string | null } | null;
 };
 
-export function useCodexQuota(connected: boolean) {
+export function useCodexQuota(connected: boolean, profileId?: string) {
   const [quota, setQuota] = useState<CodexQuotaSnapshot | null>(null);
   const [quotaLoading, setQuotaLoading] = useState(false);
   const [quotaError, setQuotaError] = useState('');
@@ -23,8 +23,11 @@ export function useCodexQuota(connected: boolean) {
     setQuotaLoading(true);
     setQuotaError('');
     try {
+      const params = new URLSearchParams();
+      if (profileId) params.set('profileId', profileId);
+      if (force) params.set('refresh', '1');
       const res = await api<{ connected: boolean; quota: CodexQuotaSnapshot | null }>(
-        `/api/codex/quota${force ? '?refresh=1' : ''}`,
+        `/api/codex/quota${params.toString() ? `?${params}` : ''}`,
         { cache: 'no-store', signal: controller.signal },
       );
       if (!controller.signal.aborted) setQuota(res.connected ? res.quota : null);
@@ -36,11 +39,11 @@ export function useCodexQuota(connected: boolean) {
         setQuotaLoading(false);
       }
     }
-  }, [connected]);
+  }, [connected, profileId]);
 
   useEffect(() => {
+    setQuota(null);
     if (!connected) {
-      setQuota(null);
       setQuotaError('');
       setQuotaLoading(false);
       return;

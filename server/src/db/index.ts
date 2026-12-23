@@ -137,10 +137,18 @@ function runMigrations(db: Database.Database): void {
       model_id TEXT
     );
 
-    CREATE TABLE IF NOT EXISTS codex_profile (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      account_key TEXT NOT NULL,
-      identity TEXT NOT NULL
+    CREATE TABLE IF NOT EXISTS codex_profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      is_default INTEGER NOT NULL DEFAULT 0,
+      account_key TEXT,
+      identity TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS codex_one_default ON codex_profiles(is_default) WHERE is_default = 1;
+    CREATE TABLE IF NOT EXISTS codex_grants (
+      profile_id TEXT NOT NULL REFERENCES codex_profiles(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      PRIMARY KEY(profile_id, user_id)
     );
 
     CREATE TABLE IF NOT EXISTS agent_messages (
@@ -184,6 +192,19 @@ function runMigrations(db: Database.Database): void {
       updated_at INTEGER NOT NULL
     );
   `);
+
+  // Keep the original account key and CODEX_HOME so existing threads still resume.
+  db.transaction(() => {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_profile'").get()) {
+      db.exec(`INSERT INTO codex_profiles(id, name, is_default, account_key, identity)
+               SELECT 'default', 'Original', 1, account_key, identity FROM codex_profile WHERE id = 1;
+               DROP TABLE codex_profile;`);
+    }
+    db.exec("INSERT OR IGNORE INTO codex_profiles(id, name, is_default) VALUES ('default', 'Original', 1)");
+    if (!db.prepare(`SELECT 1 FROM pragma_table_info('codex_sessions') WHERE name='profile_id'`).get()) {
+      db.exec("ALTER TABLE codex_sessions ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'default'");
+    }
+  })();
 
   const agentSessionCols = db.prepare('PRAGMA table_info(agent_sessions)').all() as Array<{ name: string }>;
   if (!agentSessionCols.some((c) => c.name === 'local_model_id')) {

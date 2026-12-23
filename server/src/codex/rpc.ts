@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { stripVTControlCharacters } from 'node:util';
 import { config } from '../config.js';
@@ -15,16 +17,17 @@ export function codexCommand(args: string[], runAs?: string, platform = process.
   return wrapCliCommand('codex', config.codex.bin, args, { runAs, platform });
 }
 
-export function codexLaunchEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { CODEX_HOME: config.codex.home, HOME: config.codex.home, USERPROFILE: config.codex.home };
+export function codexLaunchEnv(home = config.codex.home): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { CODEX_HOME: home, HOME: home, USERPROFILE: home };
   for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR']) {
     if (process.env[key]) env[key] = process.env[key];
   }
   return applyRunAsEnv(env, 'codex');
 }
 
-export function assertCodexProfileOwner(): void {
-  if (!fs.lstatSync(config.codex.home).isDirectory() || !fs.lstatSync(config.codex.ownerFile).isFile() || fs.readFileSync(config.codex.ownerFile, 'utf8') !== config.codex.owner) throw new Error('Invalid Codex profile');
+export function assertCodexProfileOwner(home = config.codex.home): void {
+  const marker = path.join(home, '.agy-owner');
+  if (!fs.lstatSync(home).isDirectory() || !fs.lstatSync(marker).isFile() || fs.readFileSync(marker, 'utf8') !== config.codex.owner) throw new Error('Invalid Codex profile');
 }
 
 export class CodexRpc extends EventEmitter {
@@ -34,21 +37,25 @@ export class CodexRpc extends EventEmitter {
   private pending = new Map<number, { settle: (error: Error | null, value?: RpcObject) => void }>();
   readonly ready: Promise<RpcObject>;
 
-  constructor() {
+  constructor(home: string) {
     super();
     const effectiveRunAs = getCliRunAs('codex');
     const delegated = isDifferentFromServiceIdentity(effectiveRunAs);
-    if (!fs.existsSync(config.codex.home)) {
-      if (delegated) throw new Error(`Provision the Codex profile owned by ${effectiveRunAs} before starting Codex`);
-      fs.mkdirSync(config.codex.home, { mode: 0o700 });
-      fs.writeFileSync(config.codex.ownerFile, config.codex.owner, { flag: 'wx', mode: 0o600 });
+    if (!fs.existsSync(home)) {
+      if (delegated && (home === config.codex.home || process.geteuid?.() !== 0)) {
+        throw new Error(`Provision the Codex profile owned by ${effectiveRunAs} before starting Codex`);
+      }
+      fs.mkdirSync(home, { mode: 0o700 });
+      const marker = path.join(home, '.agy-owner');
+      fs.writeFileSync(marker, config.codex.owner, { flag: 'wx', mode: 0o600 });
+      if (delegated) execFileSync('/usr/bin/chown', [effectiveRunAs, '--', marker, home], { timeout: 5000 });
     }
-    assertCodexProfileOwner();
-    if (!delegated) fs.chmodSync(config.codex.home, 0o700);
-    else if (fs.lstatSync(config.codex.home).mode & 0o077) throw new Error('Codex profile must be private');
+    assertCodexProfileOwner(home);
+    if (!delegated) fs.chmodSync(home, 0o700);
+    else if (fs.lstatSync(home).mode & 0o077) throw new Error('Codex profile must be private');
     const command = codexCommand([...codexFileStoreArgs, 'app-server']);
     this.proc = spawn(command.bin, command.args, {
-      cwd: config.codex.home, env: codexLaunchEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+      cwd: home, env: codexLaunchEnv(home), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
     let stderrBuf = '';
     this.proc.stderr.setEncoding('utf8');

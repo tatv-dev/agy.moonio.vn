@@ -342,7 +342,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
         <section className="settings-card">
           <header className="settings-card-heading"><FolderLock size={16} /><h3>Codex owner scope</h3></header>
           <p>
-            ChatGPT Codex is restricted to <code>{codexOwner}</code>. Other accounts can still sign in normally and use Antigravity (AGY) inside their assigned folders.
+            Only <code>{codexOwner}</code> can manage ChatGPT sign-ins and grant trusted users access to individual Codex profiles in Accounts.
           </p>
         </section>
       )}

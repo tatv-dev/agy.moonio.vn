@@ -1,12 +1,13 @@
+import { resolveProfile, sessionProfile } from '../codex/profiles.js';
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { canAccessCodex, requireAdmin, requireAuth } from '../auth/session.js';
+import { requireAdmin, requireAuth } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import { canUserAccessProject } from '../projects/access.js';
 import { acpManager } from './acp-bridge.js';
-import { connectedKey, deleteCodexSession, getCodexLiveStatus } from '../codex/provider.js';
+import { codexFor, deleteCodexSession, getCodexLiveStatus } from '../codex/provider.js';
 import { deriveSessionTitle, isDefaultSessionTitle } from './session-title.js';
 import { clearSessionHandoff, markSessionHandoff } from './session-handoff.js';
 import { getProjectAgyProfileId } from './agy-profiles.js';
@@ -15,7 +16,7 @@ import { localManager } from './local-runtime.js';
 
 const LocalModelId = z.string().trim().min(1).max(256);
 const SwitchProviderSchema = z.discriminatedUnion('mode', [
-  z.object({ mode: z.enum(['acp', 'codex']) }),
+  z.object({ mode: z.enum(['acp', 'codex']), codexProfileId: z.string().min(1).max(64).optional() }),
   z.object({ mode: z.literal('local'), modelId: LocalModelId }),
 ]);
 
@@ -23,6 +24,7 @@ const CreateSessionSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
   mode: z.enum(['acp', 'headless', 'codex', 'local']).default('acp'),
   modelId: LocalModelId.optional(),
+  codexProfileId: z.string().min(1).max(64).optional(),
 }).refine(session => session.mode !== 'local' || session.modelId !== undefined);
 
 const LOCAL_UNAVAILABLE = 'The local inference service is unavailable.';
@@ -67,6 +69,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     const rows = db
       .prepare(
         `SELECT s.id, s.project_id, s.user_id, u.username AS owner_username, u.role AS owner_role,
+                (SELECT profile_id FROM codex_sessions WHERE session_id = s.id) AS codexProfileId,
                 s.title, s.mode, s.local_model_id, s.status, s.created_at, s.updated_at,
                 EXISTS (SELECT 1 FROM agent_messages m WHERE m.agent_session_id = s.id) AS has_messages
          FROM agent_sessions s
@@ -142,19 +145,22 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       if (!canUserAccessProject(req.authUser!, id)) return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
     }
 
+    let profileId: string | undefined;
     let accountKey: string | null = null;
     if (parsed.data.mode === 'codex') {
-      if (!canAccessCodex(req.authUser!)) return reply.code(403).send({ error: 'Codex requires the configured CODEX_OWNER admin account.' });
-      accountKey = await connectedKey().catch(() => null);
+      profileId = resolveProfile(req.authUser!, parsed.data.codexProfileId);
+      if (!profileId) return reply.code(403).send({ error: 'Codex profile access denied.' });
+      accountKey = await codexFor(profileId).connectedKey().catch(() => null);
+      if (!resolveProfile(req.authUser!, profileId)) return reply.code(403).send({ error: 'Codex profile access denied.' });
       if (!accountKey) return reply.code(409).send({ error: 'Connect ChatGPT in Settings before starting a Codex conversation.' });
     }
     db.transaction(() => {
       db.prepare('INSERT INTO agent_sessions (id, project_id, user_id, title, mode, status, acp_session_id, local_model_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)')
         .run(sessionId, id, req.authUser!.id, title, parsed.data.mode, 'idle', localModelId, now, now);
-      if (accountKey) db.prepare('INSERT INTO codex_sessions (session_id, account_key) VALUES (?, ?)').run(sessionId, accountKey);
+      if (accountKey) db.prepare('INSERT INTO codex_sessions (session_id, account_key, profile_id) VALUES (?, ?, ?)').run(sessionId, accountKey, profileId);
     })();
 
-    const session = db.prepare('SELECT * FROM agent_sessions WHERE id = ?').get(sessionId);
+    const session = db.prepare('SELECT *, (SELECT profile_id FROM codex_sessions WHERE session_id = agent_sessions.id) AS codexProfileId FROM agent_sessions WHERE id = ?').get(sessionId);
     return { session };
   });
 
@@ -164,7 +170,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     const isAdmin = req.authUser!.role === 'admin';
     const session = db
       .prepare(
-        `SELECT s.*, u.username AS owner_username, u.role AS owner_role
+        `SELECT s.*, (SELECT profile_id FROM codex_sessions WHERE session_id = s.id) AS codexProfileId, u.username AS owner_username, u.role AS owner_role
          FROM agent_sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.id = ?${isAdmin ? '' : ' AND s.user_id = ?'}`,
@@ -200,16 +206,25 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(409).send({ error: 'Start a new cloud conversation to keep local chat history private.' });
     }
     const localModelId = targetMode === 'local' ? parsed.data.modelId : null;
+    let profileId: string | undefined;
     let accountKey: string | null = null;
     let localModels: Awaited<ReturnType<typeof listLocalModels>> | null = null;
     if (localModelId) {
       localModels = await listLocalModels().catch(() => null);
       if (!localModels) return reply.code(503).send({ error: LOCAL_UNAVAILABLE });
       if (!localModels.some(model => model.id === localModelId)) return reply.code(400).send({ error: 'Choose a listed local model.' });
-    } else if (targetMode === 'codex' && existing.mode !== 'codex') {
-      if (!canAccessCodex(req.authUser!)) return reply.code(403).send({ error: 'Codex requires the configured CODEX_OWNER admin account.' });
-      accountKey = await connectedKey().catch(() => null);
+    }
+    if (parsed.data.mode === 'codex') {
+      const bound = sessionProfile(sessionId);
+      if (bound && parsed.data.codexProfileId && bound !== parsed.data.codexProfileId) return reply.code(409).send({ error: 'Start a new conversation to change Codex accounts.' });
+      profileId = resolveProfile(req.authUser!, bound ?? parsed.data.codexProfileId);
+      if (!profileId) return reply.code(403).send({ error: 'Codex profile access denied.' });
+      accountKey = await codexFor(profileId).connectedKey().catch(() => null);
+      if (!resolveProfile(req.authUser!, profileId)) return reply.code(403).send({ error: 'Codex profile access denied.' });
       if (!accountKey) return reply.code(409).send({ error: 'Connect ChatGPT in Settings before switching to Codex.' });
+      if (bound && !db.prepare('SELECT 1 FROM codex_sessions WHERE session_id = ? AND account_key = ?').get(sessionId, accountKey)) {
+        return reply.code(409).send({ error: 'The Codex account has changed. Start a new conversation.' });
+      }
     }
 
     // Catalog and account lookups yield; do not tear down a newer provider or active turn.
@@ -233,8 +248,8 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
         db.prepare('UPDATE agent_sessions SET mode = ?, status = ?, acp_session_id = NULL, local_model_id = ?, updated_at = ? WHERE id = ?')
           .run(targetMode, 'idle', localModelId, now, sessionId);
         if (targetMode === 'codex' && accountKey) {
-          db.prepare('INSERT OR REPLACE INTO codex_sessions (session_id, account_key, thread_id, model_id) VALUES (?, ?, NULL, NULL)')
-            .run(sessionId, accountKey);
+          db.prepare('INSERT OR REPLACE INTO codex_sessions (session_id, account_key, profile_id, thread_id, model_id) VALUES (?, ?, ?, NULL, NULL)')
+            .run(sessionId, accountKey, profileId);
         } else {
           db.prepare('UPDATE codex_sessions SET thread_id = NULL WHERE session_id = ?').run(sessionId);
         }
@@ -253,7 +268,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       localManager.adoptModel(sessionId, localModelId, localModels);
     }
 
-    const session = db.prepare('SELECT * FROM agent_sessions WHERE id = ?').get(sessionId);
+    const session = db.prepare('SELECT *, (SELECT profile_id FROM codex_sessions WHERE session_id = agent_sessions.id) AS codexProfileId FROM agent_sessions WHERE id = ?').get(sessionId);
     return { session };
   });
 

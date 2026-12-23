@@ -1,9 +1,9 @@
+import { hasProfileAccess, sessionProfile } from '../codex/profiles.js';
 import type { IncomingMessage } from 'node:http';
 import type { FastifyInstance } from 'fastify';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   authenticateSessionToken,
-  canAccessCodex,
   logAudit,
   parseCookieHeader,
   SESSION_COOKIE_NAME,
@@ -122,13 +122,14 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
     ws.close();
     return;
   }
-  if (projectRow.mode === 'codex' && !canAccessCodex(user)) {
-    ws.send(JSON.stringify({ type: 'error', payload: { message: 'Codex is restricted to the configured CODEX_OWNER account' } }));
+  const profileId = projectRow.mode === 'codex' ? sessionProfile(sessionId) : undefined;
+  if (projectRow.mode === 'codex' && (!profileId || !hasProfileAccess(user.id, profileId))) {
+    ws.send(JSON.stringify({ type: 'error', payload: { message: 'Codex profile access denied' } }));
     ws.close();
     return;
   }
 
-  const canAccessProject = () => canUserAccessProject(user, projectRow.project_id);
+  const canAccessProject = () => canUserAccessProject(user, projectRow.project_id) && (!profileId || hasProfileAccess(user.id, profileId));
   if (projectRow.mode === 'local') {
     handleLocalSocket(ws, sessionId, user.id, projectRow.local_model_id, canAccessProject);
     return;
