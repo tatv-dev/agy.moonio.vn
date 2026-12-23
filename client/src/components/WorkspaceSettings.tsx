@@ -10,11 +10,11 @@ import { buildAgyModelRows, type AgyModelsState, type CodexCatalogModel } from '
 import type { AllowedRoot, AuthUser, DefaultModelPref, Project } from '../lib/types';
 
 const sections = [
-  { id: 'accounts', label: 'Accounts', description: 'Your workspace profile and the provider accounts used by this server.', icon: UserRound, admin: false },
-  { id: 'users', label: 'Users', description: 'Create accounts and control which project folders each user can access.', icon: Users, admin: true },
-  { id: 'skills', label: 'Skills', description: 'Reusable instructions you can call in chat with / or @.', icon: Sparkles, admin: false },
-  { id: 'server', label: 'Server', description: 'Check provider readiness, allowed folders, and temporary server caches.', icon: Server, admin: true },
-  { id: 'audit', label: 'Audit', description: 'Review activity recorded by AGY Control.', icon: ScrollText, admin: true },
+  { id: 'accounts', label: 'Accounts', icon: UserRound, admin: false },
+  { id: 'users', label: 'Users', icon: Users, admin: true },
+  { id: 'skills', label: 'Skills', icon: Sparkles, admin: false },
+  { id: 'server', label: 'Server', icon: Server, admin: true },
+  { id: 'audit', label: 'Audit', icon: ScrollText, admin: true },
 ] as const;
 export type SettingsTab = typeof sections[number]['id'];
 
@@ -843,7 +843,6 @@ export function WorkspaceSettings({ user, roots, projects = [], codexConnected =
       {visible.map(({ id, label, icon: Icon }) => <button key={id} type="button" className="ui-button" aria-current={active.id === id ? 'page' : undefined} onClick={() => setTab(id)}><Icon size={15} /> {label}</button>)}
     </nav>
     <div className="ide-settings-content settings-stack" key={active.id}>
-      <header className="settings-page-heading"><h2>{active.label}</h2><p>{active.description}</p></header>
       {active.id === 'accounts' && <>
         <section className="settings-card" aria-labelledby="profile-heading">
           <header className="settings-card-heading"><UserRound size={17} /><h3 id="profile-heading">Workspace account</h3></header>
