@@ -6,7 +6,7 @@ import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
 import { ServerSettings } from './ServerSettings';
 import { SkillsSettings } from './SkillsSettings';
 import { UsersSettings } from './UsersSettings';
-import type { AgyModelsState, CodexCatalogModel } from './UnifiedModelMenu';
+import { buildAgyModelRows, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
 import type { AllowedRoot, AuthUser, DefaultModelPref, Project } from '../lib/types';
 
 const sections = [
@@ -400,22 +400,60 @@ function DefaultModelCard({
     return () => { active = false; };
   }, [admin, codexConnected]);
 
-  const activeOptions = provider === 'codex'
-    ? codexModels.map((m) => ({ id: m.id, name: m.name }))
-    : (agyModels?.options ?? []).map((m) => ({ id: m.id, name: m.name }));
+  const agyGroups = provider === 'acp'
+    ? buildAgyModelRows(agyModels ? { ...agyModels, currentId: modelId || agyModels.currentId } : undefined, 'acp')
+    : [];
 
-  const reasoningOptions = provider === 'codex'
+  const selectedAgyGroup = provider === 'acp'
+    ? agyGroups.find((g) =>
+        g.defaultModelId === modelId ||
+        g.levels?.some((l) => l.modelId === modelId) ||
+        g.subModels?.some((s) => s.defaultModelId === modelId || s.levels?.some((l) => l.modelId === modelId)),
+      )
+    : undefined;
+
+  const selectedAgySub = selectedAgyGroup?.subModels?.find((s) =>
+    s.defaultModelId === modelId || s.levels?.some((l) => l.modelId === modelId),
+  );
+
+  const agyLevelChoices = selectedAgySub?.levels?.length
+    ? selectedAgySub.levels
+    : (selectedAgyGroup?.levels ?? []);
+
+  const codexReasoningOptions = provider === 'codex'
     ? (codexModels.find((m) => m.id === modelId)?.efforts ?? [])
-    : (agyModels?.reasoning?.options ?? []);
+    : [];
+
+  const activeAgyLevelValue = agyLevelChoices.length
+    ? (agyLevelChoices.find((l) => l.modelId === modelId && (l.reasoningId ?? '') === reasoningId)?.id
+      ?? agyLevelChoices.find((l) => l.modelId === modelId)?.id
+      ?? '')
+    : '';
+
+  const isSaved = Boolean(
+    defaultModel &&
+    defaultModel.provider === provider &&
+    defaultModel.modelId === modelId.trim() &&
+    (defaultModel.reasoningId ?? '') === reasoningId,
+  );
+
+  function computeLabel(trimmedModel: string): string {
+    if (provider === 'codex') {
+      const modelName = codexModels.find((m) => m.id === trimmedModel)?.name ?? trimmedModel;
+      const reasonName = codexReasoningOptions.find((r) => r.id === reasoningId)?.name;
+      return reasonName ? `${modelName} (${reasonName})` : modelName;
+    }
+    const rawName = agyModels?.options.find((m) => m.id === trimmedModel)?.name ?? trimmedModel;
+    const reasonName = agyModels?.reasoning?.options.find((r) => r.id === reasoningId)?.name;
+    return reasonName ? `${rawName} (${reasonName})` : rawName;
+  }
 
   async function save(e: FormEvent) {
     e.preventDefault();
     const trimmedModel = modelId.trim();
-    if (!trimmedModel || busy) return;
+    if (!trimmedModel || busy || isSaved) return;
     setBusy(true); setError(''); setNotice('');
-    const modelName = activeOptions.find((m) => m.id === trimmedModel)?.name ?? trimmedModel;
-    const reasonName = reasoningOptions.find((r) => r.id === reasoningId)?.name;
-    const label = reasonName ? `${modelName} (${reasonName})` : modelName;
+    const label = computeLabel(trimmedModel);
     try {
       const res = await api<{ defaultModel: DefaultModelPref | null }>('/api/auth/preferences', {
         method: 'PUT',
@@ -429,7 +467,7 @@ function DefaultModelCard({
         }),
       });
       onDefaultModelChange(res.defaultModel);
-      setNotice(`Default model saved: ${provider === 'codex' ? 'Codex' : 'Antigravity'} · ${label}`);
+      setNotice(`Saved: ${provider === 'codex' ? 'Codex' : 'Antigravity'} · ${label}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save default model.');
     } finally {
@@ -492,7 +530,31 @@ function DefaultModelCard({
 
         <label>
           Model
-          {activeOptions.length > 0 ? (
+          {provider === 'acp' && agyGroups.length > 0 ? (
+            <div className="users-select-wrap">
+              <select
+                value={selectedAgyGroup?.key ?? (modelId ? '__custom__' : '')}
+                disabled={busy}
+                onChange={(e) => {
+                  const group = agyGroups.find((g) => g.key === e.target.value);
+                  if (!group) { setModelId(''); setReasoningId(''); return; }
+                  const firstLevel = group.subModels?.[0]?.levels?.[0] ?? group.levels?.[0];
+                  setModelId(group.defaultModelId);
+                  setReasoningId(firstLevel?.reasoningId ?? '');
+                }}
+                required
+              >
+                <option value="">Select a model…</option>
+                {agyGroups.map((group) => (
+                  <option key={group.key} value={group.key}>{group.name}</option>
+                ))}
+                {modelId && !selectedAgyGroup && (
+                  <option value="__custom__">{modelId}</option>
+                )}
+              </select>
+              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+            </div>
+          ) : provider === 'codex' && codexModels.length > 0 ? (
             <div className="users-select-wrap">
               <select
                 value={modelId}
@@ -504,10 +566,10 @@ function DefaultModelCard({
                 required
               >
                 <option value="">Select a model…</option>
-                {activeOptions.map((opt) => (
+                {codexModels.map((opt) => (
                   <option key={opt.id} value={opt.id}>{opt.name}</option>
                 ))}
-                {modelId && !activeOptions.some((o) => o.id === modelId) && (
+                {modelId && !codexModels.some((o) => o.id === modelId) && (
                   <option value={modelId}>{modelId}</option>
                 )}
               </select>
@@ -525,13 +587,60 @@ function DefaultModelCard({
           )}
         </label>
 
-        {reasoningOptions.length > 0 && (
+        {provider === 'acp' && selectedAgyGroup?.subModels && selectedAgyGroup.subModels.length > 0 && (
+          <label>
+            Planner model
+            <div className="users-select-wrap">
+              <select
+                value={selectedAgySub?.key ?? ''}
+                disabled={busy}
+                onChange={(e) => {
+                  const sub = selectedAgyGroup.subModels?.find((s) => s.key === e.target.value);
+                  if (!sub) return;
+                  const defaultLevel = sub.levels?.find((l) => l.modelId === sub.defaultModelId) ?? sub.levels?.[0];
+                  setModelId(sub.defaultModelId);
+                  setReasoningId(defaultLevel?.reasoningId ?? '');
+                }}
+              >
+                {selectedAgyGroup.subModels.map((sub) => (
+                  <option key={sub.key} value={sub.key}>{sub.name}</option>
+                ))}
+              </select>
+              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+            </div>
+          </label>
+        )}
+
+        {provider === 'acp' && agyLevelChoices.length > 0 && (
+          <label>
+            Reasoning effort
+            <div className="users-select-wrap">
+              <select
+                value={activeAgyLevelValue}
+                disabled={busy}
+                onChange={(e) => {
+                  const level = agyLevelChoices.find((l) => l.id === e.target.value);
+                  if (!level) return;
+                  setModelId(level.modelId);
+                  setReasoningId(level.reasoningId ?? '');
+                }}
+              >
+                {agyLevelChoices.map((level) => (
+                  <option key={level.id} value={level.id}>{level.label}</option>
+                ))}
+              </select>
+              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+            </div>
+          </label>
+        )}
+
+        {provider === 'codex' && codexReasoningOptions.length > 0 && (
           <label>
             Reasoning effort
             <div className="users-select-wrap">
               <select value={reasoningId} onChange={(e) => setReasoningId(e.target.value)} disabled={busy}>
                 <option value="">Model default</option>
-                {reasoningOptions.map((opt) => (
+                {codexReasoningOptions.map((opt) => (
                   <option key={opt.id} value={opt.id}>{opt.name}</option>
                 ))}
               </select>
@@ -540,13 +649,26 @@ function DefaultModelCard({
           </label>
         )}
 
-        <div className="settings-actions">
-          <button type="submit" className="ui-button work-primary" disabled={busy || !modelId.trim()}>
-            <Check size={14} /> {busy ? 'Saving…' : 'Save default'}
+        <div className="settings-actions default-model-actions">
+          <button
+            type="submit"
+            className="ui-button work-primary"
+            disabled={busy || !modelId.trim() || isSaved}
+            aria-label={isSaved ? 'Default model saved' : 'Save default model'}
+            title={isSaved ? 'Saved' : 'Save default model'}
+          >
+            <Check size={15} aria-hidden="true" />
           </button>
           {defaultModel && (
-            <button type="button" className="ui-button settings-secondary" disabled={busy} onClick={() => void reset()}>
-              <RotateCcw size={14} /> Reset
+            <button
+              type="button"
+              className="ui-button settings-secondary"
+              disabled={busy}
+              aria-label="Reset to CLI default"
+              title="Reset to CLI default"
+              onClick={() => void reset()}
+            >
+              <RotateCcw size={15} aria-hidden="true" />
             </button>
           )}
         </div>

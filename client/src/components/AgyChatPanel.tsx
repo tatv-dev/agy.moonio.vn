@@ -548,9 +548,13 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       }
       const first = queued.current;
       if (first?.id === session.id) {
-        queued.current = null;
-        sending.current = true;
-        publish(first.text, first.attachments, ws);
+        if (pendingSelection.current && pendingSelection.current.provider === chatProvider(session.mode) && session.mode !== 'headless') {
+          ws.send(JSON.stringify({ type: 'prepare' }));
+        } else {
+          queued.current = null;
+          sending.current = true;
+          publish(first.text, first.attachments, ws);
+        }
       } else if (session.mode !== 'headless') {
         ws.send(JSON.stringify({ type: 'prepare' }));
       }
@@ -616,14 +620,17 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
             const pending = pendingSelection.current;
             const sessionProvider = chatProvider(session.mode);
+            let waitingForSelection = false;
             if (pending && pending.provider === sessionProvider) {
               pendingSelection.current = null;
               if (pending.modelId && pending.modelId !== nextModels.currentId && nextModels.options.some(o => o.id === pending.modelId)) {
                 pendingReasoning.current = pending.reasoningId ?? null;
                 setChanging(true);
+                waitingForSelection = true;
                 ws.send(JSON.stringify({ type: 'set_model', modelId: pending.modelId }));
               } else if (pending.reasoningId && pending.reasoningId !== nextModels.reasoning?.currentId && nextModels.reasoning?.options.some(r => r.id === pending.reasoningId)) {
                 setChanging(true);
+                waitingForSelection = true;
                 ws.send(JSON.stringify({ type: 'set_reasoning', reasoningId: pending.reasoningId }));
               }
             } else if (pendingReasoning.current) {
@@ -631,8 +638,15 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               pendingReasoning.current = null;
               if (targetR !== nextModels.reasoning?.currentId && nextModels.reasoning?.options.some(r => r.id === targetR)) {
                 setChanging(true);
+                waitingForSelection = true;
                 ws.send(JSON.stringify({ type: 'set_reasoning', reasoningId: targetR }));
               }
+            }
+            if (!waitingForSelection && queued.current?.id === session.id) {
+              const first = queued.current;
+              queued.current = null;
+              sending.current = true;
+              publish(first.text, first.attachments, ws);
             }
             break;
           }
@@ -641,6 +655,12 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
             pendingReasoning.current = null;
             setModelError(String(p.message ?? 'Model is unavailable.'));
             setChanging(false);
+            if (queued.current?.id === session.id) {
+              const first = queued.current;
+              queued.current = null;
+              sending.current = true;
+              publish(first.text, first.attachments, ws);
+            }
             break;
           case 'execution_mode':
             if (session.mode !== 'local' && (p.mode === 'review' || p.mode === 'turbo')) setExecutionMode(p.mode);
@@ -985,6 +1005,15 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   const effectiveAgyModels = selectedProvider === 'acp' && models ? models : agyCatalog;
   const draftDefaultMatches = !session && defaultModel && defaultModel.provider === selectedProvider;
+  const menuAgyModels = draftDefaultMatches && selectedProvider === 'acp' && effectiveAgyModels
+    ? {
+        ...effectiveAgyModels,
+        currentId: defaultModel.modelId,
+        ...(effectiveAgyModels.reasoning && defaultModel.reasoningId
+          ? { reasoning: { ...effectiveAgyModels.reasoning, currentId: defaultModel.reasoningId } }
+          : {}),
+      }
+    : effectiveAgyModels;
   const activeModelId = draftDefaultMatches
     ? defaultModel.modelId
     : isCodex
@@ -1384,13 +1413,13 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                 {close => (
                   <UnifiedModelMenu
                     selectedProvider={selectedProvider}
-                    agyModels={effectiveAgyModels}
+                    agyModels={menuAgyModels}
                     codexModels={codexCatalog}
                     localModels={localCatalog}
                     activeLocalModelId={localModelId}
                     localCatalogStatus={localCatalogStatus}
-                    activeCodexModelId={isCodex ? (models?.currentId ?? null) : null}
-                    activeCodexReasoningId={isCodex ? (models?.reasoning?.currentId ?? null) : null}
+                    activeCodexModelId={isCodex ? (draftDefaultMatches ? defaultModel.modelId : (models?.currentId ?? null)) : null}
+                    activeCodexReasoningId={isCodex ? (draftDefaultMatches ? (defaultModel.reasoningId ?? null) : (models?.reasoning?.currentId ?? null)) : null}
                     codexConnected={codexConnected}
                     loading={catalogLoading || localLoading || busy}
                     canViewQuota={canViewQuota}

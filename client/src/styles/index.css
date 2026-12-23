@@ -492,6 +492,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .agy-profile-rename { display: flex; gap: 4px; align-items: center; flex: 1; min-width: 0; }
 .agy-profile-rename input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12.5px; }
 .agy-profile-rename .ui-button { inline-size: 32px; min-height: 30px; padding: 3px; flex: none; }
+.default-model-actions .ui-button { inline-size: 34px; min-height: 32px; padding: 0; }
 .explorer-project-row { display: flex; align-items: center; gap: 2px; padding-inline-end: 3px; }
 .explorer-project-entry > svg { flex: none; }
 .explorer-add { color: var(--accent); font-weight: 600; }

@@ -86,7 +86,7 @@ function splitNameAndLevel(name: string): { base: string; level: string | null }
   return { base: name.trim(), level: null };
 }
 
-function buildAgyModelRows(agyModels: AgyModelsState | undefined, selectedProvider: Provider): GroupedModelRow[] {
+export function buildAgyModelRows(agyModels: AgyModelsState | undefined, selectedProvider: Provider): GroupedModelRow[] {
   const options = agyModels?.options ?? [];
   if (!options.length) return [];
 
