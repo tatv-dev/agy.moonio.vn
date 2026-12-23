@@ -104,7 +104,7 @@ export function CodexAccount({ onChange }: { onChange: (state: CodexAccountState
                     title={w.resetsAt ? `Resets at ${new Date(w.resetsAt).toLocaleString()}` : undefined}
                   >
                     {w.label}: {w.remainingPercent}% left
-                    {w.resetsAt ? ` · resets ${new Date(w.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                    {w.resetsAt ? ` · resets ${new Date(w.resetsAt).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}
                   </span>
                 ))}
               </div>

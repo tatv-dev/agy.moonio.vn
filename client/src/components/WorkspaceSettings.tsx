@@ -33,14 +33,55 @@ type AgyProfile = {
   createdAt: number;
 };
 
+type AgyProfileQuotaLimit = {
+  label: string;
+  remaining: string;
+  percent: number | null;
+  resetsAt: string | null;
+};
+
+type AgyProfileQuotaGroup = {
+  name: string;
+  limits: AgyProfileQuotaLimit[];
+};
+
 type AgyProfileQuota = {
   profileId: string;
   profileName: string;
   authState: 'signed_in' | 'signed_out' | 'error' | 'unknown';
   checkedAt: string | null;
   summary: string;
+  groups?: AgyProfileQuotaGroup[];
   error?: string;
 };
+
+const resetDateFormatter = new Intl.DateTimeFormat(undefined, {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+function formatWindowLabel(label: string): string {
+  if (/^weekly limit remaining$/i.test(label)) return 'Weekly';
+  if (/^five hour limit remaining$/i.test(label)) return '5h';
+  return label.replace(/\s+limit remaining$/i, '');
+}
+
+function formatResetFull(iso: string | null): string {
+  if (!iso) return '';
+  const target = Date.parse(iso);
+  if (!Number.isFinite(target)) return '';
+  const diffMs = target - Date.now();
+  const formatted = resetDateFormatter.format(new Date(target));
+  if (diffMs <= 0) return `resets soon (${formatted})`;
+  const mins = Math.round(diffMs / 60_000);
+  if (mins < 60) return `resets in ${mins}m (${formatted})`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return `resets in ${hours}h (${formatted})`;
+  const days = Math.round(hours / 24);
+  return `resets in ${days}d (${formatted})`;
+}
 
 type AgyRouting = {
   fallback: 'user' | 'workspace';
@@ -243,7 +284,7 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
     if (quotaChecking || refreshingAllQuotas) return;
     setQuotaChecking(id); setError('');
     try {
-      const res = await api<{ checkedAt: string | null; summary?: string; authState?: AgyProfileQuota['authState']; text: string }>(
+      const res = await api<{ checkedAt: string | null; summary?: string; authState?: AgyProfileQuota['authState']; groups?: AgyProfileQuotaGroup[]; text: string }>(
         `/api/system/agy-usage?profileId=${encodeURIComponent(id)}&refresh=1`,
         { cache: 'no-store' },
       );
@@ -257,6 +298,7 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
           authState: res.authState ?? 'signed_in',
           checkedAt: res.checkedAt ?? new Date().toISOString(),
           summary: firstLine.slice(0, 160),
+          groups: res.groups,
         },
       }));
     } catch {
@@ -363,16 +405,47 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
               </>
             )}
           </div>
-          {quotaByProfile[p.id] && quotaByProfile[p.id].authState !== 'unknown' && (
-            <div className="agy-profile-quota-row">
-              <small className="agy-profile-quota">{quotaByProfile[p.id].summary}</small>
-              {quotaByProfile[p.id].checkedAt && (
-                <small className="agy-profile-quota-time">
-                  {new Date(quotaByProfile[p.id].checkedAt!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </small>
-              )}
-            </div>
-          )}
+          {(() => {
+            const q = quotaByProfile[p.id];
+            if (!q || q.authState === 'unknown') return null;
+            const timeLabel = q.checkedAt
+              ? `Updated ${new Date(q.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+              : '';
+            if (q.groups && q.groups.length > 0) {
+              return (
+                <div className="agy-profile-quota-list">
+                  {q.groups.flatMap((group) =>
+                    group.limits.map((limit, idx) => {
+                      const tone = limit.percent === null
+                        ? undefined
+                        : limit.percent >= 50
+                          ? 'positive'
+                          : limit.percent >= 20
+                            ? 'warning'
+                            : 'danger';
+                      const resetText = formatResetFull(limit.resetsAt);
+                      return (
+                        <div key={`${group.name}-${limit.label}-${idx}`} className="agy-profile-quota-line">
+                          <span><strong>{group.name}</strong> ({formatWindowLabel(limit.label)})</span>
+                          <span className="settings-actions">
+                            <span className="settings-status" data-tone={tone}>{limit.remaining}</span>
+                            {resetText && <span>{resetText}</span>}
+                          </span>
+                        </div>
+                      );
+                    }),
+                  )}
+                  {timeLabel && <small className="agy-profile-quota-time">{timeLabel}</small>}
+                </div>
+              );
+            }
+            return (
+              <div className="agy-profile-quota-row">
+                <small className="agy-profile-quota">{q.summary}</small>
+                {timeLabel && <small className="agy-profile-quota-time">{timeLabel}</small>}
+              </div>
+            );
+          })()}
         </li>
       ))}
     </ul>
