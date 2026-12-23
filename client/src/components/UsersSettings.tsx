@@ -440,7 +440,8 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
           <ul className="settings-audit-list">
             {users.map((u) => {
               const isSelf = u.id === currentUser.id;
-              const isEditing = editingId === u.id;
+              const canEdit = u.role !== 'admin';
+              const isEditing = canEdit && editingId === u.id;
               const displayPaths = [...new Set([
                 ...u.allowedPaths,
                 ...u.projectIds.map((pid) => projectMap.get(pid)?.root_path).filter((p): p is string => Boolean(p)),
@@ -478,7 +479,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                       </button>
                       {!isEditing && (
                         <>
-                          <button type="button" className="ui-button settings-secondary users-icon-action" aria-label={`Edit ${u.username}`} title={`Edit ${u.username}`} disabled={busy} onClick={() => startEdit(u)}>
+                          <button type="button" className="ui-button settings-secondary users-icon-action" aria-label={`Edit ${u.username}`} title={canEdit ? `Edit ${u.username}` : 'Administrator accounts cannot be edited'} disabled={busy || !canEdit} onClick={() => startEdit(u)}>
                             <Pencil size={15} aria-hidden="true" />
                           </button>
                           <button type="button" className="ui-button settings-danger users-icon-action" aria-label={`Delete ${u.username}`} title={u.role === 'admin' ? 'Administrator accounts cannot be deleted' : `Delete ${u.username}`} disabled={busy || isSelf || u.role === 'admin'} onClick={() => void handleDelete(u)}>
@@ -555,12 +556,12 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                         />
                       )}
 
-                      <div className="settings-actions">
-                        <button type="submit" className="ui-button work-primary" disabled={busy}>
-                          <Check size={14} /> {busy ? 'Saving…' : 'Save changes'}
+                      <div className="users-row-actions">
+                        <button type="submit" className="ui-button work-primary users-icon-action" aria-label={busy ? 'Saving…' : 'Save changes'} title="Save changes" disabled={busy}>
+                          <Check size={16} aria-hidden="true" />
                         </button>
-                        <button type="button" className="ui-button settings-secondary" disabled={busy} onClick={() => setEditingId(null)}>
-                          <X size={14} /> Cancel
+                        <button type="button" className="ui-button settings-secondary users-icon-action" aria-label="Cancel" title="Cancel" disabled={busy} onClick={() => setEditingId(null)}>
+                          <X size={16} aria-hidden="true" />
                         </button>
                       </div>
                     </form>
