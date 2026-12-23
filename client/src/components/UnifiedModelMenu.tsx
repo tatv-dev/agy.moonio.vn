@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Bot, Check, ChevronRight, Cpu, Gauge, RefreshCw, Search, Sparkles, X } from 'lucide-react';
-import { AgyQuota, type AgyQuotaUsage } from './AgyQuota';
+import { AgyQuota, CodexUsage, type AgyQuotaUsage } from './AgyQuota';
 import type { ChatProvider as Provider, LocalCatalogModel } from '../lib/types';
 
 export type ChoiceOption = { id: string; name: string; description?: string };
@@ -581,6 +581,7 @@ export function UnifiedModelMenu({
       {canViewQuota && usageOpen && (
         <div id={usageId} ref={usagePanel} className="composer-usage-popup" role="dialog" aria-label="Usage" tabIndex={-1}>
           <AgyQuota embedded revision={quotaRevision} usage={quotaUsage} onUsage={onQuotaUsage} onClose={closeUsage} projectId={projectId} sessionId={sessionId} />
+          {codexConnected && <CodexUsage />}
         </div>
       )}
     </div>

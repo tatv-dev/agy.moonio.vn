@@ -1,43 +1,16 @@
+import { useCodexQuota } from './useCodexQuota';
 import { useEffect, useState } from 'react';
 import { Bot, ExternalLink, Gauge, LogIn, LogOut, RefreshCw } from 'lucide-react';
 import { api } from '../lib/api';
 
 export type CodexAccountState = { configured: boolean; connected: boolean; account?: { email: string; plan: string | null }; pending?: boolean; device?: { url: string; code: string; expiresAt: number } };
 
-type CodexQuotaWindow = { label: string; usedPercent: number; remainingPercent: number; resetsAt: string | null };
-type CodexQuotaBucket = { id: string; name: string; windows: CodexQuotaWindow[] };
-type CodexQuotaSnapshot = {
-  checkedAt: string;
-  planType: string | null;
-  buckets: CodexQuotaBucket[];
-  credits: { hasCredits: boolean; unlimited: boolean; balance: string | null } | null;
-};
-
 export function CodexAccount({ onChange }: { onChange: (state: CodexAccountState) => void }) {
   const [state, setState] = useState<CodexAccountState>();
-  const [quota, setQuota] = useState<CodexQuotaSnapshot | null>(null);
-  const [quotaLoading, setQuotaLoading] = useState(false);
-  const [quotaError, setQuotaError] = useState('');
+  const { quota, quotaLoading, quotaError, fetchQuota } = useCodexQuota(!!state?.connected);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   function update(next: CodexAccountState) { setState(next); onChange(next); }
-
-  async function fetchQuota(force = false) {
-    if (quotaLoading) return;
-    setQuotaLoading(true);
-    setQuotaError('');
-    try {
-      const res = await api<{ connected: boolean; quota: CodexQuotaSnapshot | null }>(
-        `/api/codex/quota${force ? '?refresh=1' : ''}`,
-        { cache: 'no-store' },
-      );
-      setQuota(res.connected ? res.quota : null);
-    } catch (err) {
-      setQuotaError(err instanceof Error ? err.message : 'Could not read Codex quota.');
-    } finally {
-      setQuotaLoading(false);
-    }
-  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -52,11 +25,6 @@ export function CodexAccount({ onChange }: { onChange: (state: CodexAccountState
     }
     return () => controller.abort();
   }, [busy, state?.pending, state === undefined]);
-
-  useEffect(() => {
-    if (state?.connected) void fetchQuota(false);
-    else setQuota(null);
-  }, [state?.connected]);
 
   async function act(kind: 'login' | 'cancel' | 'logout' | 'refresh') {
     setBusy(true); setError('');

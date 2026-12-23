@@ -658,7 +658,8 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .composer-attachment-thumb { width: 24px; height: 24px; object-fit: cover; border-radius: 4px; flex: none; }
 .composer-attachment-remove { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--muted); cursor: pointer; flex: none; }
 .composer-attachment-remove:hover { background: var(--hover); color: var(--text); }
-.quota-embedded { padding: 8px 10px 10px; gap: 8px; }
+.quota-embedded + .quota-embedded { border-top: 1px solid var(--border); }
+.quota-embedded { grid-template-columns: minmax(0, 1fr); padding: 8px 10px 10px; gap: 8px; }
 .quota-compact-group { display: grid; gap: 6px; }
 .quota-compact-group h3 { font-size: 12px; font-weight: 650; color: var(--text); }
 .quota-compact-group ul { display: grid; gap: 6px; }

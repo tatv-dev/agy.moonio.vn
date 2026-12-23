@@ -1,3 +1,4 @@
+import { useCodexQuota } from './useCodexQuota';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Gauge, RefreshCw, X } from 'lucide-react';
 import { api } from '../lib/api';
@@ -56,6 +57,56 @@ function QuotaRing({ percent }: { percent: number }) {
   );
 }
 
+function QuotaGroups({ groups }: { groups: NonNullable<AgyQuotaUsage['groups']> }) {
+  return groups.map(group => (
+    <div className="quota-compact-group" key={group.name}>
+      <h3>{group.name}</h3>
+      <ul>
+        {group.limits.map((limit, index) => (
+          <li className="quota-compact-row" key={`${limit.label}-${index}`}>
+            <div className="quota-compact-info">
+              <span>{windowLabel(limit.label)}</span>
+              <small>
+                {limit.resetsAt ? `${formatRelativeReset(limit.resetsAt)} · ${formatDate(limit.resetsAt)}` : 'Reset time not reported'}
+              </small>
+            </div>
+            <div className="quota-compact-value">
+              <strong>{limit.remaining} left</strong>
+              {limit.percent !== null && <QuotaRing percent={limit.percent} />}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  ));
+}
+
+export function CodexUsage() {
+  const { quota, quotaLoading, quotaError, fetchQuota } = useCodexQuota(true);
+  const groups = (quota?.buckets ?? []).filter(bucket => bucket.windows.length).map(bucket => ({
+    name: bucket.name,
+    limits: bucket.windows.map(({ label, remainingPercent, resetsAt }) => ({
+      label, remaining: remainingPercent + '%', percent: remainingPercent, resetsAt,
+    })),
+  }));
+  const credits = quota?.credits;
+  return (
+    <section className="quota-body quota-embedded" aria-label="ChatGPT usage" aria-busy={quotaLoading}>
+      <header className="composer-menu-header">
+        <strong>ChatGPT · Codex</strong>
+        <button type="button" className="ui-button quota-refresh" title="Refresh ChatGPT usage" aria-label="Refresh ChatGPT usage" disabled={quotaLoading} data-refreshing={quotaLoading} onClick={() => void fetchQuota(true)}>
+          <RefreshCw size={14} aria-hidden="true" />
+        </button>
+      </header>
+      {quotaError && <p className="chat-error" role="alert">{quotaError}</p>}
+      {!groups.length && !quotaError && <p className="quota-meta" role="status">{quotaLoading ? 'Checking usage…' : 'No quota limits reported'}</p>}
+      <QuotaGroups groups={groups} />
+      {credits && <div className="quota-compact-row">Credits <strong>{credits.unlimited ? 'Unlimited' : credits.balance ?? (credits.hasCredits ? 'Available' : 'None')}</strong></div>}
+      {quota && <div className="quota-meta" role="status">Updated {formatDate(quota.checkedAt)}</div>}
+    </section>
+  );
+}
+
 export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack, projectId, sessionId }: {
   revision: number;
   usage: AgyQuotaUsage | undefined;
@@ -72,7 +123,7 @@ export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack, 
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const refresh = useCallback(async function run(afterTurn = false) {
+  const refresh = useCallback(async function run(afterTurn = false, force = false) {
     if (document.hidden) { if (afterTurn) queued.current = true; return; }
     if (inFlight.current) { if (afterTurn) queued.current = true; return; }
     queued.current = false;
@@ -85,6 +136,7 @@ export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack, 
       const params = new URLSearchParams();
       if (sessionId) params.set('sessionId', sessionId);
       if (projectId) params.set('projectId', projectId);
+      if (force) params.set('refresh', '1');
       const qs = params.toString();
       const data = await api<AgyQuotaUsage>(`/api/system/agy-usage${qs ? `?${qs}` : ''}`, { signal: controller.signal, cache: 'no-store' });
       if (!controller.signal.aborted) onUsage(data);
@@ -138,9 +190,9 @@ export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack, 
               <ArrowLeft size={15} />
             </button>
           )}
-          <strong>Usage{usage?.profileName ? ` · ${usage.profileName}` : ''}</strong>
+          <strong>Antigravity{usage?.profileName ? ` · ${usage.profileName}` : ''}</strong>
           <div className="quota-actions">
-            <button type="button" className="ui-button quota-refresh" title="Refresh usage" aria-label="Refresh usage" disabled={loading} data-refreshing={loading} onClick={() => void refresh()}>
+            <button type="button" className="ui-button quota-refresh" title="Refresh Antigravity usage" aria-label="Refresh Antigravity usage" disabled={loading} data-refreshing={loading} onClick={() => void refresh(false, true)}>
               <RefreshCw size={14} aria-hidden="true" />
             </button>
             <button type="button" className="ui-button" title="Close" aria-label="Close" onClick={onClose}>
@@ -150,27 +202,7 @@ export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack, 
         </header>
         {error && <p className="chat-error" role="alert">{error}</p>}
         {!usage && !error && <p className="quota-meta" role="status">{loading ? 'Checking usage…' : 'Waiting to check usage'}</p>}
-        {groups.map(group => (
-          <div className="quota-compact-group" key={group.name}>
-            <h3>{group.name}</h3>
-            <ul>
-              {group.limits.map((limit, index) => (
-                <li className="quota-compact-row" key={`${limit.label}-${index}`}>
-                  <div className="quota-compact-info">
-                    <span>{windowLabel(limit.label)}</span>
-                    <small title={limit.resetsAt ? formatDate(limit.resetsAt) : undefined}>
-                      {limit.resetsAt ? formatRelativeReset(limit.resetsAt) : 'Reset time not reported'}
-                    </small>
-                  </div>
-                  <div className="quota-compact-value">
-                    <strong>{limit.remaining} left</strong>
-                    {limit.percent !== null && <QuotaRing percent={limit.percent} />}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
+        <QuotaGroups groups={groups} />
         {usage && (!groups.length || usage.hasOtherLines) && (
           <details className="quota-raw" open={!groups.length}><summary>CLI output</summary><pre tabIndex={0}>{usage.text}</pre></details>
         )}
@@ -182,7 +214,7 @@ export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack, 
     <header className="quota-heading">
       <div><h2><Gauge size={17} aria-hidden="true" /> Usage limits</h2><p>Google account connected to AGY CLI on this VPS. Models in a group can share a limit.</p></div>
       <div className="quota-actions">
-        <button type="button" className="ui-button quota-refresh" title="Refresh quota" aria-label="Refresh quota" disabled={loading} data-refreshing={loading} onClick={() => void refresh()}><RefreshCw size={16} aria-hidden="true" /></button>
+        <button type="button" className="ui-button quota-refresh" title="Refresh quota" aria-label="Refresh quota" disabled={loading} data-refreshing={loading} onClick={() => void refresh(false, true)}><RefreshCw size={16} aria-hidden="true" /></button>
         <button type="button" className="ui-button" title="Close quota" aria-label="Close quota" onClick={onClose}><X size={16} /></button>
       </div>
     </header>
