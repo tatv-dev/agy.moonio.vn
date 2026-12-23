@@ -3,6 +3,10 @@ import { useEffect, useState } from 'react';
 import { Bot, ExternalLink, Gauge, LogIn, LogOut, RefreshCw } from 'lucide-react';
 import { api } from '../lib/api';
 
+const resetFormatter = new Intl.DateTimeFormat('en-GB', {
+  weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+
 export type CodexAccountState = { configured: boolean; connected: boolean; account?: { email: string; plan: string | null }; pending?: boolean; device?: { url: string; code: string; expiresAt: number } };
 
 export function CodexAccount({ onChange }: { onChange: (state: CodexAccountState) => void }) {
@@ -72,7 +76,7 @@ export function CodexAccount({ onChange }: { onChange: (state: CodexAccountState
                     title={w.resetsAt ? `Resets at ${new Date(w.resetsAt).toLocaleString()}` : undefined}
                   >
                     {w.label}: {w.remainingPercent}% left
-                    {w.resetsAt ? ` · resets ${new Date(w.resetsAt).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}
+                    {w.resetsAt && <><br />Resets <time dateTime={w.resetsAt}>{resetFormatter.format(new Date(w.resetsAt))}</time></>}
                   </span>
                 ))}
               </div>
