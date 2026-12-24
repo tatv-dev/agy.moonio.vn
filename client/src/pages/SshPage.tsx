@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, LogOut, Moon, Server, Sun, X } from 'lucide-react';
+import { Home, LogOut, Moon, Server, Sun, X } from 'lucide-react';
 import { SshHomeView } from '../components/ssh/SshHomeView';
 import { SshServerDetailView } from '../components/ssh/SshServerDetailView';
 import type { SshServer } from '../components/ssh/types';
@@ -102,8 +102,8 @@ export function SshPage({ user, theme, onToggleTheme, onLogout }: SshPageProps) 
         </div>
 
         <div className="ssh-top-actions">
-          <a href="/" className="ui-button settings-secondary ssh-icon-btn" title="Back to Workspace" aria-label="Back to Workspace">
-            <ArrowLeft size={15} />
+          <a href="/" className="ui-button settings-secondary ssh-icon-btn" title="Home" aria-label="Home">
+            <Home size={15} />
           </a>
           <button type="button" className="ui-button theme-button" aria-label="Toggle theme" title="Toggle theme" onClick={onToggleTheme}>
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
