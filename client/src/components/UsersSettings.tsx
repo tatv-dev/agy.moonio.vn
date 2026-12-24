@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import { Check, ChevronDown, Eye, EyeOff, FolderLock, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Check, ChevronDown, Eye, EyeOff, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import type { AuthUser, Project } from '../lib/types';
 
@@ -22,7 +22,7 @@ interface AgyProfileOption {
 }
 
 interface UsersResponse {
-  codexOwnerRestricted: boolean;
+  codexUserIds: string[];
   codexOwner: string | null;
   users: ManagedUser[];
 }
@@ -164,7 +164,7 @@ function AllowedPathsEditor({
 export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser; projects: Project[] }) {
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [agyProfiles, setAgyProfiles] = useState<AgyProfileOption[]>([]);
-  const [codexOwnerRestricted, setCodexOwnerRestricted] = useState(false);
+  const [codexUserIds, setCodexUserIds] = useState<string[]>([]);
   const [codexOwner, setCodexOwner] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -197,7 +197,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
         api<{ profiles: AgyProfileOption[] }>('/api/agy/profiles', { cache: 'no-store' }).catch(() => ({ profiles: [] })),
       ]);
       setUsers(data.users);
-      setCodexOwnerRestricted(data.codexOwnerRestricted);
+      setCodexUserIds(data.codexUserIds ?? []);
       setCodexOwner(data.codexOwner);
       setAgyProfiles(profRes.profiles);
     } catch (err) {
@@ -338,15 +338,6 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
 
   return (
     <>
-      {codexOwnerRestricted && (
-        <section className="settings-card">
-          <header className="settings-card-heading"><FolderLock size={16} /><h3>Codex owner scope</h3></header>
-          <p>
-            Only <code>{codexOwner}</code> can manage ChatGPT sign-ins and grant trusted users access to individual Codex profiles in Accounts.
-          </p>
-        </section>
-      )}
-
       <section className="settings-card" aria-labelledby="users-heading">
         <div className="settings-card-toolbar">
           <header className="settings-card-heading"><Users size={17} /><h3 id="users-heading">Workspace accounts</h3></header>
@@ -356,7 +347,6 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
             </button>
           )}
         </div>
-        <p>Scoped users can only view and operate inside the project folder paths assigned to them.</p>
 
         {error && <p className="chat-error" role="alert">{error}</p>}
         {notice && <p className="settings-positive" role="status">{notice}</p>}
@@ -455,11 +445,11 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                         <span className="settings-status" data-tone={u.role === 'admin' ? 'positive' : undefined}>
                           {u.role === 'admin' ? 'Admin' : 'Scoped user'}
                         </span>
-                        {u.agyProfileId && (
-                          <span className="settings-status">
-                            AGY: {agyProfiles.find((p) => p.id === u.agyProfileId)?.name ?? u.agyProfileId}
-                          </span>
-                        )}
+                        {u.isActive && <>
+                          <span className="settings-status" title={agyProfiles.find(p => p.id === u.agyProfileId)?.name ?? 'Workspace default'}>AGY</span>
+                          {((u.role === 'admin' && u.username === codexOwner) || codexUserIds.includes(u.id)) && <span className="settings-status">Codex</span>}
+                          <span className="settings-status">Local</span>
+                        </>}
                         {!u.isActive && <span className="settings-status" data-tone="warning">Disabled</span>}
                       </div>
                     </div>
@@ -470,12 +460,11 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                         role="switch"
                         aria-checked={u.isActive}
                         aria-label={`Active account: ${u.username}`}
-                        title={isSelf ? 'You cannot deactivate your own account' : undefined}
+                        title={isSelf ? 'You cannot deactivate your own account' : u.isActive ? 'Disable account' : 'Enable account'}
                         disabled={busy || isSelf}
                         onClick={() => void handleToggleActive(u)}
                       >
                         <span className="users-active-switch-track" aria-hidden="true" />
-                        Active
                       </button>
                       {!isEditing && (
                         <>

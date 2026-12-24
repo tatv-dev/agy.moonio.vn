@@ -285,7 +285,9 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       }>;
     return {
       codexOwnerRestricted: Boolean(config.codex.owner),
-      codexOwner: config.codex.owner || null,
+      codexUserIds: config.codex.bin && config.codex.owner
+        ? getDb().prepare('SELECT DISTINCT user_id FROM codex_grants').pluck().all() : [],
+      codexOwner: config.codex.bin ? config.codex.owner || null : null,
       users: rows.map((u) => ({
         id: u.id,
         username: u.username,
