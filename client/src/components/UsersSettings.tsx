@@ -539,7 +539,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                       )}
 
                       <div className="users-row-actions">
-                        <button type="submit" className="ui-button work-primary users-icon-action" aria-label={busy ? 'Saving…' : 'Save changes'} title="Save changes" disabled={busy}>
+                        <button type="submit" className="ui-button settings-save users-icon-action" aria-label={busy ? 'Saving…' : 'Save changes'} title="Save changes" disabled={busy}>
                           <Check size={16} aria-hidden="true" />
                         </button>
                         <button type="button" className="ui-button settings-secondary users-icon-action" aria-label="Cancel" title="Cancel" disabled={busy} onClick={() => setEditingId(null)}>

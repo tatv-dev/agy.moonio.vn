@@ -65,7 +65,7 @@ export function PasswordForm({ user, reset = false, onCancel }: {
         {error && <p className="chat-error" role="alert">{error}</p>}
         {saved && <p className="settings-positive" role="status">Password updated. Other workspace sessions were signed out.</p>}
         <div className="settings-actions password-actions">
-          <button type="submit" className="ui-button work-primary settings-icon-btn" aria-label="Update password" title="Update password" disabled={busy}><Check size={16} /></button>
+          <button type="submit" className="ui-button settings-save settings-icon-btn" aria-label="Update password" title="Update password" disabled={busy}><Check size={16} /></button>
           <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="Cancel" title="Cancel" disabled={busy} onClick={onCancel}><X size={16} /></button>
         </div>
   </form>;

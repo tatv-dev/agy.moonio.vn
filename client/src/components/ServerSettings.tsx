@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Database, FolderCheck, FolderLock, RefreshCw, Save, Server, Trash2, Users, Wrench } from 'lucide-react';
+import { ChevronDown, Database, FolderCheck, FolderLock, RefreshCw, Check, Server, Trash2, Users, Wrench } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AllowedRoot } from '../lib/types';
 
@@ -397,8 +397,8 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
           </div>
 
           <div className="settings-actions">
-            <button type="button" className="ui-button work-primary settings-icon-btn" title="Save CLI accounts" aria-label="Save CLI accounts" aria-busy={savingIdentities} disabled={!identities.canSwitchUser || savingIdentities || syncingProfile} onClick={() => void saveIdentities()}>
-              <Save size={15} aria-hidden="true" />
+            <button type="button" className="ui-button settings-save settings-icon-btn" title="Save CLI accounts" aria-label="Save CLI accounts" aria-busy={savingIdentities} disabled={!identities.canSwitchUser || savingIdentities || syncingProfile} onClick={() => void saveIdentities()}>
+              <Check size={16} aria-hidden="true" />
             </button>
           </div>
 
@@ -417,7 +417,7 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
 
           <div className="settings-divider">
             <header className="settings-card-heading"><FolderCheck size={16} /><h4>Directory access check</h4></header>
-            <p>Verify effective Read / Write / Execute permissions on projects, allowed roots, and the Codex profile.</p>
+            <p>Checks directory permissions only. Execute means directory traversal, not a Codex sandbox launch.</p>
             <div className="settings-access-bar">
               <label className="settings-access-field">
                 User

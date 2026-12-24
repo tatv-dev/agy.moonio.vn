@@ -388,7 +388,7 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
                   autoFocus
                   aria-label={`New name for ${p.name}`}
                 />
-                <button type="submit" className="ui-button settings-secondary" disabled={busy || !editingProfileName.trim()} aria-label="Save profile name" title="Save">
+                <button type="submit" className="ui-button settings-save settings-icon-btn" disabled={busy || !editingProfileName.trim()} aria-label="Save profile name" title="Save">
                   <Check size={15} aria-hidden="true" />
                 </button>
                 <button type="button" className="ui-button settings-secondary" disabled={busy} aria-label="Cancel rename" title="Cancel" onClick={() => { setEditingProfileId(null); setEditingProfileName(''); }}>
@@ -592,7 +592,7 @@ function DefaultModelCard({
           <div className="settings-actions default-model-actions">
             <button
               type="button" onClick={() => void save()}
-              className="ui-button work-primary"
+              className="ui-button settings-save settings-icon-btn"
               disabled={busy || !modelId.trim() || isSaved}
               aria-label={isSaved ? 'Default model saved' : 'Save default model'}
               title={isSaved ? 'Saved' : 'Save default model'}

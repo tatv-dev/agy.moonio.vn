@@ -172,7 +172,7 @@ function ProfileCard({ refreshAll, profile, canManage, directory, saving, patch,
       e.preventDefault(); if (!saving && draft.trim() && await patch({ name: draft.trim() })) setDraft(undefined);
     }}>
       <label className="settings-access-field settings-form">Profile name<input required maxLength={64} value={draft} disabled={saving} onChange={e => setDraft(e.target.value)} /></label>
-      <button className={iconButton} title="Save name" aria-label="Save name" disabled={saving || !draft.trim()}><Check size={15} /></button>
+      <button className={`${iconButton} settings-save`} title="Save name" aria-label="Save name" disabled={saving || !draft.trim()}><Check size={15} /></button>
       <button type="button" className={iconButton} title="Cancel rename" aria-label="Cancel rename" onClick={() => setDraft(undefined)}><X size={15} /></button>
     </form>}
     {canManage && access && users && <fieldset className="settings-inline-confirm" disabled={saving}>
@@ -185,7 +185,7 @@ function ProfileCard({ refreshAll, profile, canManage, directory, saving, patch,
         {u.username}{!u.isActive && ' (inactive)'}
       </label>)}
       <div className="settings-actions">
-        <button type="button" className={iconButton} title="Save access" aria-label="Save access" onClick={async () => { if (await patch({ userIds: access })) setAccess(undefined); }}><Check size={15} /></button>
+        <button type="button" className={`${iconButton} settings-save`} title="Save access" aria-label="Save access" onClick={async () => { if (await patch({ userIds: access })) setAccess(undefined); }}><Check size={15} /></button>
         <button type="button" className={iconButton} title="Cancel access changes" aria-label="Cancel access changes" onClick={() => setAccess(undefined)}><X size={15} /></button>
       </div>
     </fieldset>}

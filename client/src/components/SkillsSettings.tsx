@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Check, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 
 export interface WorkspaceSkill {
@@ -208,7 +208,8 @@ export function SkillsSettings({ onChanged }: { onChanged?: () => void }) {
             />
           </label>
           <div className="settings-actions">
-            <button type="submit" className="ui-button work-primary" disabled={busy}>
+            <button type="submit" className="ui-button settings-save" disabled={busy}>
+              <Check size={16} aria-hidden="true" />
               {busy ? 'Saving…' : editingId ? 'Update skill' : 'Create skill'}
             </button>
             <button type="button" className="ui-button settings-secondary" disabled={busy} onClick={closeForm}>
