@@ -6,6 +6,7 @@ import { WorkspacePage } from './pages/WorkspacePage';
 
 const SshPage = lazy(() => import('./pages/SshPage').then((m) => ({ default: m.SshPage })));
 const DbPage = lazy(() => import('./pages/DbPage').then((m) => ({ default: m.DbPage })));
+const RestPage = lazy(() => import('./pages/RestPage').then((m) => ({ default: m.RestPage })));
 
 export function App() {
   const [loading, setLoading] = useState(true);
@@ -25,11 +26,18 @@ export function App() {
     const path = window.location.pathname;
     const isSshRoute = path === '/ssh' || path.startsWith('/ssh/');
     const isDbRoute = path === '/db' || path.startsWith('/db/');
+    const isRestRoute = path === '/rest' || path.startsWith('/rest/');
     document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute(
       'href',
-      isSshRoute ? '/favicon-ssh.svg' : isDbRoute ? '/favicon-db.svg' : '/favicon.svg',
+      isSshRoute ? '/favicon-ssh.svg' : isDbRoute ? '/favicon-db.svg' : isRestRoute ? '/favicon-rest.svg' : '/favicon.svg',
     );
-    document.title = isSshRoute ? 'SSH · AGY Control' : isDbRoute ? 'DB · AGY Control' : 'AGY Control';
+    document.title = isSshRoute
+      ? 'SSH · AGY Control'
+      : isDbRoute
+        ? 'DB · AGY Control'
+        : isRestRoute
+          ? 'API Client · AGY Control'
+          : 'AGY Control';
   }, []);
 
   useEffect(() => {
@@ -112,6 +120,29 @@ export function App() {
         }
       >
         <DbPage
+          user={user}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onLogout={handleLogout}
+        />
+      </Suspense>
+    );
+  }
+
+  const isRestRoute = window.location.pathname === '/rest' || window.location.pathname.startsWith('/rest/');
+  if (isRestRoute) {
+    return (
+      <Suspense
+        fallback={
+          <div
+            className="h-screen flex items-center justify-center text-xs font-mono"
+            style={{ backgroundColor: 'var(--bg)', color: 'var(--muted)' }}
+          >
+            Loading API Client…
+          </div>
+        }
+      >
+        <RestPage
           user={user}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}

@@ -247,6 +247,53 @@ function runMigrations(db: Database.Database): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_db_connections_user ON db_connections(user_id);
+
+    CREATE TABLE IF NOT EXISTS rest_collections (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      color_token TEXT NOT NULL DEFAULT 'c7',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_rest_collections_user ON rest_collections(user_id);
+
+    CREATE TABLE IF NOT EXISTS rest_requests (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      collection_id TEXT,
+      name TEXT NOT NULL,
+      method TEXT NOT NULL DEFAULT 'GET',
+      url TEXT NOT NULL DEFAULT '',
+      params_json TEXT NOT NULL DEFAULT '[]',
+      headers_json TEXT NOT NULL DEFAULT '[]',
+      auth_json TEXT NOT NULL DEFAULT '{"type":"none"}',
+      body_type TEXT NOT NULL DEFAULT 'none',
+      body_content TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (collection_id) REFERENCES rest_collections(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_rest_requests_user ON rest_requests(user_id);
+
+    CREATE TABLE IF NOT EXISTS rest_history (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      method TEXT NOT NULL,
+      url TEXT NOT NULL,
+      status INTEGER,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      request_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_rest_history_user_created ON rest_history(user_id, created_at DESC);
   `);
 
   // Keep the original account key and CODEX_HOME so existing threads still resume.

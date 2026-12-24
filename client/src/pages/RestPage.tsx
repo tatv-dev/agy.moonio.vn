@@ -1,0 +1,538 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Copy,
+  Folder,
+  FolderPlus,
+  Home,
+  LogOut,
+  Moon,
+  Plus,
+  Sun,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { RestRequestEditor } from '../components/rest/RestRequestEditor';
+import type {
+  RestCollection,
+  RestHistoryItem,
+  RestOpenTab,
+  RestRequest,
+  RestResponse,
+} from '../components/rest/types';
+import { api } from '../lib/api';
+import type { AuthUser } from '../lib/types';
+
+interface RestPageProps {
+  user: AuthUser;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
+  onLogout: () => void;
+}
+
+function makeBlankTab(): RestOpenTab {
+  return {
+    tabId: `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    savedId: null,
+    collectionId: null,
+    name: 'Untitled Request',
+    method: 'GET',
+    url: '',
+    params: [],
+    headers: [],
+    auth: { type: 'none' },
+    bodyType: 'none',
+    bodyContent: '',
+    dirty: false,
+    sending: false,
+    error: '',
+    response: null,
+  };
+}
+
+export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps) {
+  const [collections, setCollections] = useState<RestCollection[]>([]);
+  const [requests, setRequests] = useState<RestRequest[]>([]);
+  const [history, setHistory] = useState<RestHistoryItem[]>([]);
+  const [sidebarMode, setSidebarMode] = useState<'collections' | 'history'>('collections');
+  const [filterText, setFilterText] = useState('');
+  const [collapsedCols, setCollapsedCols] = useState<Record<string, boolean>>({});
+
+  const [tabs, setTabs] = useState<RestOpenTab[]>(() => [makeBlankTab()]);
+  const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].tabId);
+
+  const [saveModalTabId, setSaveModalTabId] = useState<string | null>(null);
+  const [saveName, setSaveName] = useState('');
+  const [saveColId, setSaveColId] = useState<string>('');
+
+  const loadWorkspace = useCallback(async () => {
+    const res = await api<{
+      collections: RestCollection[];
+      requests: RestRequest[];
+      history: RestHistoryItem[];
+    }>('/api/rest/workspace', { cache: 'no-store' });
+    setCollections(res.collections);
+    setRequests(res.requests);
+    setHistory(res.history);
+  }, []);
+
+  useEffect(() => {
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
+  const activeTab = tabs.find((t) => t.tabId === activeTabId) ?? tabs[0];
+
+  useEffect(() => {
+    document.title = activeTab ? `${activeTab.name} · API` : 'API Client · AGY Control';
+  }, [activeTab]);
+
+  function updateTab(tabId: string, patch: Partial<RestOpenTab>) {
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.tabId === tabId
+          ? {
+              ...t,
+              ...patch,
+              dirty:
+                patch.dirty !== undefined
+                  ? patch.dirty
+                  : patch.sending !== undefined || patch.response !== undefined || patch.error !== undefined
+                    ? t.dirty
+                    : true,
+            }
+          : t,
+      ),
+    );
+  }
+
+  function openNewTab() {
+    const blank = makeBlankTab();
+    setTabs((prev) => [...prev, blank]);
+    setActiveTabId(blank.tabId);
+  }
+
+  function openSavedRequest(req: RestRequest) {
+    const existing = tabs.find((t) => t.savedId === req.id);
+    if (existing) {
+      setActiveTabId(existing.tabId);
+      return;
+    }
+    const next: RestOpenTab = {
+      tabId: `req-${req.id}`,
+      savedId: req.id,
+      collectionId: req.collectionId,
+      name: req.name,
+      method: req.method,
+      url: req.url,
+      params: req.params,
+      headers: req.headers,
+      auth: req.auth,
+      bodyType: req.bodyType,
+      bodyContent: req.bodyContent,
+      dirty: false,
+      sending: false,
+      error: '',
+      response: null,
+    };
+    setTabs((prev) => [...prev, next]);
+    setActiveTabId(next.tabId);
+  }
+
+  function openHistoryItem(item: RestHistoryItem) {
+    const next: RestOpenTab = {
+      tabId: `hist-${Date.now().toString(36)}`,
+      savedId: null,
+      collectionId: null,
+      name: item.url.replace(/^https?:\/\//i, '').slice(0, 32) || 'History Request',
+      method: item.request.method,
+      url: item.request.url,
+      params: item.request.params,
+      headers: item.request.headers,
+      auth: item.request.auth,
+      bodyType: item.request.bodyType,
+      bodyContent: item.request.bodyContent,
+      dirty: true,
+      sending: false,
+      error: '',
+      response: null,
+    };
+    setTabs((prev) => [...prev, next]);
+    setActiveTabId(next.tabId);
+  }
+
+  function closeTab(tabId: string) {
+    setTabs((prev) => {
+      if (prev.length <= 1) {
+        const blank = makeBlankTab();
+        setActiveTabId(blank.tabId);
+        return [blank];
+      }
+      const idx = prev.findIndex((t) => t.tabId === tabId);
+      const next = prev.filter((t) => t.tabId !== tabId);
+      if (activeTabId === tabId) {
+        const fallback = next[idx] ?? next[idx - 1];
+        setActiveTabId(fallback.tabId);
+      }
+      return next;
+    });
+  }
+
+  async function sendTab(tabId: string) {
+    const tab = tabs.find((t) => t.tabId === tabId);
+    if (!tab || !tab.url.trim() || tab.sending) return;
+    updateTab(tabId, { sending: true, error: '' });
+    try {
+      const res = await api<RestResponse>('/api/rest/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          method: tab.method,
+          url: tab.url,
+          params: tab.params,
+          headers: tab.headers,
+          auth: tab.auth,
+          bodyType: tab.bodyType,
+          bodyContent: tab.bodyContent,
+        }),
+      });
+      updateTab(tabId, { sending: false, response: res });
+      if (res.historyItem) {
+        setHistory((prev) => [res.historyItem!, ...prev].slice(0, 50));
+      }
+    } catch (err) {
+      updateTab(tabId, {
+        sending: false,
+        error: err instanceof Error ? err.message : 'Request failed',
+      });
+    }
+  }
+
+  async function handleSaveTab(tabId: string) {
+    const tab = tabs.find((t) => t.tabId === tabId);
+    if (!tab) return;
+    if (!tab.savedId) {
+      setSaveModalTabId(tabId);
+      setSaveName(tab.name === 'Untitled Request' && tab.url ? tab.url.replace(/^https?:\/\//i, '').slice(0, 40) : tab.name);
+      setSaveColId(tab.collectionId ?? '');
+      return;
+    }
+    const res = await api<{ request: RestRequest }>(`/api/rest/requests/${encodeURIComponent(tab.savedId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        collectionId: tab.collectionId,
+        name: tab.name,
+        method: tab.method,
+        url: tab.url,
+        params: tab.params,
+        headers: tab.headers,
+        auth: tab.auth,
+        bodyType: tab.bodyType,
+        bodyContent: tab.bodyContent,
+      }),
+    });
+    updateTab(tabId, { dirty: false, name: res.request.name });
+    await loadWorkspace();
+  }
+
+  async function confirmSaveModal() {
+    if (!saveModalTabId || !saveName.trim()) return;
+    const tab = tabs.find((t) => t.tabId === saveModalTabId);
+    if (!tab) return;
+    const res = await api<{ request: RestRequest }>('/api/rest/requests', {
+      method: 'POST',
+      body: JSON.stringify({
+        collectionId: saveColId || null,
+        name: saveName.trim(),
+        method: tab.method,
+        url: tab.url,
+        params: tab.params,
+        headers: tab.headers,
+        auth: tab.auth,
+        bodyType: tab.bodyType,
+        bodyContent: tab.bodyContent,
+      }),
+    });
+    updateTab(saveModalTabId, {
+      savedId: res.request.id,
+      collectionId: res.request.collectionId,
+      name: res.request.name,
+      dirty: false,
+    });
+    setSaveModalTabId(null);
+    await loadWorkspace();
+  }
+
+  async function createCollection() {
+    const name = window.prompt('Collection name:');
+    if (!name?.trim()) return;
+    await api('/api/rest/collections', {
+      method: 'POST',
+      body: JSON.stringify({ name: name.trim(), colorToken: 'c7' }),
+    });
+    await loadWorkspace();
+  }
+
+  async function deleteCollection(col: RestCollection) {
+    if (!window.confirm(`Delete collection "${col.name}"? Requests inside will become uncategorized.`)) return;
+    await api(`/api/rest/collections/${encodeURIComponent(col.id)}`, { method: 'DELETE' });
+    await loadWorkspace();
+  }
+
+  async function duplicateRequest(req: RestRequest) {
+    await api(`/api/rest/requests/${encodeURIComponent(req.id)}/duplicate`, { method: 'POST' });
+    await loadWorkspace();
+  }
+
+  async function deleteRequest(req: RestRequest) {
+    if (!window.confirm(`Delete request "${req.name}"?`)) return;
+    await api(`/api/rest/requests/${encodeURIComponent(req.id)}`, { method: 'DELETE' });
+    await loadWorkspace();
+  }
+
+  async function clearAllHistory() {
+    await api('/api/rest/history', { method: 'DELETE' });
+    setHistory([]);
+  }
+
+  const term = filterText.trim().toLowerCase();
+  const filteredRequests = requests.filter(
+    (r) => !term || r.name.toLowerCase().includes(term) || r.url.toLowerCase().includes(term) || r.method.toLowerCase().includes(term),
+  );
+  const filteredHistory = history.filter(
+    (h) => !term || h.url.toLowerCase().includes(term) || h.method.toLowerCase().includes(term),
+  );
+  const uncategorized = filteredRequests.filter((r) => !r.collectionId || !collections.some((c) => c.id === r.collectionId));
+
+  return (
+    <div className="ssh-app">
+      <header className="ssh-tabstrip">
+        <div className="ssh-tabs-scroll" role="tablist" aria-label="API requests">
+          {tabs.map((tab) => {
+            const isActive = tab.tabId === activeTabId;
+            return (
+              <div key={tab.tabId} className="ssh-top-tab-wrap" data-active={isActive}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className="ssh-top-tab"
+                  data-active={isActive}
+                  onClick={() => setActiveTabId(tab.tabId)}
+                >
+                  <span className="rest-method-pill" data-method={tab.method}>{tab.method}</span>
+                  <span>{tab.name}{tab.dirty ? ' *' : ''}</span>
+                </button>
+                <button type="button" className="ssh-subtab-close" aria-label={`Close ${tab.name}`} onClick={() => closeTab(tab.tabId)}>
+                  <X size={12} />
+                </button>
+              </div>
+            );
+          })}
+          <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={openNewTab} title="New request tab" aria-label="New request tab">
+            <Plus size={14} />
+          </button>
+        </div>
+
+        <div className="ssh-top-actions">
+          <a href="/" className="ui-button settings-secondary ssh-icon-btn" title="Home" aria-label="Home">
+            <Home size={15} />
+          </a>
+          <button type="button" className="ui-button theme-button" aria-label="Toggle theme" title="Toggle theme" onClick={onToggleTheme}>
+            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+          <button type="button" className="ui-button" aria-label={`Sign out ${user.username}`} title="Sign out" onClick={onLogout}>
+            <LogOut size={16} />
+          </button>
+        </div>
+      </header>
+
+      <main className="rest-workbench">
+        <aside className="rest-sidebar">
+          <div className="rest-sidebar-modes">
+            <button
+              type="button"
+              className="ssh-conn-btn"
+              data-active={sidebarMode === 'collections'}
+              onClick={() => setSidebarMode('collections')}
+            >
+              <Folder size={13} /> Collections
+            </button>
+            <button
+              type="button"
+              className="ssh-conn-btn"
+              data-active={sidebarMode === 'history'}
+              onClick={() => setSidebarMode('history')}
+            >
+              <Clock size={13} /> History
+            </button>
+          </div>
+
+          <div className="rest-sidebar-tools">
+            <input
+              type="search"
+              placeholder="Filter…"
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+            />
+            {sidebarMode === 'collections' ? (
+              <>
+                <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => void createCollection()} title="New collection" aria-label="New collection">
+                  <FolderPlus size={14} />
+                </button>
+                <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={openNewTab} title="New request" aria-label="New request">
+                  <Plus size={14} />
+                </button>
+              </>
+            ) : (
+              <button type="button" className="ui-button settings-danger ssh-icon-btn" onClick={() => void clearAllHistory()} title="Clear history" aria-label="Clear history">
+                <Trash2 size={14} />
+              </button>
+            )}
+          </div>
+
+          <div className="rest-sidebar-list">
+            {sidebarMode === 'collections' ? (
+              <>
+                {collections.map((col) => {
+                  const colReqs = filteredRequests.filter((r) => r.collectionId === col.id);
+                  const collapsed = Boolean(collapsedCols[col.id]);
+                  return (
+                    <div key={col.id} className="rest-col-group">
+                      <div className="rest-col-header">
+                        <button
+                          type="button"
+                          className="rest-col-toggle"
+                          onClick={() => setCollapsedCols((prev) => ({ ...prev, [col.id]: !collapsed }))}
+                        >
+                          {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                          <Folder size={13} />
+                          <span>{col.name}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="ssh-subtab-close"
+                          onClick={() => void deleteCollection(col)}
+                          title="Delete collection"
+                          aria-label={`Delete ${col.name}`}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                      {!collapsed && (
+                        <div className="rest-col-items">
+                          {colReqs.map((r) => (
+                            <div key={r.id} className="rest-req-row" data-active={activeTab?.savedId === r.id}>
+                              <button type="button" className="rest-req-btn" onClick={() => openSavedRequest(r)} title={r.url}>
+                                <span className="rest-method-pill" data-method={r.method}>{r.method}</span>
+                                <span className="rest-req-name">{r.name}</span>
+                              </button>
+                              <button type="button" className="ssh-subtab-close" onClick={() => void duplicateRequest(r)} title="Duplicate">
+                                <Copy size={11} />
+                              </button>
+                              <button type="button" className="ssh-subtab-close" onClick={() => void deleteRequest(r)} title="Delete">
+                                <Trash2 size={11} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {uncategorized.map((r) => (
+                  <div key={r.id} className="rest-req-row" data-active={activeTab?.savedId === r.id}>
+                    <button type="button" className="rest-req-btn" onClick={() => openSavedRequest(r)} title={r.url}>
+                      <span className="rest-method-pill" data-method={r.method}>{r.method}</span>
+                      <span className="rest-req-name">{r.name}</span>
+                    </button>
+                    <button type="button" className="ssh-subtab-close" onClick={() => void duplicateRequest(r)} title="Duplicate">
+                      <Copy size={11} />
+                    </button>
+                    <button type="button" className="ssh-subtab-close" onClick={() => void deleteRequest(r)} title="Delete">
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                ))}
+
+                {collections.length === 0 && filteredRequests.length === 0 && (
+                  <p className="db-sidebar-empty">No saved requests yet.</p>
+                )}
+              </>
+            ) : filteredHistory.length === 0 ? (
+              <p className="db-sidebar-empty">No history yet.</p>
+            ) : (
+              filteredHistory.map((h) => (
+                <button key={h.id} type="button" className="rest-hist-item" onClick={() => openHistoryItem(h)} title={h.url}>
+                  <span className="rest-method-pill" data-method={h.method}>{h.method}</span>
+                  <span className="rest-req-name">{h.url}</span>
+                  {h.status != null && <small>{h.status}</small>}
+                </button>
+              ))
+            )}
+          </div>
+        </aside>
+
+        <div className="rest-main">
+          {tabs.map((tab) => (
+            <RestRequestEditor
+              key={tab.tabId}
+              tab={tab}
+              active={tab.tabId === activeTabId}
+              onChange={(patch) => updateTab(tab.tabId, patch)}
+              onSend={() => void sendTab(tab.tabId)}
+              onSave={() => void handleSaveTab(tab.tabId)}
+            />
+          ))}
+        </div>
+      </main>
+
+      {saveModalTabId && (
+        <div className="ssh-modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setSaveModalTabId(null); }}>
+          <div className="ssh-modal" role="dialog" aria-modal="true" aria-label="Save request">
+            <header className="ssh-modal-header">
+              <strong>Save request</strong>
+              <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setSaveModalTabId(null)} aria-label="Close">
+                <X size={15} />
+              </button>
+            </header>
+            <div className="ssh-modal-body">
+              <label className="ssh-field">
+                <span>Request name</span>
+                <input
+                  type="text"
+                  value={saveName}
+                  onChange={(e) => setSaveName(e.target.value)}
+                  placeholder="e.g. Get User Profile"
+                  autoFocus
+                />
+              </label>
+              <label className="ssh-field">
+                <span>Collection</span>
+                <span className="settings-select-wrap">
+                  <select className="settings-select" value={saveColId} onChange={(e) => setSaveColId(e.target.value)}>
+                    <option value="">Uncategorized</option>
+                    {collections.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                  <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+                </span>
+              </label>
+              <footer className="ssh-modal-footer">
+                <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setSaveModalTabId(null)} title="Cancel" aria-label="Cancel">
+                  <X size={15} />
+                </button>
+                <button type="button" className="ui-button popup-btn popup-btn-confirm" disabled={!saveName.trim()} onClick={() => void confirmSaveModal()} title="Save" aria-label="Save">
+                  <Check size={16} />
+                </button>
+              </footer>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

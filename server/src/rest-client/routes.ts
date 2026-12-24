@@ -1,0 +1,267 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { requireAuth } from '../auth/session.js';
+import {
+  addRestHistory,
+  clearRestHistory,
+  createRestCollection,
+  createRestRequest,
+  deleteRestCollection,
+  deleteRestRequest,
+  duplicateRestRequest,
+  listRestWorkspace,
+  updateRestCollection,
+  updateRestRequest,
+} from './store.js';
+
+const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+
+const KeyValueSchema = z.object({
+  key: z.string().max(512),
+  value: z.string().max(8192),
+  enabled: z.boolean().default(true),
+});
+
+const AuthSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('none') }),
+  z.object({ type: z.literal('bearer'), token: z.string().max(8192).default('') }),
+  z.object({
+    type: z.literal('basic'),
+    username: z.string().max(256).default(''),
+    password: z.string().max(1024).default(''),
+  }),
+  z.object({
+    type: z.literal('apikey'),
+    key: z.string().max(256).default(''),
+    value: z.string().max(8192).default(''),
+    addTo: z.enum(['header', 'query']).default('header'),
+  }),
+]);
+
+const RequestSchema = z.object({
+  collectionId: z.string().max(64).nullable().optional().default(null),
+  name: z.string().trim().min(1, 'Request name is required').max(120),
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']).default('GET'),
+  url: z.string().trim().max(4096).default(''),
+  params: z.array(KeyValueSchema).max(100).default([]),
+  headers: z.array(KeyValueSchema).max(100).default([]),
+  auth: AuthSchema.default({ type: 'none' }),
+  bodyType: z.enum(['none', 'json', 'raw', 'urlencoded']).default('none'),
+  bodyContent: z.string().max(2_000_000).default(''),
+});
+
+const SendSchema = z.object({
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']).default('GET'),
+  url: z.string().trim().min(1, 'URL is required').max(4096),
+  params: z.array(KeyValueSchema).max(100).default([]),
+  headers: z.array(KeyValueSchema).max(100).default([]),
+  auth: AuthSchema.default({ type: 'none' }),
+  bodyType: z.enum(['none', 'json', 'raw', 'urlencoded']).default('none'),
+  bodyContent: z.string().max(2_000_000).default(''),
+  timeoutMs: z.coerce.number().int().min(1000).max(60_000).default(30_000),
+});
+
+export async function registerRestClientRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/rest/workspace', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return listRestWorkspace(req.authUser!.id);
+  });
+
+  app.post('/api/rest/collections', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1, 'Collection name is required').max(120),
+        colorToken: z.enum(['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']).default('c7'),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid collection' });
+    return { collection: createRestCollection(req.authUser!.id, parsed.data.name, parsed.data.colorToken) };
+  });
+
+  app.put('/api/rest/collections/:id', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = req.params as { id: string };
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1).max(120),
+        colorToken: z.enum(['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']).default('c7'),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid collection' });
+    const collection = updateRestCollection(req.authUser!.id, id, parsed.data.name, parsed.data.colorToken);
+    if (!collection) return reply.code(404).send({ error: 'Collection not found' });
+    return { collection };
+  });
+
+  app.delete('/api/rest/collections/:id', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = req.params as { id: string };
+    if (!deleteRestCollection(req.authUser!.id, id)) return reply.code(404).send({ error: 'Collection not found' });
+    return { ok: true };
+  });
+
+  app.post('/api/rest/requests', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const parsed = RequestSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid request' });
+    return { request: createRestRequest(req.authUser!.id, parsed.data) };
+  });
+
+  app.put('/api/rest/requests/:id', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = req.params as { id: string };
+    const parsed = RequestSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid request' });
+    const request = updateRestRequest(req.authUser!.id, id, parsed.data);
+    if (!request) return reply.code(404).send({ error: 'Request not found' });
+    return { request };
+  });
+
+  app.post('/api/rest/requests/:id/duplicate', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = req.params as { id: string };
+    const request = duplicateRestRequest(req.authUser!.id, id);
+    if (!request) return reply.code(404).send({ error: 'Request not found' });
+    return { request };
+  });
+
+  app.delete('/api/rest/requests/:id', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = req.params as { id: string };
+    if (!deleteRestRequest(req.authUser!.id, id)) return reply.code(404).send({ error: 'Request not found' });
+    return { ok: true };
+  });
+
+  app.delete('/api/rest/history', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    clearRestHistory(req.authUser!.id);
+    return { ok: true };
+  });
+
+  app.post('/api/rest/send', {
+    preHandler: requireAuth,
+    bodyLimit: 3 * 1024 * 1024,
+  }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const parsed = SendSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid request' });
+
+    const data = parsed.data;
+    let targetUrl: URL;
+    try {
+      const normalized = /^https?:\/\//i.test(data.url) ? data.url : `http://${data.url}`;
+      targetUrl = new URL(normalized);
+      if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
+        throw new Error('Only http:// and https:// URLs are supported');
+      }
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Invalid URL' });
+    }
+
+    for (const p of data.params) {
+      if (p.enabled && p.key.trim()) {
+        targetUrl.searchParams.append(p.key.trim(), p.value);
+      }
+    }
+
+    const headers = new Headers();
+    for (const h of data.headers) {
+      if (h.enabled && h.key.trim()) {
+        headers.set(h.key.trim(), h.value);
+      }
+    }
+
+    if (data.auth.type === 'bearer' && data.auth.token) {
+      headers.set('Authorization', `Bearer ${data.auth.token}`);
+    } else if (data.auth.type === 'basic') {
+      const encoded = Buffer.from(`${data.auth.username}:${data.auth.password}`, 'utf8').toString('base64');
+      headers.set('Authorization', `Basic ${encoded}`);
+    } else if (data.auth.type === 'apikey' && data.auth.key.trim()) {
+      if (data.auth.addTo === 'query') {
+        targetUrl.searchParams.append(data.auth.key.trim(), data.auth.value);
+      } else {
+        headers.set(data.auth.key.trim(), data.auth.value);
+      }
+    }
+
+    let body: string | undefined;
+    if (data.method !== 'GET' && data.method !== 'HEAD' && data.bodyType !== 'none') {
+      if (data.bodyType === 'json') {
+        if (!headers.has('content-type')) headers.set('Content-Type', 'application/json');
+        body = data.bodyContent;
+      } else if (data.bodyType === 'urlencoded') {
+        if (!headers.has('content-type')) headers.set('Content-Type', 'application/x-www-form-urlencoded');
+        body = data.bodyContent;
+      } else {
+        if (!headers.has('content-type')) headers.set('Content-Type', 'text/plain; charset=utf-8');
+        body = data.bodyContent;
+      }
+    }
+
+    const started = Date.now();
+    try {
+      const res = await fetch(targetUrl.toString(), {
+        method: data.method,
+        headers,
+        body,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(data.timeoutMs),
+      });
+      const buf = Buffer.from(await res.arrayBuffer());
+      const durationMs = Date.now() - started;
+      const truncated = buf.length > MAX_RESPONSE_BYTES;
+      const slice = truncated ? buf.subarray(0, MAX_RESPONSE_BYTES) : buf;
+      const text = slice.toString('utf8');
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.toLowerCase().includes('json') || /^\s*[\[{]/.test(text);
+
+      const historyItem = addRestHistory(req.authUser!.id, {
+        status: res.status,
+        durationMs,
+        sizeBytes: buf.length,
+        request: {
+          method: data.method,
+          url: data.url,
+          params: data.params,
+          headers: data.headers,
+          auth: data.auth,
+          bodyType: data.bodyType,
+          bodyContent: data.bodyContent,
+        },
+      });
+
+      return {
+        status: res.status,
+        statusText: res.statusText,
+        durationMs,
+        sizeBytes: buf.length,
+        truncated,
+        contentType,
+        headers: [...res.headers.entries()],
+        body: text,
+        isJson,
+        historyItem,
+      };
+    } catch (err) {
+      const durationMs = Date.now() - started;
+      addRestHistory(req.authUser!.id, {
+        status: null,
+        durationMs,
+        sizeBytes: 0,
+        request: {
+          method: data.method,
+          url: data.url,
+          params: data.params,
+          headers: data.headers,
+          auth: data.auth,
+          bodyType: data.bodyType,
+          bodyContent: data.bodyContent,
+        },
+      });
+      return reply.code(502).send({
+        error: err instanceof Error ? err.message : 'Request failed',
+      });
+    }
+  });
+}

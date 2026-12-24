@@ -22,6 +22,7 @@ import { stopCodex } from './codex/provider.js';
 import { registerSshRoutes } from './ssh/routes.js';
 import { registerDbManagerRoutes } from './db-manager/routes.js';
 import { dbSessionManager } from './db-manager/connection.js';
+import { registerRestClientRoutes } from './rest-client/routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -56,6 +57,7 @@ async function main() {
   registerCodexRoutes(app);
   await registerSshRoutes(app);
   await registerDbManagerRoutes(app);
+  await registerRestClientRoutes(app);
 
   // Health endpoint (public minimal)
   app.get('/api/health', async () => ({ ok: true }));
