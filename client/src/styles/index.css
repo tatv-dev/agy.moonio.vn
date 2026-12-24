@@ -944,7 +944,9 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .rest-req-row { display: flex; align-items: center; gap: 2px; border-radius: 6px; padding-right: 3px; }
 .rest-req-row:hover { background: var(--hover); }
 .rest-req-row[data-active="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.rest-req-btn, .rest-hist-item { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 5px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; text-align: left; }
+.rest-req-btn, .rest-hist-item { min-width: 0; display: flex; align-items: center; gap: 7px; padding: 5px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; text-align: left; }
+.rest-req-btn { flex: 1; }
+.rest-hist-item { flex: none; width: 100%; }
 .rest-hist-item:hover { background: var(--hover); }
 .rest-hist-item small { color: var(--muted); font-size: 11px; flex: none; }
 .rest-req-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
