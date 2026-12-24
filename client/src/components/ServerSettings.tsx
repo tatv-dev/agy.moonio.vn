@@ -16,6 +16,10 @@ function formatBytes(bytes?: number): string {
 
 type SystemUser = { name: string; uid: number; gid: number; primaryGroup: string; home: string; shell: string; system: boolean };
 type SystemGroup = { name: string; gid: number; members: string[] };
+type OwnershipReport = {
+  owner: string;
+  profiles: { id: string; name: string; before?: number; changed?: number; mismatches?: number; error?: string; status?: string }[];
+};
 type CliIdentitiesResponse = {
   platform: string;
   canSwitchUser: boolean;
@@ -77,6 +81,8 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
   const [identitiesError, setIdentitiesError] = useState('');
   const [identitiesNotice, setIdentitiesNotice] = useState('');
   const [savingIdentities, setSavingIdentities] = useState(false);
+  const [ownership, setOwnership] = useState<OwnershipReport | null>(null);
+  const [scanning, setScanning] = useState(false);
   const [syncingProfile, setSyncingProfile] = useState(false);
   const [showSystemUsers, setShowSystemUsers] = useState(false);
 
@@ -131,6 +137,19 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
     return () => controller.abort();
   }, []);
 
+  useEffect(() => {
+    if (identities?.platform !== 'linux') return;
+    const controller = new AbortController();
+    setScanning(true);
+    setOwnership(null);
+    api<{ report: OwnershipReport | null }>('/api/system/cli-identities/codex-ownership', { cache: 'no-store', signal: controller.signal })
+      .then(({ report }) => { if (!controller.signal.aborted) setOwnership(report); })
+      .catch(err => { if (!controller.signal.aborted) setIdentitiesError(message(err, 'Could not inspect Codex profiles.')); })
+      .finally(() => { if (!controller.signal.aborted) setScanning(false); });
+    return () => controller.abort();
+  }, [identities]);
+
+  const unsavedCodex = (codexUser ? codexUser + ':' + (codexGroup || codexUser) : '') !== identities?.current.codex;
   const visibleUsers = useMemo(() => {
     if (!identities) return [];
     const pinned = new Set([agyUser, codexUser, probeUser].filter(Boolean));
@@ -175,15 +194,19 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
   }
 
   async function syncCodexProfileOwner() {
-    if (syncingProfile) return;
+    if (syncingProfile || !ownership || unsavedCodex) return;
+    if (!window.confirm('Sync all registered Codex profiles to ' + ownership.owner + '? Idle Codex processes will restart. Back up the profiles before continuing.')) return;
     setSyncingProfile(true);
     setIdentitiesError('');
     setIdentitiesNotice('');
     try {
-      const res = await api<{ ok: boolean; owner: string }>('/api/system/cli-identities/fix-codex-profile', {
-        method: 'POST',
+      const res = await api<{ report: OwnershipReport }>('/api/system/cli-identities/fix-codex-profile', {
+        method: 'POST', body: JSON.stringify({ owner: ownership.owner }),
       });
-      setIdentitiesNotice(`Synced Codex profile ownership to ${res.owner}.`);
+      setOwnership(res.report);
+      window.dispatchEvent(new Event('codex-profiles-changed'));
+      if (res.report.profiles.some(p => p.error || p.mismatches)) setIdentitiesError('Some Codex profiles need attention. See details below.');
+      else setIdentitiesNotice('Verified profile ownership: ' + res.report.owner);
       setChecking(true);
       setCycle(v => v + 1);
     } catch (err) {
@@ -358,9 +381,9 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
                         <button
                           type="button"
                           className="ui-button settings-secondary settings-icon-btn"
-                          aria-label="Sync profile owner" aria-busy={syncingProfile}
-                          disabled={syncingProfile || savingIdentities}
-                          title="Run chown -R on the Codex profile directory to match the saved Codex user/group"
+                          aria-label="Sync all Codex profile owners" aria-busy={syncingProfile}
+                          disabled={syncingProfile || savingIdentities || scanning || !ownership || unsavedCodex}
+                          title={unsavedCodex ? 'Save CLI accounts first' : 'Sync all Codex profiles to the saved user/group'}
                           onClick={() => void syncCodexProfileOwner()}
                         >
                           <Wrench size={15} aria-hidden="true" />
@@ -374,10 +397,23 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
           </div>
 
           <div className="settings-actions">
-            <button type="button" className="ui-button work-primary settings-icon-btn" title="Save CLI accounts" aria-label="Save CLI accounts" aria-busy={savingIdentities} disabled={!identities.canSwitchUser || savingIdentities} onClick={() => void saveIdentities()}>
+            <button type="button" className="ui-button work-primary settings-icon-btn" title="Save CLI accounts" aria-label="Save CLI accounts" aria-busy={savingIdentities} disabled={!identities.canSwitchUser || savingIdentities || syncingProfile} onClick={() => void saveIdentities()}>
               <Save size={15} aria-hidden="true" />
             </button>
           </div>
+
+          {(scanning || syncingProfile) && <p role="status">{syncingProfile ? 'Syncing and checking Codex profiles…' : 'Checking Codex profile ownership…'}</p>}
+          {ownership && !syncingProfile && <div className="agy-profile-quota-list" aria-live="polite">
+            <strong>Codex profiles · {ownership.owner}</strong>
+            {ownership.profiles.map(p => <div key={p.id} className="agy-profile-quota-line">
+              <strong>{p.name}</strong>
+              <span className="settings-status" data-tone={p.error || p.mismatches ? 'warning' : 'positive'}>
+                {p.changed ? p.changed + ' fixed · ' : ''}
+                {p.error || (p.mismatches ? p.mismatches + ' ownership mismatches' : 'Owner OK')}
+                {p.status && ' · ' + p.status}
+              </span>
+            </div>)}
+          </div>}
 
           <div className="settings-divider">
             <header className="settings-card-heading"><FolderCheck size={16} /><h4>Directory access check</h4></header>

@@ -35,6 +35,7 @@ export class CodexRpc extends EventEmitter {
   private seq = 0;
   private closed = false;
   private pending = new Map<number, { settle: (error: Error | null, value?: RpcObject) => void }>();
+  readonly exited: Promise<void>;
   readonly ready: Promise<RpcObject>;
 
   constructor(home: string) {
@@ -57,6 +58,7 @@ export class CodexRpc extends EventEmitter {
     this.proc = spawn(command.bin, command.args, {
       cwd: home, env: codexLaunchEnv(home), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
+    this.exited = new Promise<void>(resolve => { this.proc.once('close', () => resolve()); });
     let stderrBuf = '';
     this.proc.stderr.setEncoding('utf8');
     this.proc.stderr.on('data', (chunk: string) => {

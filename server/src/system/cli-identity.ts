@@ -365,28 +365,3 @@ export async function checkDirectoryAccess(rawRunAs: string): Promise<{
     paths,
   };
 }
-
-export async function fixCodexProfileOwnership(): Promise<{ owner: string; path: string }> {
-  if (process.platform !== 'linux' || typeof process.geteuid !== 'function' || process.geteuid() !== 0) {
-    throw new Error('Syncing Codex profile ownership requires running the service as root on Linux.');
-  }
-  if (!config.codex.bin || !config.codex.owner) {
-    throw new Error('Codex is not configured on this server (CODEX_BIN / CODEX_OWNER).');
-  }
-  const runAs = getCliRunAs('codex');
-  const parsed = parseRunAs(runAs);
-  const service = getServiceIdentity();
-  const targetUser = parsed?.user ?? service.user;
-  const targetGroup = parsed?.group ?? service.group;
-
-  if (!fs.existsSync(config.codex.home)) {
-    fs.mkdirSync(config.codex.home, { mode: 0o700 });
-    fs.writeFileSync(config.codex.ownerFile, config.codex.owner, { flag: 'wx', mode: 0o600 });
-  }
-  await execFileAsync('/usr/bin/chown', ['-R', `${targetUser}:${targetGroup}`, config.codex.home], {
-    timeout: 10_000,
-    windowsHide: true,
-  });
-  fs.chmodSync(config.codex.home, 0o700);
-  return { owner: `${targetUser}:${targetGroup}`, path: config.codex.home };
-}

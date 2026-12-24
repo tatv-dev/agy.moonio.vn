@@ -12,14 +12,14 @@ import {
 } from './agy-quota-cache.js';
 import {
   checkDirectoryAccess,
-  fixCodexProfileOwnership,
   getCliRunAs,
   getEnvDefaultRunAs,
   getServiceIdentity,
   listSystemUsersAndGroups,
   setCliRunAs,
 } from './cli-identity.js';
-import { stopCodex } from '../codex/provider.js';
+import { profileOwnership } from './codex-ownership.js';
+import { codexFor, codexMaintenance, stopCodex, withIdleCodex } from '../codex/provider.js';
 import { agyProfileExists, getActiveAgyProfileId, getProjectAgyProfileId } from '../antigravity/agy-profiles.js';
 import { acpManager } from '../antigravity/acp-bridge.js';
 import { getDb } from '../db/index.js';
@@ -110,6 +110,7 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return reply.code(400).send({ error: 'Invalid request body.' });
     }
+    if (codexMaintenance()) return reply.code(409).send({ error: 'Profile sync in progress.' });
     const prevCodex = getCliRunAs('codex');
     try {
       if (typeof body.agy === 'string') setCliRunAs('agy', body.agy);
@@ -139,17 +140,34 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
     }
   });
 
+  app.get('/api/system/cli-identities/codex-ownership', adminReads, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    if (codexMaintenance()) return reply.code(409).send({ error: 'Profile sync in progress.' });
+    return { report: await profileOwnership() };
+  });
+
   app.post('/api/system/cli-identities/fix-codex-profile', {
     preHandler: requireAdmin,
     config: { rateLimit: { max: 6, timeWindow: '1 minute' } },
   }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     try {
-      stopCodex();
-      const result = await fixCodexProfileOwnership();
+      const owner = (req.body as { owner?: unknown } | undefined)?.owner;
+      if (typeof owner !== 'string' || owner !== (getCliRunAs('codex') || getServiceIdentity().label)) {
+        return reply.code(409).send({ error: 'Refresh Settings and confirm the saved Codex user/group.' });
+      }
+      const result = await withIdleCodex(() => profileOwnership(true, owner));
+      if (!result) return reply.code(400).send({ error: 'Configure Codex on Linux first.' });
       runtimeReadiness.clear();
       logAudit(req.authUser!.id, 'system.codex_profile_chown', result.owner, req.ip);
-      return { ok: true, owner: result.owner };
+      const profiles = await Promise.all(result.profiles.map(async profile => {
+        if (profile.error || profile.mismatches) return profile;
+        try {
+          const state = await codexFor(profile.id).accountState(req.authUser!.sessionId);
+          return { ...profile, status: state.connected ? 'Connected' : 'Not signed in' };
+        } catch { return { ...profile, error: 'Codex startup or account check failed.' }; }
+      }));
+      return { report: { owner: result.owner, profiles } };
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : 'Could not sync Codex profile ownership.' });
     }

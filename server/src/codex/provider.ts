@@ -149,6 +149,7 @@ function createRuntime(profileId: string) {
   function stopCodex() { clearLogin(); codexQuotaCache = undefined; process?.stop(); }
 
   async function rpc() {
+    if (maintenance) throw new Error('Codex profile maintenance in progress.');
     if (!enabled()) throw new Error('Codex not configured');
     if (!process) {
       const child = new CodexRpc(profileHome(profileId));
@@ -271,6 +272,20 @@ export function codexFor(profileId: string) {
     providers.set(profileId, runtime);
   }
   return runtime;
+}
+
+let maintenance = false;
+export const codexMaintenance = () => maintenance;
+export async function withIdleCodex<T>(work: () => Promise<T>): Promise<T> {
+  const all = [...providers.values()];
+  if (maintenance || all.some(p => p.active || p.login || p.changing)) throw new Error('Finish Codex turns and sign-ins before syncing.');
+  maintenance = true;
+  try {
+    const exits = all.map(p => p.process?.exited);
+    stopCodex();
+    await Promise.all(exits);
+    return await work();
+  } finally { maintenance = false; }
 }
 
 export function stopCodex() {
