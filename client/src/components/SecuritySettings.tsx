@@ -1,12 +1,25 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { Check, UserRound, X, Eye, EyeOff, KeyRound, RefreshCw, ScrollText, Search, ShieldCheck } from 'lucide-react';
+import { Check, X, Eye, EyeOff, KeyRound, RefreshCw, ScrollText, Search, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AuditLog, AuthUser } from '../lib/types';
 
 export function PasswordDisclosure({ user }: { user: AuthUser }) {
+  const [open, setOpen] = useState(false);
+  return <section className="settings-card">
+    <div className="settings-card-toolbar">
+      <strong>{user.username}</strong>
+      <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-expanded={open}
+        aria-label="Change password" title="Change password" onClick={() => setOpen(!open)}><KeyRound size={15} /></button>
+    </div>
+    {open && <PasswordForm user={user} onCancel={() => setOpen(false)} />}
+  </section>;
+}
+
+export function PasswordForm({ user, reset = false, onCancel }: {
+  user: Pick<AuthUser, 'id' | 'username'>; reset?: boolean; onCancel: () => void;
+}) {
   const panelId = useId();
   const lengthId = `${panelId}-length`;
-  const [open, setOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
@@ -24,25 +37,17 @@ export function PasswordDisclosure({ user }: { user: AuthUser }) {
     setShowCurrent(false); setShowNew(false); setShowConfirm(false);
   }
 
-  function toggle() {
-    if (busy) return;
-    if (open) {
-      clearPasswords();
-      setError('');
-      setSaved(false);
-    }
-    setOpen(!open);
-  }
-
   async function save(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
     setSaved(false);
-    if (newPassword !== confirmation) { setError('The new passwords do not match.'); return; }
+    if (!reset && newPassword !== confirmation) { setError('The new passwords do not match.'); return; }
     setError('');
     setBusy(true);
     try {
-      await api('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
+      if (reset) {
+        await api('/api/admin/users/' + encodeURIComponent(user.id), { method: 'PUT', body: JSON.stringify({ password: newPassword }) });
+      } else await api('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
       clearPasswords();
       setSaved(true);
     } catch (err) {
@@ -50,32 +55,20 @@ export function PasswordDisclosure({ user }: { user: AuthUser }) {
     } finally { setBusy(false); }
   }
 
-  return <>
-    <div className="settings-card-toolbar">
-      <header className="settings-card-heading"><UserRound size={17} /><h3 id="profile-heading">Workspace account</h3></header>
-      <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-expanded={open} aria-controls={panelId}
-        title={open ? 'Cancel' : 'Change password'} aria-label={open ? 'Cancel password change' : 'Change password'} disabled={busy} onClick={toggle}>
-        {open ? <X size={16} /> : <KeyRound size={16} />}
-      </button>
-    </div>
-    <dl className="settings-profile"><div><dt>Signed in as</dt><dd>{user.username}</dd></div><div><dt>Role</dt><dd>{user.role === 'admin' ? 'Administrator' : 'Scoped user'}</dd></div></dl>
-    <div id={panelId} hidden={!open}>
-      {open && <form className="settings-form settings-password-form" onSubmit={save}>
+  return <form className="settings-form settings-password-form" onSubmit={save}>
         <input type="hidden" name="username" autoComplete="username" value={user.username} />
-        <label>Current password<div className="password-input-wrap"><input name="current-password" type={showCurrent ? 'text' : 'password'} required autoComplete="current-password" disabled={busy} value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} /><button type="button" className="password-toggle-btn" aria-label={showCurrent ? 'Hide password' : 'Show password'} aria-pressed={showCurrent} disabled={busy} onClick={() => setShowCurrent(v => !v)}>{showCurrent ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>
+        {!reset && <label>Current password<div className="password-input-wrap"><input name="current-password" type={showCurrent ? 'text' : 'password'} required autoComplete="current-password" disabled={busy} value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} /><button type="button" className="password-toggle-btn" aria-label={showCurrent ? 'Hide password' : 'Show password'} aria-pressed={showCurrent} disabled={busy} onClick={() => setShowCurrent(v => !v)}>{showCurrent ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>}
         <label>New password<div className="password-input-wrap"><input name="new-password" type={showNew ? 'text' : 'password'} required minLength={8} autoComplete="new-password" aria-describedby={lengthId} disabled={busy} value={newPassword} onChange={e => setNewPassword(e.target.value)} /><button type="button" className="password-toggle-btn" aria-label={showNew ? 'Hide password' : 'Show password'} aria-pressed={showNew} disabled={busy} onClick={() => setShowNew(v => !v)}>{showNew ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>
         <p id={lengthId}>Use at least 8 characters.</p>
-        <label>Confirm new password<div className="password-input-wrap"><input name="confirm-password" type={showConfirm ? 'text' : 'password'} required autoComplete="new-password" disabled={busy} value={confirmation} onChange={e => setConfirmation(e.target.value)} /><button type="button" className="password-toggle-btn" aria-label={showConfirm ? 'Hide password' : 'Show password'} aria-pressed={showConfirm} disabled={busy} onClick={() => setShowConfirm(v => !v)}>{showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>
+        {!reset && <label>Confirm new password<div className="password-input-wrap"><input name="confirm-password" type={showConfirm ? 'text' : 'password'} required autoComplete="new-password" disabled={busy} value={confirmation} onChange={e => setConfirmation(e.target.value)} /><button type="button" className="password-toggle-btn" aria-label={showConfirm ? 'Hide password' : 'Show password'} aria-pressed={showConfirm} disabled={busy} onClick={() => setShowConfirm(v => !v)}>{showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>}
         <p className="settings-note"><ShieldCheck size={15} /> Other workspace sessions will be signed out.</p>
         {error && <p className="chat-error" role="alert">{error}</p>}
         {saved && <p className="settings-positive" role="status">Password updated. Other workspace sessions were signed out.</p>}
         <div className="settings-actions password-actions">
           <button type="submit" className="ui-button work-primary settings-icon-btn" aria-label="Update password" title="Update password" disabled={busy}><Check size={16} /></button>
-          <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="Cancel" title="Cancel" disabled={busy} onClick={toggle}><X size={16} /></button>
+          <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="Cancel" title="Cancel" disabled={busy} onClick={onCancel}><X size={16} /></button>
         </div>
-      </form>}
-    </div>
-  </>;
+  </form>;
 }
 
 export function AuditSettings() {

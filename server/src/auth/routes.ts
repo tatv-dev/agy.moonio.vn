@@ -371,6 +371,12 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
     const isSelf = req.authUser!.id === id;
     const nextRole = parsed.data.role ?? target.role;
+    if (target.role === 'admin' && nextRole !== target.role) {
+      return reply.code(403).send({ error: 'Administrator roles cannot be changed here.' });
+    }
+    if (parsed.data.password && (target.role === 'admin' || nextRole === 'admin')) {
+      return reply.code(403).send({ error: 'Administrators must change their own password using their current password.' });
+    }
     const nextActive = parsed.data.isActive !== undefined ? parsed.data.isActive : target.is_active === 1;
     const nextAgyProfileId = parsed.data.agyProfileId !== undefined ? parsed.data.agyProfileId : target.agy_profile_id;
     if (nextAgyProfileId && !agyProfileExists(nextAgyProfileId)) {

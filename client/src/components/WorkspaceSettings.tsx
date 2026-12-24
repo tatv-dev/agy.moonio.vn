@@ -12,7 +12,7 @@ import type { AllowedRoot, AuthUser, DefaultModelPref, Project } from '../lib/ty
 
 const sections = [
   { id: 'accounts', label: 'Accounts', icon: UserRound, admin: false },
-  { id: 'users', label: 'Users', icon: Users, admin: true },
+  { id: 'users', label: 'Users', icon: Users, admin: false },
   { id: 'skills', label: 'Skills', icon: Sparkles, admin: false },
   { id: 'server', label: 'Server', icon: Server, admin: true },
   { id: 'audit', label: 'Audit', icon: ScrollText, admin: true },
@@ -653,9 +653,6 @@ export function WorkspaceSettings({ user, roots, projects = [], projectId, codex
     </nav>
     <div className="ide-settings-content settings-stack" key={active.id}>
       {active.id === 'accounts' && <>
-        <section className="settings-card" aria-labelledby="profile-heading">
-          <PasswordDisclosure user={user} />
-        </section>
         <DefaultModelCard
           projectId={projectId} codexProfileId={codexProfileId}
           codexConnected={codexConnected}
@@ -665,7 +662,7 @@ export function WorkspaceSettings({ user, roots, projects = [], projectId, codex
         />
         {admin && <><AgyAccount projects={projects} onRoutingChanged={onAgyRoutingChanged} /><CodexAccount onChange={onCodexChange} /></>}
       </>}
-      {active.id === 'users' && admin && <UsersSettings currentUser={user} projects={projects} />}
+      {active.id === 'users' && (admin ? <UsersSettings currentUser={user} projects={projects} /> : <PasswordDisclosure user={user} />)}
       {active.id === 'skills' && <SkillsSettings onChanged={onSkillsChanged} />}
       {active.id === 'server' && admin && <ServerSettings roots={roots} onOpenAccounts={() => setTab('accounts')} />}
       {active.id === 'audit' && admin && <AuditSettings />}

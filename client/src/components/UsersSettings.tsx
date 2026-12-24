@@ -1,5 +1,6 @@
+import { PasswordForm } from './SecuritySettings';
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import { Check, ChevronDown, Eye, EyeOff, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Check, ChevronDown, Eye, EyeOff, KeyRound, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import type { AuthUser, Project } from '../lib/types';
 
@@ -183,7 +184,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   // Edit form
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editRole, setEditRole] = useState<'viewer' | 'admin'>('viewer');
-  const [editPassword, setEditPassword] = useState('');
+  const [passwordId, setPasswordId] = useState<string | null>(null);
   const [editAgyProfileId, setEditAgyProfileId] = useState('');
   const [editPaths, setEditPaths] = useState<string[]>([]);
   const [editPathDraft, setEditPathDraft] = useState('');
@@ -255,7 +256,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   function startEdit(u: ManagedUser) {
     setEditingId(u.id);
     setEditRole(u.role);
-    setEditPassword('');
+    setPasswordId(null);
     setEditAgyProfileId(u.agyProfileId ?? '');
     const legacyPaths = u.projectIds
       .map((pid) => projectMap.get(pid)?.root_path)
@@ -269,10 +270,6 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   async function handleSaveEdit(e: FormEvent, userId: string) {
     e.preventDefault();
     if (busy) return;
-    if (editPassword && editPassword.length < 8) {
-      setError('New password must be at least 8 characters.');
-      return;
-    }
     setBusy(true);
     setError('');
     setNotice('');
@@ -283,14 +280,12 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
         body: JSON.stringify({
           role: editRole,
           agyProfileId: editAgyProfileId || null,
-          ...(editPassword ? { password: editPassword } : {}),
           projectIds: [],
           allowedPaths: finalPaths,
         }),
       });
       setUsers((prev) => prev.map((u) => (u.id === res.user.id ? res.user : u)));
       setEditingId(null);
-      setEditPassword('');
       setEditPathDraft('');
       setNotice(`Updated permissions for "${res.user.username}".`);
     } catch (err) {
@@ -466,6 +461,12 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                       >
                         <span className="users-active-switch-track" aria-hidden="true" />
                       </button>
+                      {(isSelf || canEdit) && <button type="button" className="ui-button settings-secondary users-icon-action"
+                        disabled={busy} aria-expanded={passwordId === u.id} title={isSelf ? 'Change password' : 'Reset password'}
+                        aria-label={(isSelf ? 'Change password for ' : 'Reset password for ') + u.username}
+                        onClick={() => { setEditingId(null); setPasswordId(passwordId === u.id ? null : u.id); }}>
+                        <KeyRound size={15} aria-hidden="true" />
+                      </button>}
                       {!isEditing && (
                         <>
                           <button type="button" className="ui-button settings-secondary users-icon-action" aria-label={`Edit ${u.username}`} title={canEdit ? `Edit ${u.username}` : 'Administrator accounts cannot be edited'} disabled={busy || !canEdit} onClick={() => startEdit(u)}>
@@ -479,6 +480,9 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                     </div>
                   </div>
 
+                  {passwordId === u.id && (isSelf || canEdit) && (
+                    <PasswordForm user={u} reset={!isSelf} onCancel={() => setPasswordId(null)} />
+                  )}
                   {!isEditing && (
                     <div className="users-assigned-summary">
                       {u.role === 'admin' ? (
@@ -509,17 +513,6 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                           </div>
                         </label>
                       )}
-                      <label>
-                        Reset password (optional, min 8 chars)
-                        <PasswordField
-                          placeholder="Leave blank to keep current password"
-                          value={editPassword}
-                          onChange={setEditPassword}
-                          minLength={8}
-                          maxLength={256}
-                          disabled={busy}
-                        />
-                      </label>
 
                       <label>
                         AGY account profile
