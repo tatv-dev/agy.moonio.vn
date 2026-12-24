@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
+import net from 'node:net';
 import type { Duplex } from 'node:stream';
+import { MongoClient, ObjectId, type Document } from 'mongodb';
 import mysql from 'mysql2/promise';
 import pg from 'pg';
+import type { Client as SshClient } from 'ssh2';
 import { acquireCloudflareBridge, openSshConnection } from '../ssh/connection.js';
 import { getSshServerWithSecrets } from '../ssh/store.js';
 import type { DbConnectionWithSecrets, DbEngine } from './store.js';
@@ -61,9 +64,80 @@ function quotePgId(id: string): string {
 
 function normalizeRowValue(v: unknown): unknown {
   if (v instanceof Date) return v.toISOString();
+  if (v instanceof ObjectId) return v.toHexString();
   if (Buffer.isBuffer(v)) return v.toString('utf8');
   if (typeof v === 'bigint') return v.toString();
+  if (v && typeof v === 'object') return JSON.stringify(v);
   return v;
+}
+
+function defaultPortFor(engine: DbEngine): number {
+  return engine === 'postgres' ? 5432 : engine === 'mongodb' ? 27017 : 3306;
+}
+
+function parseMongoInputValue(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw;
+  const trimmed = raw.trim();
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false') return false;
+  if (trimmed === 'null') return null;
+  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return raw;
+    }
+  }
+  return raw;
+}
+
+function toMongoIdFilter(rawId: unknown): Document {
+  if (typeof rawId === 'string' && ObjectId.isValid(rawId) && /^[0-9a-fA-F]{24}$/.test(rawId)) {
+    return { _id: new ObjectId(rawId) };
+  }
+  return { _id: rawId };
+}
+
+function openSshLoopbackProxy(
+  sshClient: SshClient,
+  targetHost: string,
+  targetPort: number,
+): Promise<{ port: number; close: () => void }> {
+  return new Promise((resolve, reject) => {
+    const sockets = new Set<net.Socket>();
+    const srv = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.once('close', () => sockets.delete(socket));
+      sshClient.forwardOut('127.0.0.1', 0, targetHost, targetPort, (err, stream) => {
+        if (err || !stream) {
+          socket.destroy();
+          return;
+        }
+        socket.pipe(stream).pipe(socket);
+        socket.on('error', () => stream.destroy());
+        stream.on('error', () => socket.destroy());
+      });
+    });
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === 'string') {
+        srv.close();
+        reject(new Error('Failed to bind local SSH proxy port'));
+        return;
+      }
+      resolve({
+        port: addr.port,
+        close: () => {
+          for (const s of sockets) s.destroy();
+          sockets.clear();
+          srv.close();
+        },
+      });
+    });
+  });
 }
 
 function normalizeRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
@@ -87,6 +161,7 @@ async function openTransport(
   userId: string,
   conn: DbConnectionWithSecrets,
   timeoutMs: number,
+  preferProxy = false,
 ): Promise<TransportHandle> {
   if (conn.connectionType === 'cloudflare') {
     const bridge = await acquireCloudflareBridge(conn.cfHostname, timeoutMs);
@@ -108,7 +183,18 @@ async function openTransport(
     const sshConn = await openSshConnection(sshServer, timeoutMs, { retry: true });
     try {
       const targetHost = conn.host || '127.0.0.1';
-      const targetPort = conn.port || (conn.engine === 'postgres' ? 5432 : 3306);
+      const targetPort = conn.port || defaultPortFor(conn.engine);
+      if (preferProxy) {
+        const proxy = await openSshLoopbackProxy(sshConn.client, targetHost, targetPort);
+        return {
+          host: '127.0.0.1',
+          port: proxy.port,
+          close: () => {
+            proxy.close();
+            sshConn.close();
+          },
+        };
+      }
       const stream = await new Promise<Duplex>((resolve, reject) => {
         sshConn.client.forwardOut('127.0.0.1', 0, targetHost, targetPort, (err, ch) => {
           if (err) reject(err);
@@ -136,14 +222,15 @@ async function openTransport(
 
   return {
     host: conn.host || '127.0.0.1',
-    port: conn.port || (conn.engine === 'postgres' ? 5432 : 3306),
+    port: conn.port || defaultPortFor(conn.engine),
     close: () => {},
   };
 }
 
 type DriverClient =
   | { engine: 'mysql'; client: mysql.Connection; close: () => Promise<void> }
-  | { engine: 'postgres'; client: pg.Client; database: string; close: () => Promise<void> };
+  | { engine: 'postgres'; client: pg.Client; database: string; close: () => Promise<void> }
+  | { engine: 'mongodb'; client: MongoClient; close: () => Promise<void> };
 
 async function connectDriver(
   userId: string,
@@ -151,8 +238,54 @@ async function connectDriver(
   databaseOverride?: string,
   timeoutMs = 15_000,
 ): Promise<DriverClient> {
-  const transport = await openTransport(userId, conn, timeoutMs);
+  const transport = await openTransport(userId, conn, timeoutMs, conn.engine === 'mongodb');
   try {
+    if (conn.engine === 'mongodb') {
+      const uri = `mongodb://${transport.host}:${transport.port}/${encodeURIComponent(conn.defaultDatabase || '')}`;
+      const baseOpts = {
+        directConnection: true,
+        serverSelectionTimeoutMS: timeoutMs,
+        connectTimeoutMS: timeoutMs,
+        ...(conn.useSsl ? { tls: true, tlsAllowInvalidCertificates: true } : {}),
+        ...(conn.dbUser ? { auth: { username: conn.dbUser, password: conn.password ?? '' } } : {}),
+      };
+      const connectWithAuthSource = async (authSource?: string) => {
+        const client = new MongoClient(uri, {
+          ...baseOpts,
+          ...(authSource ? { authSource } : {}),
+        });
+        await client.connect();
+        return client;
+      };
+      let client: MongoClient;
+      if (conn.dbUser && conn.defaultDatabase) {
+        try {
+          client = await connectWithAuthSource(conn.defaultDatabase);
+        } catch (err) {
+          if (/auth/i.test(err instanceof Error ? err.message : '')) {
+            client = await connectWithAuthSource('admin');
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        client = await connectWithAuthSource(conn.dbUser ? 'admin' : undefined);
+      }
+      return {
+        engine: 'mongodb',
+        client,
+        close: async () => {
+          try {
+            await client.close();
+          } catch {
+            // Ignore
+          } finally {
+            transport.close();
+          }
+        },
+      };
+    }
+
     if (conn.engine === 'mysql') {
       const client = await mysql.createConnection({
         host: transport.host,
@@ -246,7 +379,13 @@ class DbSessionManager {
     const driver = await connectDriver(userId, conn, undefined, 10_000);
     try {
       let version = '';
-      if (driver.engine === 'mysql') {
+      if (driver.engine === 'mongodb') {
+        const info = await driver.client.db('admin').command({ buildInfo: 1 }).catch(async () => {
+          await driver.client.db('admin').command({ ping: 1 });
+          return { version: '' };
+        });
+        version = info.version ? `MongoDB ${String(info.version)}` : 'MongoDB';
+      } else if (driver.engine === 'mysql') {
         const [rows] = await driver.client.query('SELECT VERSION() AS v');
         version = String((rows as Array<{ v?: string }>)[0]?.v ?? '');
       } else {
@@ -283,7 +422,13 @@ class DbSessionManager {
 
     try {
       let version = '';
-      if (driver.engine === 'mysql') {
+      if (driver.engine === 'mongodb') {
+        const info = await driver.client.db('admin').command({ buildInfo: 1 }).catch(async () => {
+          await driver.client.db('admin').command({ ping: 1 });
+          return { version: '' };
+        });
+        version = info.version ? `MongoDB ${String(info.version)}` : 'MongoDB';
+      } else if (driver.engine === 'mysql') {
         const [rows] = await driver.client.query('SELECT VERSION() AS v');
         version = String((rows as Array<{ v?: string }>)[0]?.v ?? '');
       } else {
@@ -296,9 +441,11 @@ class DbSessionManager {
           ? conn.defaultDatabase
           : driver.engine === 'postgres'
             ? driver.database
-            : databases.find((d) => !['information_schema', 'mysql', 'performance_schema', 'sys'].includes(d)) ??
-              databases[0] ??
-              '';
+            : driver.engine === 'mongodb'
+              ? databases.find((d) => !['admin', 'local', 'config'].includes(d)) ?? databases[0] ?? ''
+              : databases.find((d) => !['information_schema', 'mysql', 'performance_schema', 'sys'].includes(d)) ??
+                databases[0] ??
+                '';
       return { sessionId, engine: driver.engine, version, databases, activeDatabase };
     } catch (err) {
       this.sessions.delete(sessionId);
@@ -324,7 +471,7 @@ class DbSessionManager {
   }
 
   private async ensureDatabase(session: DbSession, database: string): Promise<DriverClient> {
-    if (!database) return session.driver;
+    if (!database || session.driver.engine === 'mongodb') return session.driver;
     if (session.driver.engine === 'mysql') {
       await session.driver.client.query(`USE ${quoteMysqlId(database)}`);
       return session.driver;
@@ -339,6 +486,10 @@ class DbSessionManager {
 
   async listDatabases(userId: string, sessionId: string): Promise<string[]> {
     const session = this.get(userId, sessionId);
+    if (session.driver.engine === 'mongodb') {
+      const res = await session.driver.client.db('admin').admin().listDatabases();
+      return res.databases.map((d) => d.name).sort((a, b) => a.localeCompare(b));
+    }
     if (session.driver.engine === 'mysql') {
       const [rows] = await session.driver.client.query('SHOW DATABASES');
       return (rows as Array<Record<string, unknown>>).map((r) => String(Object.values(r)[0] ?? ''));
@@ -352,6 +503,22 @@ class DbSessionManager {
   async listTables(userId: string, sessionId: string, database: string): Promise<DbTableInfo[]> {
     const session = this.get(userId, sessionId);
     const driver = await this.ensureDatabase(session, database);
+    if (driver.engine === 'mongodb') {
+      const db = driver.client.db(database);
+      const collections = await db.listCollections().toArray();
+      const items = await Promise.all(
+        collections.map(async (c) => {
+          const isView = c.type === 'view';
+          const count = isView ? null : await db.collection(c.name).estimatedDocumentCount().catch(() => null);
+          return {
+            name: c.name,
+            type: (isView ? 'view' : 'table') as 'table' | 'view',
+            rows: count,
+          };
+        }),
+      );
+      return items.sort((a, b) => a.name.localeCompare(b.name));
+    }
     if (driver.engine === 'mysql') {
       const [rows] = await driver.client.query(
         `SELECT TABLE_NAME AS name, TABLE_TYPE AS tableType, TABLE_ROWS AS rowCount, ENGINE AS engine,
@@ -401,6 +568,39 @@ class DbSessionManager {
   }> {
     const session = this.get(userId, sessionId);
     const driver = await this.ensureDatabase(session, database);
+
+    if (driver.engine === 'mongodb') {
+      const col = driver.client.db(database).collection(table);
+      const sample = await col.find({}).limit(50).toArray();
+      const fieldTypes = new Map<string, Set<string>>();
+      for (const doc of sample) {
+        for (const [k, v] of Object.entries(doc)) {
+          const set = fieldTypes.get(k) ?? new Set<string>();
+          const t = v === null ? 'null' : Array.isArray(v) ? 'array' : v instanceof ObjectId ? 'ObjectId' : v instanceof Date ? 'Date' : typeof v;
+          set.add(t);
+          fieldTypes.set(k, set);
+        }
+      }
+      if (!fieldTypes.has('_id')) fieldTypes.set('_id', new Set(['ObjectId']));
+      const columns: DbColumnInfo[] = [...fieldTypes.entries()].map(([name, types]) => ({
+        name,
+        type: [...types].join(' | '),
+        nullable: name !== '_id',
+        key: name === '_id' ? 'PRI' : '',
+        defaultValue: null,
+        extra: '',
+        comment: '',
+      }));
+      const rawIndexes = await col.indexes().catch(() => []);
+      const indexes: DbIndexInfo[] = rawIndexes.map((ix) => ({
+        name: String(ix.name ?? ''),
+        columns: Object.keys((ix.key as Record<string, unknown>) ?? {}),
+        unique: Boolean(ix.unique) || ix.name === '_id_',
+        type: 'BTREE',
+      }));
+      const ddl = JSON.stringify({ collection: table, indexes: rawIndexes }, null, 2);
+      return { columns, indexes, ddl, primaryKeys: ['_id'] };
+    }
 
     if (driver.engine === 'mysql') {
       const [colRows] = await driver.client.query(
@@ -530,6 +730,44 @@ class DbSessionManager {
   ): Promise<DbDataResult> {
     const session = this.get(userId, sessionId);
     const driver = await this.ensureDatabase(session, database);
+    if (driver.engine === 'mongodb') {
+      const col = driver.client.db(database).collection(table);
+      const page = Math.max(1, Math.floor(opts.page || 1));
+      const pageSize = Math.max(1, Math.min(500, Math.floor(opts.pageSize || 100)));
+      const skip = (page - 1) * pageSize;
+      let filter: Document = {};
+      if (opts.where?.trim()) {
+        try {
+          const parsed = JSON.parse(opts.where.trim()) as unknown;
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('MongoDB filter must be a JSON object');
+          }
+          filter = parsed as Document;
+        } catch (err) {
+          throw new Error(err instanceof Error ? err.message : 'Invalid JSON filter');
+        }
+      }
+      const total = await col.countDocuments(filter);
+      const cursor = col.find(filter);
+      if (opts.orderBy) {
+        cursor.sort({ [opts.orderBy]: opts.orderDir === 'desc' ? -1 : 1 });
+      }
+      const docs = await cursor.skip(skip).limit(pageSize).toArray();
+      const rows = normalizeRows(docs as Record<string, unknown>[]);
+      const colSet = new Set<string>(['_id']);
+      for (const r of rows) {
+        for (const k of Object.keys(r)) colSet.add(k);
+      }
+      return {
+        columns: [...colSet],
+        primaryKeys: ['_id'],
+        rows,
+        total,
+        page,
+        pageSize,
+      };
+    }
+
     const structure = await this.getTableStructure(userId, sessionId, database, table);
     const columns = structure.columns.map((c) => c.name);
     const page = Math.max(1, Math.floor(opts.page || 1));
@@ -587,6 +825,14 @@ class DbSessionManager {
     const session = this.get(userId, sessionId);
     const driver = await this.ensureDatabase(session, database);
     const entries = Object.entries(values);
+    if (driver.engine === 'mongodb') {
+      const doc: Document = {};
+      for (const [k, v] of entries) {
+        doc[k] = k === '_id' && typeof v === 'string' && /^[0-9a-fA-F]{24}$/.test(v) ? new ObjectId(v) : parseMongoInputValue(v);
+      }
+      await driver.client.db(database).collection(table).insertOne(doc);
+      return;
+    }
     if (entries.length === 0) throw new Error('No column values provided');
 
     if (driver.engine === 'mysql') {
@@ -621,6 +867,15 @@ class DbSessionManager {
     const pkEntries = Object.entries(primaryKeyValues);
     if (changeEntries.length === 0) return;
     if (pkEntries.length === 0) throw new Error('Primary key is required to update a row');
+    if (driver.engine === 'mongodb') {
+      const $set: Document = {};
+      for (const [k, v] of changeEntries) {
+        if (k !== '_id') $set[k] = parseMongoInputValue(v);
+      }
+      if (Object.keys($set).length === 0) return;
+      await driver.client.db(database).collection(table).updateOne(toMongoIdFilter(primaryKeyValues._id), { $set });
+      return;
+    }
 
     if (driver.engine === 'mysql') {
       const setSql = changeEntries.map(([k]) => `${quoteMysqlId(k)} = ?`).join(', ');
@@ -652,6 +907,10 @@ class DbSessionManager {
     const driver = await this.ensureDatabase(session, database);
     const pkEntries = Object.entries(primaryKeyValues);
     if (pkEntries.length === 0) throw new Error('Primary key is required to delete a row');
+    if (driver.engine === 'mongodb') {
+      await driver.client.db(database).collection(table).deleteOne(toMongoIdFilter(primaryKeyValues._id));
+      return;
+    }
 
     if (driver.engine === 'mysql') {
       const whereSql = pkEntries.map(([k]) => `${quoteMysqlId(k)} = ?`).join(' AND ');
@@ -678,6 +937,49 @@ class DbSessionManager {
     const session = this.get(userId, sessionId);
     const driver = await this.ensureDatabase(session, database);
     const started = Date.now();
+
+    if (driver.engine === 'mongodb') {
+      let parsed: Record<string, unknown>;
+      try {
+        const raw = JSON.parse(sql) as unknown;
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          throw new Error('MongoDB query must be a JSON object');
+        }
+        parsed = raw as Record<string, unknown>;
+      } catch (err) {
+        throw new Error(err instanceof Error ? err.message : 'Invalid JSON query');
+      }
+      const targetDb = driver.client.db(database || 'admin');
+      if (typeof parsed.collection === 'string' && parsed.collection) {
+        const col = targetDb.collection(parsed.collection);
+        const docs = Array.isArray(parsed.aggregate)
+          ? await col.aggregate(parsed.aggregate as Document[]).toArray()
+          : await col
+              .find((parsed.filter && typeof parsed.filter === 'object' ? parsed.filter : {}) as Document)
+              .sort((parsed.sort && typeof parsed.sort === 'object' ? parsed.sort : {}) as Record<string, 1 | -1>)
+              .limit(typeof parsed.limit === 'number' && parsed.limit > 0 ? Math.min(500, parsed.limit) : 100)
+              .toArray();
+        const rows = normalizeRows(docs as Record<string, unknown>[]);
+        const colSet = new Set<string>();
+        for (const r of rows) for (const k of Object.keys(r)) colSet.add(k);
+        return {
+          columns: [...colSet],
+          rows,
+          rowCount: rows.length,
+          affectedRows: null,
+          durationMs: Date.now() - started,
+        };
+      }
+      const res = await targetDb.command(parsed as Document);
+      const rows = normalizeRows([res as Record<string, unknown>]);
+      return {
+        columns: Object.keys(rows[0] ?? {}),
+        rows,
+        rowCount: 1,
+        affectedRows: null,
+        durationMs: Date.now() - started,
+      };
+    }
 
     if (driver.engine === 'mysql') {
       const [result, fields] = await driver.client.query(sql);

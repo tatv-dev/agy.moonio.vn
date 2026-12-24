@@ -1,4 +1,4 @@
-export type DbEngine = 'mysql' | 'postgres';
+export type DbEngine = 'mysql' | 'postgres' | 'mongodb';
 export type DbConnectionType = 'direct' | 'cloudflare' | 'ssh_tunnel';
 
 export type DbConnection = {

@@ -207,7 +207,7 @@ export function DbHomeView({ connections, loading, onRefresh, onOpenConnection }
                   </td>
                   <td>
                     <span className="settings-status ssh-inline-badge">
-                      <Database size={11} /> {c.engine === 'postgres' ? 'PostgreSQL' : 'MySQL'}
+                      <Database size={11} /> {c.engine === 'postgres' ? 'PostgreSQL' : c.engine === 'mongodb' ? 'MongoDB' : 'MySQL'}
                     </span>
                   </td>
                   <td>

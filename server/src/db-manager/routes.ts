@@ -16,13 +16,13 @@ const CF_HOSTNAME_RE = /^[a-zA-Z0-9.-]{1,253}$/;
 const ConnectionPayloadSchema = z
   .object({
     name: z.string().trim().min(1, 'Name is required').max(120),
-    engine: z.enum(['mysql', 'postgres']).default('mysql'),
+    engine: z.enum(['mysql', 'postgres', 'mongodb']).default('mysql'),
     connectionType: z.enum(['direct', 'cloudflare', 'ssh_tunnel']).default('direct'),
     host: z.string().trim().max(253).default('127.0.0.1'),
     port: z.coerce.number().int().min(1).max(65535).default(3306),
     cfHostname: z.string().trim().max(253).default(''),
     sshServerId: z.string().trim().max(64).nullable().optional(),
-    dbUser: z.string().trim().min(1, 'Database user is required').max(64),
+    dbUser: z.string().trim().max(64).default(''),
     password: z.string().max(1024).optional(),
     defaultDatabase: z.string().trim().max(128).default(''),
     useSsl: z.boolean().default(false),
@@ -31,6 +31,13 @@ const ConnectionPayloadSchema = z
     description: z.string().trim().max(500).default(''),
   })
   .superRefine((val, ctx) => {
+    if (val.engine !== 'mongodb' && !val.dbUser) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dbUser'],
+        message: 'Database user is required',
+      });
+    }
     if (val.connectionType === 'cloudflare') {
       if (!val.cfHostname || !CF_HOSTNAME_RE.test(val.cfHostname)) {
         ctx.addIssue({

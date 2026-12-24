@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { decryptSecret, encryptSecret } from '../auth/crypto.js';
 import { getDb } from '../db/index.js';
 
-export type DbEngine = 'mysql' | 'postgres';
+export type DbEngine = 'mysql' | 'postgres' | 'mongodb';
 export type DbConnectionType = 'direct' | 'cloudflare' | 'ssh_tunnel';
 
 export type DbConnectionDTO = {

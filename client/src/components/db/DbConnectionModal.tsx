@@ -45,8 +45,12 @@ export function DbConnectionModal({ connection, onClose, onSave }: DbConnectionM
   function switchEngine(next: DbEngine) {
     setEngine(next);
     if (!connection) {
-      setPort(next === 'postgres' ? 5432 : 3306);
-      setDbUser((prev) => (prev === 'root' && next === 'postgres' ? 'postgres' : prev === 'postgres' && next === 'mysql' ? 'root' : prev));
+      setPort(next === 'postgres' ? 5432 : next === 'mongodb' ? 27017 : 3306);
+      setDbUser((prev) => {
+        if (next === 'mongodb') return '';
+        if (!prev || prev === 'root' || prev === 'postgres') return next === 'postgres' ? 'postgres' : 'root';
+        return prev;
+      });
     }
   }
 
@@ -131,14 +135,14 @@ export function DbConnectionModal({ connection, onClose, onSave }: DbConnectionM
 
             <div className="ssh-field ssh-field-full">
               <span>Database engine</span>
-              <div className="ssh-conn-toggle" role="group" aria-label="Database engine">
+              <div className="db-conn-toggle-3" role="group" aria-label="Database engine">
                 <button
                   type="button"
                   className="ssh-conn-btn"
                   data-active={engine === 'mysql'}
                   onClick={() => switchEngine('mysql')}
                 >
-                  <Database size={14} /> MySQL / MariaDB
+                  <Database size={14} /> MySQL
                 </button>
                 <button
                   type="button"
@@ -147,6 +151,14 @@ export function DbConnectionModal({ connection, onClose, onSave }: DbConnectionM
                   onClick={() => switchEngine('postgres')}
                 >
                   <Database size={14} /> PostgreSQL
+                </button>
+                <button
+                  type="button"
+                  className="ssh-conn-btn"
+                  data-active={engine === 'mongodb'}
+                  onClick={() => switchEngine('mongodb')}
+                >
+                  <Database size={14} /> MongoDB
                 </button>
               </div>
             </div>
@@ -251,7 +263,8 @@ export function DbConnectionModal({ connection, onClose, onSave }: DbConnectionM
                 type="text"
                 value={dbUser}
                 onChange={(e) => setDbUser(e.target.value)}
-                required
+                placeholder={engine === 'mongodb' ? 'Optional for MongoDB' : undefined}
+                required={engine !== 'mongodb'}
               />
             </label>
 

@@ -225,7 +225,7 @@ function runMigrations(db: Database.Database): void {
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
       name TEXT NOT NULL,
-      engine TEXT NOT NULL DEFAULT 'mysql' CHECK (engine IN ('mysql', 'postgres')),
+      engine TEXT NOT NULL DEFAULT 'mysql' CHECK (engine IN ('mysql', 'postgres', 'mongodb')),
       connection_type TEXT NOT NULL DEFAULT 'direct' CHECK (connection_type IN ('direct', 'cloudflare', 'ssh_tunnel')),
       host TEXT NOT NULL DEFAULT '127.0.0.1',
       port INTEGER NOT NULL DEFAULT 3306,
@@ -251,6 +251,39 @@ function runMigrations(db: Database.Database): void {
 
   // Keep the original account key and CODEX_HOME so existing threads still resume.
   db.transaction(() => {
+    const dbConnTable = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='db_connections'").get() as { sql?: string } | undefined;
+    if (dbConnTable?.sql && !dbConnTable.sql.includes("'mongodb'")) {
+      db.exec(`
+        CREATE TABLE db_connections_next (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          engine TEXT NOT NULL DEFAULT 'mysql' CHECK (engine IN ('mysql', 'postgres', 'mongodb')),
+          connection_type TEXT NOT NULL DEFAULT 'direct' CHECK (connection_type IN ('direct', 'cloudflare', 'ssh_tunnel')),
+          host TEXT NOT NULL DEFAULT '127.0.0.1',
+          port INTEGER NOT NULL DEFAULT 3306,
+          cf_hostname TEXT NOT NULL DEFAULT '',
+          ssh_server_id TEXT,
+          db_user TEXT NOT NULL DEFAULT 'root',
+          password_enc TEXT,
+          password_iv TEXT,
+          password_tag TEXT,
+          default_database TEXT NOT NULL DEFAULT '',
+          use_ssl INTEGER NOT NULL DEFAULT 0,
+          color_token TEXT NOT NULL DEFAULT 'c3',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          description TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (ssh_server_id) REFERENCES ssh_servers(id) ON DELETE SET NULL
+        );
+        INSERT INTO db_connections_next SELECT * FROM db_connections;
+        DROP TABLE db_connections;
+        ALTER TABLE db_connections_next RENAME TO db_connections;
+        CREATE INDEX IF NOT EXISTS idx_db_connections_user ON db_connections(user_id);
+      `);
+    }
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_profile'").get()) {
       db.exec(`INSERT INTO codex_profiles(id, name, is_default, account_key, identity)
                SELECT 'default', 'Original', 1, account_key, identity FROM codex_profile WHERE id = 1;

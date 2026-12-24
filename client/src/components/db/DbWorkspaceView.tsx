@@ -76,7 +76,14 @@ export function DbWorkspaceView({ connection, active }: DbWorkspaceViewProps) {
 
   const [mainTab, setMainTab] = useState<MainTab>('data');
   const [queryTabs, setQueryTabs] = useState<QueryTab[]>([
-    { id: 'q-1', name: 'Query 1', sql: 'SELECT 1;', running: false, result: null, error: '' },
+    {
+      id: 'q-1',
+      name: 'Query 1',
+      sql: connection.engine === 'mongodb' ? '{\n  "ping": 1\n}' : 'SELECT 1;',
+      running: false,
+      result: null,
+      error: '',
+    },
   ]);
 
   // Data tab state
@@ -452,7 +459,7 @@ export function DbWorkspaceView({ connection, active }: DbWorkspaceViewProps) {
                   type="text"
                   value={whereText}
                   onChange={(e) => setWhereText(e.target.value)}
-                  placeholder="WHERE filter (e.g. id > 10 AND status = 'active')"
+                  placeholder={connection.engine === 'mongodb' ? 'JSON filter (e.g. {"status": "active"})' : "WHERE filter (e.g. id > 10 AND status = 'active')"}
                   aria-label="WHERE filter"
                 />
               </form>
@@ -657,7 +664,11 @@ export function DbWorkspaceView({ connection, active }: DbWorkspaceViewProps) {
                   void runQueryTab(activeQuery.id);
                 }
               }}
-              placeholder="Write SQL query here… (Ctrl+Enter or F9 to run)"
+              placeholder={
+                connection.engine === 'mongodb'
+                  ? 'JSON query, e.g. {"collection": "users", "filter": {}, "limit": 50} or {"ping": 1} (Ctrl+Enter to run)'
+                  : 'Write SQL query here… (Ctrl+Enter or F9 to run)'
+              }
               spellCheck={false}
             />
 
