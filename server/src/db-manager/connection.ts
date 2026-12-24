@@ -188,7 +188,7 @@ async function connectDriver(
       password: conn.password ?? '',
       database: targetDb,
       connectionTimeoutMillis: timeoutMs,
-      ...(transport.stream ? { stream: transport.stream } : {}),
+      ...(transport.stream ? { stream: () => transport.stream } : {}),
       ...(conn.useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
     });
     await client.connect();
