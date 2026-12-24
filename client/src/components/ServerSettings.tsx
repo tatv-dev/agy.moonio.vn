@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Database, FolderCheck, FolderLock, RefreshCw, Server, Trash2, Users, Wrench } from 'lucide-react';
+import { ChevronDown, Database, FolderCheck, FolderLock, RefreshCw, Save, Server, Trash2, Users, Wrench } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AllowedRoot } from '../lib/types';
 
@@ -302,7 +302,8 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
                     <div className="settings-table-actions">
                       <button
                         type="button"
-                        className="ui-button settings-secondary"
+                        className="ui-button settings-secondary settings-icon-btn"
+                        title="Check access for Antigravity" aria-label="Check access for Antigravity"
                         disabled={checkingAccess}
                         onClick={() => {
                           const runAs = agyUser ? `${agyUser}:${agyGroup || agyUser}` : '';
@@ -311,7 +312,7 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
                           void runAccessCheck(runAs);
                         }}
                       >
-                        <FolderCheck size={14} /> Check access
+                        <FolderCheck size={15} aria-hidden="true" />
                       </button>
                     </div>
                   </td>
@@ -341,7 +342,8 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
                     <div className="settings-table-actions">
                       <button
                         type="button"
-                        className="ui-button settings-secondary"
+                        className="ui-button settings-secondary settings-icon-btn"
+                        title="Check access for Codex" aria-label="Check access for Codex"
                         disabled={checkingAccess}
                         onClick={() => {
                           const runAs = codexUser ? `${codexUser}:${codexGroup || codexUser}` : '';
@@ -350,17 +352,18 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
                           void runAccessCheck(runAs);
                         }}
                       >
-                        <FolderCheck size={14} /> Check access
+                        <FolderCheck size={15} aria-hidden="true" />
                       </button>
                       {identities.canSwitchUser && (
                         <button
                           type="button"
-                          className="ui-button settings-secondary"
+                          className="ui-button settings-secondary settings-icon-btn"
+                          aria-label="Sync profile owner" aria-busy={syncingProfile}
                           disabled={syncingProfile || savingIdentities}
                           title="Run chown -R on the Codex profile directory to match the saved Codex user/group"
                           onClick={() => void syncCodexProfileOwner()}
                         >
-                          <Wrench size={14} /> {syncingProfile ? 'Syncing…' : 'Sync profile owner'}
+                          <Wrench size={15} aria-hidden="true" />
                         </button>
                       )}
                     </div>
@@ -371,8 +374,8 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
           </div>
 
           <div className="settings-actions">
-            <button type="button" className="ui-button work-primary" disabled={!identities.canSwitchUser || savingIdentities} onClick={() => void saveIdentities()}>
-              {savingIdentities ? 'Saving…' : 'Save CLI accounts'}
+            <button type="button" className="ui-button work-primary settings-icon-btn" title="Save CLI accounts" aria-label="Save CLI accounts" aria-busy={savingIdentities} disabled={!identities.canSwitchUser || savingIdentities} onClick={() => void saveIdentities()}>
+              <Save size={15} aria-hidden="true" />
             </button>
           </div>
 
