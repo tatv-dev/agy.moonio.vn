@@ -122,6 +122,7 @@ type SharedBridge = {
   refs: number;
   idleTimer: NodeJS.Timeout | null;
   readyPromise: Promise<void>;
+  recentLogs: string[];
   closeNow: () => void;
 };
 
@@ -134,7 +135,9 @@ export function stopAllCloudflareBridges(): void {
   cfBridges.clear();
 }
 
-async function acquireCloudflareBridge(cfHostname: string): Promise<{ port: number; release: () => void }> {
+async function acquireCloudflareBridge(
+  cfHostname: string,
+): Promise<{ port: number; release: () => void; invalidate: () => void; getLastError: () => string | null }> {
   if (!CF_HOSTNAME_RE.test(cfHostname)) {
     throw new Error('Invalid Cloudflare Tunnel hostname');
   }
@@ -156,6 +159,21 @@ async function acquireCloudflareBridge(cfHostname: string): Promise<{ port: numb
         windowsHide: true,
       },
     );
+
+    const recentLogs: string[] = [];
+    const appendLogs = (chunk: string | Buffer) => {
+      for (const rawLine of chunk.toString().split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        recentLogs.push(line);
+        if (recentLogs.length > 10) recentLogs.shift();
+        if (/\berr\b|error|failed|denied|refused|403|404|502|503/i.test(line)) {
+          console.error(`[ssh/cloudflared] ${cfHostname}: ${line}`);
+        }
+      }
+    };
+    child.stdout?.on('data', appendLogs);
+    child.stderr?.on('data', appendLogs);
 
     const closeNow = () => {
       if (bridge && bridge.idleTimer) {
@@ -185,6 +203,7 @@ async function acquireCloudflareBridge(cfHostname: string): Promise<{ port: numb
       refs: 1,
       idleTimer: null,
       readyPromise,
+      recentLogs,
       closeNow,
     };
     cfBridges.set(cfHostname, bridge);
@@ -211,9 +230,21 @@ async function acquireCloudflareBridge(cfHostname: string): Promise<{ port: numb
     }
   };
 
+  const invalidate = () => {
+    released = true;
+    activeBridge.closeNow();
+  };
+
+  const getLastError = () => {
+    const match = [...activeBridge.recentLogs]
+      .reverse()
+      .find((l) => /\berr\b|error|failed|denied|refused|timeout|403|404|502|503|websocket/i.test(l));
+    return match ?? null;
+  };
+
   try {
     await activeBridge.readyPromise;
-    return { port: activeBridge.port, release };
+    return { port: activeBridge.port, release, invalidate, getLastError };
   } catch (err) {
     release();
     throw err;
@@ -223,9 +254,10 @@ async function acquireCloudflareBridge(cfHostname: string): Promise<{ port: numb
 function connectSshOnce(
   server: SshServerWithSecrets,
   timeoutMs: number,
+  resetBridgeOnHandshakeError = false,
 ): Promise<{ client: Client; close: () => void }> {
   return (async () => {
-    let bridge: { port: number; release: () => void } | null = null;
+    let bridge: { port: number; release: () => void; invalidate: () => void; getLastError: () => string | null } | null = null;
     let host = server.host;
     let port = server.port;
 
@@ -265,8 +297,17 @@ function connectSshOnce(
         if (settled) return;
         settled = true;
         client.off('ready', onReady);
+        const cfErr = bridge?.getLastError() ?? null;
+        if (resetBridgeOnHandshakeError && /Connection lost before handshake|ECONNRESET|EPIPE|Timed out while waiting for handshake/i.test(err.message)) {
+          bridge?.invalidate();
+          bridge = null;
+        }
         close();
-        reject(err);
+        if (cfErr) {
+          reject(new Error(`${err.message} (cloudflared: ${cfErr})`));
+        } else {
+          reject(err);
+        }
       };
 
       client.once('ready', onReady);
@@ -307,12 +348,12 @@ export async function openSshConnection(
   timeoutMs = 20_000,
 ): Promise<{ client: Client; close: () => void }> {
   try {
-    return await connectSshOnce(server, timeoutMs);
+    return await connectSshOnce(server, timeoutMs, true);
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (/Connection lost before handshake|ECONNRESET|EPIPE|Timed out while waiting for handshake/i.test(msg)) {
       await new Promise((r) => setTimeout(r, 600));
-      return connectSshOnce(server, timeoutMs);
+      return connectSshOnce(server, timeoutMs, false);
     }
     throw err;
   }
