@@ -549,7 +549,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
           <aside id="workspace-inspector" className="ide-right ide-inspector-pane" aria-label="Workspace inspector">
             <header className="ide-pane-bar ide-inspector-bar"><strong>Settings</strong><button type="button" className="ui-button" aria-label="Close inspector" onClick={closeInspector}><X size={16} /></button></header>
             <div className="ide-fill ide-inspector-content">
-              <WorkspaceSettings key={settingsTab} user={user} roots={roots} projects={projects} codexConnected={codex?.connected ?? false} agyCatalog={agyCatalog} defaultModel={defaultModel} onDefaultModelChange={setDefaultModel} initialTab={settingsTab} onCodexChange={setCodex} onSkillsChanged={() => setSkillsRevision(v => v + 1)} onAgyRoutingChanged={handleAgyRoutingChanged} />
+              <WorkspaceSettings key={settingsTab} user={user} roots={roots} projects={projects} projectId={activeProjectId ?? undefined} codexProfileId={(codexProfiles?.find(p => p.isDefault && p.connected) ?? codexProfiles?.find(p => p.connected))?.id} codexConnected={codex?.connected ?? false} agyCatalog={agyCatalog} defaultModel={defaultModel} onDefaultModelChange={setDefaultModel} initialTab={settingsTab} onCodexChange={setCodex} onSkillsChanged={() => setSkillsRevision(v => v + 1)} onAgyRoutingChanged={handleAgyRoutingChanged} />
             </div>
           </aside>
         </>}

@@ -1,13 +1,13 @@
 import { DefaultProfileButton, ProfileQuotaLine } from './ProfileControls';
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, Bot, UserRound, Users, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
 import { ServerSettings } from './ServerSettings';
 import { SkillsSettings } from './SkillsSettings';
 import { UsersSettings } from './UsersSettings';
-import { buildAgyModelRows, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
+import { UnifiedModelMenu, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
 import type { AllowedRoot, AuthUser, DefaultModelPref, Project } from '../lib/types';
 
 const sections = [
@@ -478,75 +478,53 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
 }
 
 function DefaultModelCard({
-  admin,
-  codexConnected,
+  projectId, codexProfileId, codexConnected,
   agyCatalog,
   defaultModel,
   onDefaultModelChange,
 }: {
-  admin: boolean;
-  codexConnected: boolean;
+  projectId?: string; codexProfileId?: string; codexConnected: boolean;
   agyCatalog?: AgyModelsState;
   defaultModel: DefaultModelPref | null;
   onDefaultModelChange: (next: DefaultModelPref | null) => void;
 }) {
   const [agyModels, setAgyModels] = useState<AgyModelsState | undefined>(agyCatalog);
   const [codexModels, setCodexModels] = useState<CodexCatalogModel[]>([]);
-  const [provider, setProvider] = useState<'acp' | 'codex'>(() => (defaultModel?.provider === 'codex' && admin ? 'codex' : 'acp'));
+  const [provider, setProvider] = useState<'acp' | 'codex'>(() => (defaultModel?.provider === 'codex' ? 'codex' : 'acp'));
   const [modelId, setModelId] = useState(() => defaultModel?.modelId ?? '');
   const [reasoningId, setReasoningId] = useState(() => defaultModel?.reasoningId ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState('');
   useEffect(() => {
-    if (agyCatalog?.options.length) setAgyModels(agyCatalog);
-  }, [agyCatalog]);
+    const controller = new AbortController();
+    const options = { cache: 'no-store', signal: controller.signal } as const;
+    const agyUrl = '/api/agy/models' + (projectId ? '?projectId=' + encodeURIComponent(projectId) : '');
+    const codexUrl = '/api/codex/models' + (codexProfileId ? '?profileId=' + encodeURIComponent(codexProfileId) : '');
+    setLoading(true); setCatalogError(''); setAgyModels(agyCatalog); setCodexModels([]);
+    const agy = api<{ models: AgyModelsState | null }>(agyUrl, options).then(({ models }) => {
+      if (!controller.signal.aborted && models?.options.length) setAgyModels(models);
+    });
+    const codex = (codexProfileId || codexConnected) && api<{ connected: boolean; models: CodexCatalogModel[] }>(codexUrl, options).then(res => {
+      if (!controller.signal.aborted && res.connected) setCodexModels(res.models);
+    });
+    void Promise.allSettled([agy, codex]).then(results => {
+      if (controller.signal.aborted) return;
+      setLoading(false);
+      if (results.some(result => result.status === 'rejected')) setCatalogError('Some models could not be loaded. Refresh to retry.');
+    });
+    return () => controller.abort();
+  }, [projectId, codexProfileId, codexConnected, agyCatalog, refresh]);
 
-  useEffect(() => {
-    let active = true;
-    void api<{ models: AgyModelsState | null }>('/api/agy/models', { cache: 'no-store' })
-      .then((res) => { if (active && res.models?.options.length) setAgyModels(res.models); })
-      .catch(() => {});
-    if (admin && codexConnected) {
-      void api<{ connected: boolean; models: CodexCatalogModel[] }>('/api/codex/models', { cache: 'no-store' })
-        .then((res) => { if (active && res.connected) setCodexModels(res.models); })
-        .catch(() => {});
-    } else {
-      setCodexModels([]);
-    }
-    return () => { active = false; };
-  }, [admin, codexConnected]);
-
-  const agyGroups = provider === 'acp'
-    ? buildAgyModelRows(agyModels ? { ...agyModels, currentId: modelId || agyModels.currentId } : undefined, 'acp')
-    : [];
-
-  const selectedAgyGroup = provider === 'acp'
-    ? agyGroups.find((g) =>
-        g.defaultModelId === modelId ||
-        g.levels?.some((l) => l.modelId === modelId) ||
-        g.subModels?.some((s) => s.defaultModelId === modelId || s.levels?.some((l) => l.modelId === modelId)),
-      )
-    : undefined;
-
-  const selectedAgySub = selectedAgyGroup?.subModels?.find((s) =>
-    s.defaultModelId === modelId || s.levels?.some((l) => l.modelId === modelId),
-  );
-
-  const agyLevelChoices = selectedAgySub?.levels?.length
-    ? selectedAgySub.levels
-    : (selectedAgyGroup?.levels ?? []);
-
-  const codexReasoningOptions = provider === 'codex'
-    ? (codexModels.find((m) => m.id === modelId)?.efforts ?? [])
-    : [];
-
-  const activeAgyLevelValue = agyLevelChoices.length
-    ? (agyLevelChoices.find((l) => l.modelId === modelId && (l.reasoningId ?? '') === reasoningId)?.id
-      ?? agyLevelChoices.find((l) => l.modelId === modelId)?.id
-      ?? '')
-    : '';
+  const codexReasoningOptions = codexModels.find(m => m.id === modelId)?.efforts ?? [];
+  const menuModels = agyModels && {
+    ...agyModels, currentId: provider === 'acp' ? modelId || null : null,
+    reasoning: agyModels.reasoning && { ...agyModels.reasoning, currentId: reasoningId || null },
+  };
 
   const isSaved = Boolean(
     defaultModel &&
@@ -566,8 +544,7 @@ function DefaultModelCard({
     return reasonName ? `${rawName} (${reasonName})` : rawName;
   }
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
+  async function save() {
     const trimmedModel = modelId.trim();
     if (!trimmedModel || busy || isSaved) return;
     setBusy(true); setError(''); setNotice('');
@@ -615,12 +592,12 @@ function DefaultModelCard({
 
   return (
     <section className="settings-card" aria-labelledby="default-model-heading">
-      <form className="settings-form default-model-form" onSubmit={(e) => void save(e)}>
+      <div className="default-model-form">
         <div className="settings-card-toolbar">
           <header className="settings-card-heading"><Cpu size={17} /><h3 id="default-model-heading">Default model</h3></header>
           <div className="settings-actions default-model-actions">
             <button
-              type="submit"
+              type="button" onClick={() => void save()}
               className="ui-button work-primary"
               disabled={busy || !modelId.trim() || isSaved}
               aria-label={isSaved ? 'Default model saved' : 'Save default model'}
@@ -644,151 +621,27 @@ function DefaultModelCard({
         </div>
         <div className="default-model-current" role="status">
           <CheckCircle2 size={14} aria-hidden="true" />
-          <span>{defaultModel ? (defaultModel.provider === 'codex' ? 'Codex' : 'Antigravity') + ' \u00b7 ' + (defaultModel.label ?? defaultModel.modelId) : 'Using CLI default'}</span>
+          <span>{modelId ? (provider === 'codex' ? 'Codex' : 'Antigravity') + ' \u00b7 ' + (isSaved && defaultModel?.label ? defaultModel.label : computeLabel(modelId)) : 'Using CLI default'}</span>
         </div>
-        {admin && codexConnected && (
-          <div className="model-provider-switch" role="group" aria-label="Provider">
-            {(['acp', 'codex'] as const).map(id => (
-              <button key={id} type="button" disabled={busy} aria-pressed={provider === id} onClick={() => {
-                if (provider === id) return;
-                setProvider(id); setModelId(''); setReasoningId(''); setError(''); setNotice('');
-              }}>
-                {id === 'acp' ? <><Sparkles size={14} /> Antigravity</> : <><Bot size={14} /> Codex</>}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="default-model-fields">
-          <label>
-            Model
-            {provider === 'acp' && agyGroups.length > 0 ? (
-              <div className="users-select-wrap">
-                <select
-                  value={selectedAgyGroup?.key ?? (modelId ? '__custom__' : '')}
-                  disabled={busy}
-                  onChange={(e) => {
-                    const group = agyGroups.find((g) => g.key === e.target.value);
-                    if (!group) { setModelId(''); setReasoningId(''); return; }
-                    const firstLevel = group.subModels?.[0]?.levels?.[0] ?? group.levels?.[0];
-                    setModelId(group.defaultModelId);
-                    setReasoningId(firstLevel?.reasoningId ?? '');
-                  }}
-                  required
-                >
-                  <option value="">Select a model…</option>
-                  {agyGroups.map((group) => (
-                    <option key={group.key} value={group.key}>{group.name}</option>
-                  ))}
-                  {modelId && !selectedAgyGroup && (
-                    <option value="__custom__">{modelId}</option>
-                  )}
-                </select>
-                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-              </div>
-            ) : provider === 'codex' && codexModels.length > 0 ? (
-              <div className="users-select-wrap">
-                <select
-                  value={modelId}
-                  disabled={busy}
-                  onChange={(e) => {
-                    setModelId(e.target.value);
-                    setReasoningId('');
-                  }}
-                  required
-                >
-                  <option value="">Select a model…</option>
-                  {codexModels.map((opt) => (
-                    <option key={opt.id} value={opt.id}>{opt.name}</option>
-                  ))}
-                  {modelId && !codexModels.some((o) => o.id === modelId) && (
-                    <option value={modelId}>{modelId}</option>
-                  )}
-                </select>
-                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-              </div>
-            ) : (
-              <input
-                type="text"
-                placeholder={provider === 'codex' ? 'e.g. gpt-5-codex' : 'Open a chat once to load list, or enter model ID'}
-                value={modelId}
-                onChange={(e) => setModelId(e.target.value)}
-                disabled={busy}
-                required
-              />
-            )}
-          </label>
-
-          {provider === 'acp' && selectedAgyGroup?.subModels && selectedAgyGroup.subModels.length > 0 && (
-            <label>
-              Planner model
-              <div className="users-select-wrap">
-                <select
-                  value={selectedAgySub?.key ?? ''}
-                  disabled={busy}
-                  onChange={(e) => {
-                    const sub = selectedAgyGroup.subModels?.find((s) => s.key === e.target.value);
-                    if (!sub) return;
-                    const defaultLevel = sub.levels?.find((l) => l.modelId === sub.defaultModelId) ?? sub.levels?.[0];
-                    setModelId(sub.defaultModelId);
-                    setReasoningId(defaultLevel?.reasoningId ?? '');
-                  }}
-                >
-                  {selectedAgyGroup.subModels.map((sub) => (
-                    <option key={sub.key} value={sub.key}>{sub.name}</option>
-                  ))}
-                </select>
-                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-              </div>
-            </label>
-          )}
-
-          {provider === 'acp' && agyLevelChoices.length > 0 && (
-            <label>
-              Reasoning effort
-              <div className="users-select-wrap">
-                <select
-                  value={activeAgyLevelValue}
-                  disabled={busy}
-                  onChange={(e) => {
-                    const level = agyLevelChoices.find((l) => l.id === e.target.value);
-                    if (!level) return;
-                    setModelId(level.modelId);
-                    setReasoningId(level.reasoningId ?? '');
-                  }}
-                >
-                  {agyLevelChoices.map((level) => (
-                    <option key={level.id} value={level.id}>{level.label}</option>
-                  ))}
-                </select>
-                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-              </div>
-            </label>
-          )}
-
-          {provider === 'codex' && codexReasoningOptions.length > 0 && (
-            <label>
-              Reasoning effort
-              <div className="users-select-wrap">
-                <select value={reasoningId} onChange={(e) => setReasoningId(e.target.value)} disabled={busy}>
-                  <option value="">Model default</option>
-                  {codexReasoningOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>{opt.name}</option>
-                  ))}
-                </select>
-                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-              </div>
-            </label>
-          )}
-        </div>
+        {catalogError && <p className="chat-error" role="alert">{catalogError}</p>}
+        <UnifiedModelMenu embedded selectedProvider={provider} agyModels={menuModels} codexModels={codexModels}
+          localModels={[]} activeLocalModelId={null} localCatalogStatus=""
+          activeCodexModelId={provider === 'codex' ? modelId : null} activeCodexReasoningId={reasoningId || null}
+          loading={loading} canViewQuota={false} quotaRevision={0} quotaUsage={undefined} onQuotaUsage={() => {}}
+          onRefresh={() => setRefresh(v => v + 1)} onClose={() => {}}
+          onSelectModel={(next, id, level) => {
+            if (busy || next === 'local' || !id) return;
+            setProvider(next); setModelId(id); setReasoningId(level ?? ''); setError(''); setNotice('');
+          }} />
         {error && <p className="chat-error" role="alert">{error}</p>}
         {notice && <span className="sr-only" role="status">{notice}</span>}
-      </form>
+      </div>
     </section>
   );
 }
 
-export function WorkspaceSettings({ user, roots, projects = [], codexConnected = false, agyCatalog, defaultModel = null, onDefaultModelChange, initialTab = 'accounts', onCodexChange, onSkillsChanged, onAgyRoutingChanged }: {
-  user: AuthUser; roots: AllowedRoot[]; projects?: Project[]; codexConnected?: boolean; agyCatalog?: AgyModelsState; defaultModel?: DefaultModelPref | null; onDefaultModelChange?: (next: DefaultModelPref | null) => void; initialTab?: SettingsTab; onCodexChange: (state: CodexAccountState) => void; onSkillsChanged?: () => void; onAgyRoutingChanged?: () => void;
+export function WorkspaceSettings({ user, roots, projects = [], projectId, codexProfileId, codexConnected = false, agyCatalog, defaultModel = null, onDefaultModelChange, initialTab = 'accounts', onCodexChange, onSkillsChanged, onAgyRoutingChanged }: {
+  user: AuthUser; roots: AllowedRoot[]; projects?: Project[]; projectId?: string; codexProfileId?: string; codexConnected?: boolean; agyCatalog?: AgyModelsState; defaultModel?: DefaultModelPref | null; onDefaultModelChange?: (next: DefaultModelPref | null) => void; initialTab?: SettingsTab; onCodexChange: (state: CodexAccountState) => void; onSkillsChanged?: () => void; onAgyRoutingChanged?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const admin = user.role === 'admin';
@@ -804,7 +657,7 @@ export function WorkspaceSettings({ user, roots, projects = [], codexConnected =
           <PasswordDisclosure user={user} />
         </section>
         <DefaultModelCard
-          admin={admin}
+          projectId={projectId} codexProfileId={codexProfileId}
           codexConnected={codexConnected}
           agyCatalog={agyCatalog}
           defaultModel={defaultModel}

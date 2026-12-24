@@ -536,17 +536,12 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .password-actions { justify-content: flex-end; gap: 4px; }
 .default-model-current { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .default-model-current svg { flex: none; color: var(--success); }
-.model-provider-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 3px; }
-.model-provider-switch button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; border-radius: 5px; color: var(--muted); cursor: pointer; font-size: 12px; font-weight: 600; }
-.model-provider-switch button:hover { color: var(--text); }
-.model-provider-switch button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / .14); }
-.model-provider-switch button[aria-pressed="true"] svg { color: var(--accent); }
-.default-model-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 8px; }
-.default-model-fields label { min-width: 0; font-size: 11px; color: var(--muted); }
-.default-model-fields .users-select-wrap { width: 100%; min-width: 0; }
-.default-model-fields select, .default-model-fields input { min-width: 0; width: 100%; min-height: 34px; font-size: 12px; color: var(--text); font-weight: 400; }
-.default-model-fields select { appearance: none; -webkit-appearance: none; padding: 5px 34px 5px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); text-overflow: ellipsis; cursor: pointer; }
-.default-model-fields select:disabled, .model-provider-switch button:disabled { opacity: .55; cursor: not-allowed; }
+.default-model-form { display: grid; grid-template-columns: minmax(0, 1fr); }
+.default-model-form .composer-model-layers { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.default-model-form .composer-model-picker { width: 100%; box-shadow: none; border-color: var(--border); border-radius: 8px; }
+.default-model-form .composer-model-layers > section { position: relative; inset: auto; grid-area: 1 / 1; width: 100%; max-height: 360px; box-shadow: none; z-index: 1; }
+.default-model-form .composer-model-layers:has(> section) .composer-model-picker,
+.default-model-form .composer-submodel-popup:has(+ .composer-reasoning-popup) { display: none; }
 .explorer-project-row { display: flex; align-items: center; gap: 2px; padding-inline-end: 3px; }
 .explorer-project-entry > svg { flex: none; }
 .explorer-add { color: var(--accent); font-weight: 600; }
