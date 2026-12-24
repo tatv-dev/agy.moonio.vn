@@ -38,20 +38,28 @@ function allocateLoopbackPort(): Promise<number> {
   });
 }
 
-function waitForLoopbackPort(port: number, child: ChildProcess, timeoutMs = 12_000): Promise<void> {
+function waitForBridgeReady(port: number, child: ChildProcess, timeoutMs = 15_000): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
     let stderrBuf = '';
-    child.stderr?.setEncoding('utf8');
-    child.stderr?.on('data', (chunk: string) => {
-      if (stderrBuf.length < 1024) stderrBuf += chunk.slice(0, 1024 - stderrBuf.length);
-    });
+    let fallbackPoll: NodeJS.Timeout | null = null;
+    let fallbackDelay: NodeJS.Timeout | null = null;
 
     const cleanup = () => {
       clearTimeout(deadline);
-      clearInterval(poll);
+      if (fallbackDelay) clearTimeout(fallbackDelay);
+      if (fallbackPoll) clearInterval(fallbackPoll);
+      child.stdout?.off('data', onOutput);
+      child.stderr?.off('data', onOutput);
       child.off('exit', onExit);
       child.off('error', onError);
+    };
+
+    const succeed = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
     };
 
     const fail = (msg: string) => {
@@ -59,6 +67,14 @@ function waitForLoopbackPort(port: number, child: ChildProcess, timeoutMs = 12_0
       settled = true;
       cleanup();
       reject(new Error(msg));
+    };
+
+    const onOutput = (chunk: string | Buffer) => {
+      const text = chunk.toString();
+      if (stderrBuf.length < 1024) stderrBuf += text.slice(0, 1024 - stderrBuf.length);
+      if (/websocket listener|listening on/i.test(text)) {
+        setTimeout(succeed, 150);
+      }
     };
 
     const onExit = (code: number | null) => {
@@ -70,6 +86,8 @@ function waitForLoopbackPort(port: number, child: ChildProcess, timeoutMs = 12_0
       fail(`Failed to start cloudflared (${config.cloudflaredBin}): ${err.message}`);
     };
 
+    child.stdout?.on('data', onOutput);
+    child.stderr?.on('data', onOutput);
     child.once('exit', onExit);
     child.once('error', onError);
 
@@ -82,129 +100,222 @@ function waitForLoopbackPort(port: number, child: ChildProcess, timeoutMs = 12_0
       const socket = net.connect({ host: '127.0.0.1', port });
       socket.once('connect', () => {
         socket.destroy();
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve();
+        succeed();
       });
       socket.once('error', () => {
         socket.destroy();
       });
     };
 
-    const poll = setInterval(tryConnect, 120);
-    tryConnect();
+    fallbackDelay = setTimeout(() => {
+      if (settled) return;
+      tryConnect();
+      fallbackPoll = setInterval(tryConnect, 250);
+    }, 1200);
   });
 }
 
-async function startCloudflareBridge(cfHostname: string): Promise<{ port: number; close: () => void }> {
+type SharedBridge = {
+  hostname: string;
+  port: number;
+  child: ChildProcess;
+  refs: number;
+  idleTimer: NodeJS.Timeout | null;
+  readyPromise: Promise<void>;
+  closeNow: () => void;
+};
+
+const cfBridges = new Map<string, SharedBridge>();
+
+export function stopAllCloudflareBridges(): void {
+  for (const bridge of cfBridges.values()) {
+    bridge.closeNow();
+  }
+  cfBridges.clear();
+}
+
+async function acquireCloudflareBridge(cfHostname: string): Promise<{ port: number; release: () => void }> {
   if (!CF_HOSTNAME_RE.test(cfHostname)) {
     throw new Error('Invalid Cloudflare Tunnel hostname');
   }
-  const port = await allocateLoopbackPort();
-  const child = spawn(
-    config.cloudflaredBin,
-    ['access', 'tcp', '--hostname', cfHostname, '--url', `127.0.0.1:${port}`],
-    {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    },
-  );
-  const close = () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGTERM');
-      setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      }, 1500).unref();
+
+  let bridge = cfBridges.get(cfHostname);
+  if (bridge && bridge.child.exitCode === null && bridge.child.signalCode === null) {
+    if (bridge.idleTimer) {
+      clearTimeout(bridge.idleTimer);
+      bridge.idleTimer = null;
+    }
+    bridge.refs += 1;
+  } else {
+    const port = await allocateLoopbackPort();
+    const child = spawn(
+      config.cloudflaredBin,
+      ['access', 'tcp', '--hostname', cfHostname, '--url', `127.0.0.1:${port}`],
+      {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      },
+    );
+
+    const closeNow = () => {
+      if (bridge && bridge.idleTimer) {
+        clearTimeout(bridge.idleTimer);
+        bridge.idleTimer = null;
+      }
+      if (cfBridges.get(cfHostname) === bridge) {
+        cfBridges.delete(cfHostname);
+      }
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM');
+        setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        }, 1500).unref();
+      }
+    };
+
+    const readyPromise = waitForBridgeReady(port, child).catch((err) => {
+      closeNow();
+      throw err;
+    });
+
+    bridge = {
+      hostname: cfHostname,
+      port,
+      child,
+      refs: 1,
+      idleTimer: null,
+      readyPromise,
+      closeNow,
+    };
+    cfBridges.set(cfHostname, bridge);
+
+    child.once('exit', () => {
+      if (cfBridges.get(cfHostname) === bridge) {
+        cfBridges.delete(cfHostname);
+      }
+    });
+  }
+
+  const activeBridge = bridge;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    activeBridge.refs = Math.max(0, activeBridge.refs - 1);
+    if (activeBridge.refs === 0 && cfBridges.get(cfHostname) === activeBridge) {
+      if (activeBridge.idleTimer) clearTimeout(activeBridge.idleTimer);
+      activeBridge.idleTimer = setTimeout(() => {
+        if (activeBridge.refs === 0) activeBridge.closeNow();
+      }, 30_000);
+      activeBridge.idleTimer.unref();
     }
   };
+
   try {
-    await waitForLoopbackPort(port, child);
-    return { port, close };
+    await activeBridge.readyPromise;
+    return { port: activeBridge.port, release };
   } catch (err) {
-    close();
+    release();
     throw err;
   }
 }
 
+function connectSshOnce(
+  server: SshServerWithSecrets,
+  timeoutMs: number,
+): Promise<{ client: Client; close: () => void }> {
+  return (async () => {
+    let bridge: { port: number; release: () => void } | null = null;
+    let host = server.host;
+    let port = server.port;
+
+    if (server.connectionType === 'cloudflare') {
+      bridge = await acquireCloudflareBridge(server.cfHostname);
+      host = '127.0.0.1';
+      port = bridge.port;
+    } else if (!host) {
+      throw new Error('SSH host is required');
+    }
+
+    const client = new Client();
+    const close = () => {
+      try {
+        client.end();
+      } catch {
+        // Ignore
+      }
+      bridge?.release();
+      bridge = null;
+    };
+
+    client.once('close', () => {
+      bridge?.release();
+      bridge = null;
+    });
+
+    return new Promise<{ client: Client; close: () => void }>((resolve, reject) => {
+      let settled = false;
+      const onReady = () => {
+        if (settled) return;
+        settled = true;
+        client.off('error', onError);
+        resolve({ client, close });
+      };
+      const onError = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        client.off('ready', onReady);
+        close();
+        reject(err);
+      };
+
+      client.once('ready', onReady);
+      client.once('error', onError);
+
+      try {
+        if (server.authMethod === 'password') {
+          if (!server.password) {
+            throw new Error('SSH password is not configured');
+          }
+        } else if (!server.privateKey) {
+          throw new Error('SSH private key is not configured');
+        }
+
+        client.connect({
+          host,
+          port,
+          username: server.sshUser,
+          readyTimeout: Math.max(timeoutMs, server.connectionType === 'cloudflare' ? 25_000 : 15_000),
+          keepaliveInterval: 15_000,
+          keepaliveCountMax: 3,
+          ...(server.authMethod === 'password'
+            ? { password: server.password }
+            : {
+                privateKey: server.privateKey,
+                ...(server.passphrase ? { passphrase: server.passphrase } : {}),
+              }),
+        });
+      } catch (err) {
+        onError(err instanceof Error ? err : new Error('Failed to start SSH connection'));
+      }
+    });
+  })();
+}
+
 export async function openSshConnection(
   server: SshServerWithSecrets,
-  timeoutMs = 15_000,
+  timeoutMs = 20_000,
 ): Promise<{ client: Client; close: () => void }> {
-  let bridge: { port: number; close: () => void } | null = null;
-  let host = server.host;
-  let port = server.port;
-
-  if (server.connectionType === 'cloudflare') {
-    bridge = await startCloudflareBridge(server.cfHostname);
-    host = '127.0.0.1';
-    port = bridge.port;
-  } else if (!host) {
-    throw new Error('SSH host is required');
+  try {
+    return await connectSshOnce(server, timeoutMs);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (/Connection lost before handshake|ECONNRESET|EPIPE|Timed out while waiting for handshake/i.test(msg)) {
+      await new Promise((r) => setTimeout(r, 600));
+      return connectSshOnce(server, timeoutMs);
+    }
+    throw err;
   }
-
-  const client = new Client();
-  const close = () => {
-    try {
-      client.end();
-    } catch {
-      // Ignore
-    }
-    bridge?.close();
-    bridge = null;
-  };
-
-  client.once('close', () => {
-    bridge?.close();
-    bridge = null;
-  });
-
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const onReady = () => {
-      if (settled) return;
-      settled = true;
-      client.off('error', onError);
-      resolve({ client, close });
-    };
-    const onError = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      client.off('ready', onReady);
-      close();
-      reject(err);
-    };
-
-    client.once('ready', onReady);
-    client.once('error', onError);
-
-    try {
-      if (server.authMethod === 'password') {
-        if (!server.password) {
-          throw new Error('SSH password is not configured');
-        }
-      } else if (!server.privateKey) {
-        throw new Error('SSH private key is not configured');
-      }
-
-      client.connect({
-        host,
-        port,
-        username: server.sshUser,
-        readyTimeout: timeoutMs,
-        keepaliveInterval: 15_000,
-        keepaliveCountMax: 3,
-        ...(server.authMethod === 'password'
-          ? { password: server.password }
-          : {
-              privateKey: server.privateKey,
-              ...(server.passphrase ? { passphrase: server.passphrase } : {}),
-            }),
-      });
-    } catch (err) {
-      onError(err instanceof Error ? err : new Error('Failed to start SSH connection'));
-    }
-  });
 }
 
 type SftpSession = {
@@ -435,6 +546,7 @@ class SftpManager {
       s.close();
     }
     this.sessions.clear();
+    stopAllCloudflareBridges();
   }
 }
 

@@ -158,10 +158,12 @@ export function SshHomeView({ servers, loading, onRefresh, onOpenServer }: SshHo
           </button>
           <button
             type="button"
-            className="ui-button work-primary"
+            className="ui-button work-primary ssh-icon-btn"
             onClick={() => { setEditingServer(null); setModalOpen(true); }}
+            title="Add server"
+            aria-label="Add server"
           >
-            <Plus size={15} /> Add server
+            <Plus size={16} />
           </button>
         </div>
       </div>
@@ -226,7 +228,7 @@ export function SshHomeView({ servers, loading, onRefresh, onOpenServer }: SshHo
                   <td>
                     {s.connectionType === 'cloudflare' ? (
                       <div className="ssh-endpoint-cell">
-                        <span className="settings-status ssh-cf-badge"><Cloud size={11} /> CF Tunnel</span>
+                        <span className="settings-status ssh-inline-badge ssh-cf-badge"><Cloud size={11} /> CF Tunnel</span>
                         <code>{s.cfHostname}</code>
                       </div>
                     ) : (
@@ -243,7 +245,7 @@ export function SshHomeView({ servers, loading, onRefresh, onOpenServer }: SshHo
                   </td>
                   <td><code>{s.sshUser}</code></td>
                   <td>
-                    <span className="settings-status">
+                    <span className="settings-status ssh-inline-badge">
                       <KeyRound size={11} /> {s.authMethod === 'password' ? 'Password' : 'Key'}
                     </span>
                   </td>
@@ -258,11 +260,12 @@ export function SshHomeView({ servers, loading, onRefresh, onOpenServer }: SshHo
                     <div className="settings-table-actions ssh-row-actions">
                       <button
                         type="button"
-                        className="ui-button work-primary ssh-connect-btn"
+                        className="ui-button work-primary ssh-icon-btn"
                         onClick={() => onOpenServer(s)}
                         title="Connect (Terminal + SFTP)"
+                        aria-label={`Connect ${s.name}`}
                       >
-                        <Play size={13} /> Connect
+                        <Play size={14} />
                       </button>
                       <button
                         type="button"

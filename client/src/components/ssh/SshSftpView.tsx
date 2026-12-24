@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import {
   Archive,
   ArrowUp,
+  Check,
   Download,
   File,
   FilePlus,
@@ -11,8 +12,8 @@ import {
   Home,
   Image as ImageIcon,
   Pencil,
+  PlugZap,
   RefreshCw,
-  Save,
   Trash2,
   Upload,
   X,
@@ -114,15 +115,22 @@ export function SshSftpView({ serverId, active }: SshSftpViewProps) {
     }
   }, [serverId, loadDir]);
 
+  const hasActivatedRef = useRef(false);
+
   useEffect(() => {
+    if (!active || hasActivatedRef.current) return;
+    hasActivatedRef.current = true;
     void connectSftp();
+  }, [active, connectSftp]);
+
+  useEffect(() => {
     return () => {
       if (sessionIdRef.current) {
         void api(`/api/ssh/sftp/${encodeURIComponent(sessionIdRef.current)}/close`, { method: 'POST' }).catch(() => {});
         sessionIdRef.current = null;
       }
     };
-  }, [connectSftp]);
+  }, []);
 
   const sortedEntries = useMemo(() => {
     return [...entries].sort((a, b) => {
@@ -337,6 +345,9 @@ export function SshSftpView({ serverId, active }: SshSftpViewProps) {
         </form>
 
         <div className="ssh-sftp-actions">
+          <button type="button" className="ui-button ssh-icon-btn" disabled={connecting} onClick={() => void connectSftp()} title="Reconnect SFTP" aria-label="Reconnect SFTP">
+            <PlugZap size={14} />
+          </button>
           <button type="button" className="ui-button ssh-icon-btn" disabled={!sessionId || loading} onClick={() => sessionId && void loadDir(sessionId, currentPath)} title="Refresh (F5)">
             <RefreshCw size={14} className={loading ? 'ssh-spin' : ''} />
           </button>
@@ -440,8 +451,8 @@ export function SshSftpView({ serverId, active }: SshSftpViewProps) {
               </div>
               <div className="ssh-terminal-actions">
                 {editorStatus && <span className="settings-status" data-tone={editorStatus === 'Saved' ? 'positive' : 'danger'}>{editorStatus}</span>}
-                <button type="button" className="ui-button work-primary" disabled={editorSaving} onClick={() => void saveEditor()}>
-                  <Save size={14} /> {editorSaving ? 'Saving…' : 'Save'}
+                <button type="button" className="ui-button settings-save ssh-icon-btn" disabled={editorSaving} title="Save (Ctrl+S)" aria-label="Save file" onClick={() => void saveEditor()}>
+                  <Check size={16} />
                 </button>
                 <button type="button" className="ui-button ssh-icon-btn" aria-label="Close editor" onClick={() => setEditingFile(null)}>
                   <X size={15} />

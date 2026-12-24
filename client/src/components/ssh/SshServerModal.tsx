@@ -283,11 +283,11 @@ export function SshServerModal({ server, onClose, onSave }: SshServerModalProps)
           </div>
 
           <footer className="ssh-modal-footer">
-            <button type="button" className="ui-button settings-secondary" onClick={onClose} disabled={submitting}>
-              Cancel
+            <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={onClose} disabled={submitting} title="Cancel" aria-label="Cancel">
+              <X size={15} />
             </button>
-            <button type="submit" className="ui-button work-primary" disabled={submitting}>
-              {submitting ? 'Saving…' : server ? 'Save server' : 'Add server'}
+            <button type="submit" className="ui-button settings-save ssh-icon-btn" disabled={submitting} title={server ? 'Save server' : 'Add server'} aria-label={server ? 'Save server' : 'Add server'}>
+              <Check size={16} />
             </button>
           </footer>
         </form>

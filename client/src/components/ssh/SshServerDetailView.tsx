@@ -76,11 +76,11 @@ export function SshServerDetailView({ server, theme, active }: SshServerDetailVi
         </div>
 
         <div className="ssh-subtabs-add">
-          <button type="button" className="ui-button settings-secondary" onClick={() => addSession('terminal')}>
-            <Plus size={13} /> Terminal
+          <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => addSession('terminal')} title="New terminal" aria-label="New terminal">
+            <Plus size={12} /><Terminal size={13} />
           </button>
-          <button type="button" className="ui-button settings-secondary" onClick={() => addSession('sftp')}>
-            <Plus size={13} /> SFTP
+          <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => addSession('sftp')} title="New SFTP" aria-label="New SFTP">
+            <Plus size={12} /><FolderTree size={13} />
           </button>
         </div>
       </div>
