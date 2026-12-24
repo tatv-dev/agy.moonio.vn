@@ -455,7 +455,7 @@ export function UnifiedModelMenu({
             );
           })}
           {embedded && !agyRows.length && !term && <p className="composer-popover-heading" role="status">
-            {loading ? 'Loading models…' : 'Open an Antigravity chat to load its models, then refresh.'}
+            {loading ? 'Loading models…' : 'Gemini models unavailable. Check Antigravity sign-in and refresh.'}
           </p>}
           {!embedded && !agyRows.length && !term && (
             <button type="button" className="composer-option composer-model-main composer-model-fallback" onClick={() => select('acp', '')}>

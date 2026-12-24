@@ -503,7 +503,7 @@ function DefaultModelCard({
   useEffect(() => {
     const controller = new AbortController();
     const options = { cache: 'no-store', signal: controller.signal } as const;
-    const agyUrl = '/api/agy/models' + (projectId ? '?projectId=' + encodeURIComponent(projectId) : '');
+    const agyUrl = '/api/agy/models?load=' + (refresh ? 'refresh' : 'auto') + (projectId ? '&projectId=' + encodeURIComponent(projectId) : '');
     const codexUrl = '/api/codex/models' + (codexProfileId ? '?profileId=' + encodeURIComponent(codexProfileId) : '');
     setLoading(true); setCatalogError(''); setAgyModels(agyCatalog); setCodexModels([]);
     const agy = api<{ models: AgyModelsState | null }>(agyUrl, options).then(({ models }) => {

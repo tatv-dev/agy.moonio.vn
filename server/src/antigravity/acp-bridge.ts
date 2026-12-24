@@ -158,6 +158,7 @@ class AcpSessionRuntime extends EventEmitter {
 
   private updateDbStatus(status: 'idle' | 'running' | 'stopped', acpSessionId?: string | null): void {
     this.status = status;
+    if (!this.sessionId) return; // Catalog probes have no persisted conversation.
     const db = getDb();
     if (acpSessionId !== undefined) {
       db.prepare('UPDATE agent_sessions SET status = ?, acp_session_id = ?, updated_at = ? WHERE id = ?').run(
@@ -304,6 +305,14 @@ class AcpSessionRuntime extends EventEmitter {
     this.models = parseModels(payload, this.models);
     this.emitModels();
     return true;
+  }
+
+  static async discoverModels(root: string, profileId: string): Promise<ModelState | null> {
+    const probe = new AcpSessionRuntime('', root, 'acp', profileId);
+    try {
+      await probe.ensureAcpStarted();
+      return probe.models.options.length ? probe.models : null;
+    } finally { probe.stop(); }
   }
 
   private async ensureAcpStarted(): Promise<void> {
@@ -791,6 +800,17 @@ class AcpManager {
     const runtime = new AcpSessionRuntime(row.id, row.root_path, row.mode, profileId);
     this.runtimes.set(sessionId, runtime);
     return runtime;
+  }
+
+  private catalogRequests = new Map<string, Promise<ModelState | null>>();
+
+  loadModels(profileId: string, root: string) {
+    const pending = this.catalogRequests.get(profileId);
+    if (pending) return pending;
+    const request = AcpSessionRuntime.discoverModels(root, profileId)
+      .finally(() => this.catalogRequests.delete(profileId));
+    this.catalogRequests.set(profileId, request);
+    return request;
   }
 
   getCachedModels(profileId: string): ModelState | null {

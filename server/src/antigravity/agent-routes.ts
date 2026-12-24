@@ -1,3 +1,4 @@
+import { config } from '../config.js';
 import { resolveProfile, sessionProfile } from '../codex/profiles.js';
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -5,7 +6,7 @@ import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import { requireAdmin, requireAuth } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
-import { canUserAccessProject } from '../projects/access.js';
+import { canUserAccessProject, listUserAllowedPaths, listUserProjectIds } from '../projects/access.js';
 import { acpManager } from './acp-bridge.js';
 import { codexFor, deleteCodexSession, getCodexLiveStatus } from '../codex/provider.js';
 import { deriveSessionTitle, isDefaultSessionTitle } from './session-title.js';
@@ -47,15 +48,28 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get('/api/agy/models', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/agy/models', { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    const query = z.object({ projectId: z.string().min(1).optional() }).safeParse(req.query);
+    const query = z.object({ projectId: z.string().min(1).optional(), load: z.enum(['auto', 'refresh']).optional() }).safeParse(req.query);
     if (!query.success) return reply.code(400).send({ error: 'Invalid project ID' });
     const { projectId } = query.data;
     if (projectId && !canUserAccessProject(req.authUser!, projectId)) return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
-    if (projectId && !getProjectById(projectId)) return reply.code(404).send({ error: 'Project not found' });
+    const project = projectId ? getProjectById(projectId) : null;
+    if (projectId && !project) return reply.code(404).send({ error: 'Project not found' });
     const profileId = getProjectAgyProfileId(req.authUser!.id, projectId);
-    return { models: acpManager.getCachedModels(profileId) };
+    const cached = acpManager.getCachedModels(profileId);
+    const { load } = query.data;
+    if (!load || (cached?.options.length && load !== 'refresh')) return { models: cached };
+    const user = req.authUser!;
+    const root = project?.root_path ?? (user.role === 'admin' ? config.allowedRoots[0]
+      : listUserAllowedPaths(user.id)[0] ?? listUserProjectIds(user.id).map(getProjectById).find(Boolean)?.root_path);
+    if (!root) return reply.code(409).send({ error: 'Open an assigned project to load Gemini models.' });
+    try {
+      const models = await acpManager.loadModels(profileId, root);
+      return { models: models ?? cached };
+    } catch {
+      return reply.code(503).send({ error: 'Could not load Gemini models. Check Antigravity sign-in and CLI access.' });
+    }
   });
 
   app.get('/api/projects/:id/sessions', { preHandler: requireAuth }, async (req, reply) => {
