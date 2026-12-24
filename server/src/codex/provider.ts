@@ -5,6 +5,7 @@ import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { CodexRpc, object, type RpcObject } from './rpc.js';
+import { getProcessIdentity } from '../system/cli-identity.js';
 import type { ExecutionMode, PromptAttachment, QueueItemView, QueuedPrompt } from '../antigravity/acp-bridge.js';
 import { maybeAutoTitleSession } from '../antigravity/session-title.js';
 import { consumeSessionHandoff } from '../antigravity/session-handoff.js';
@@ -290,6 +291,17 @@ export async function withIdleCodex<T>(work: () => Promise<T>): Promise<T> {
 
 export function stopCodex() {
   for (const provider of providers.values()) provider.stopCodex();
+}
+
+export function getCodexLiveProcesses(): Array<{ profileId: string; pid: number; runAs: string }> {
+  const list: Array<{ profileId: string; pid: number; runAs: string }> = [];
+  for (const [profileId, runtime] of providers) {
+    const pid = runtime.process?.pid ?? null;
+    if (!pid) continue;
+    const runAs = getProcessIdentity(pid) ?? runtime.process!.launchedRunAs;
+    list.push({ profileId, pid, runAs });
+  }
+  return list;
 }
 
 export function revokeCodexSessions(profileId: string) {

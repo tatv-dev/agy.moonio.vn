@@ -378,6 +378,9 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .settings-access-field { display: grid; gap: 4px; font-size: 12px; font-weight: 600; min-width: 165px; flex: 1 1 165px; max-width: 240px; }
 .settings-status[data-tone="danger"] { color: var(--danger); }
 .settings-cell-center { text-align: center; white-space: nowrap; }
+.settings-warning-box { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--warning) 8%, transparent); color: var(--text); font-size: 12px; }
+.settings-warning-box svg { flex: none; color: var(--warning); margin-top: 1px; }
+.settings-sandbox-check { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 12px; }
 .settings-card .ui-button.settings-save { background: transparent; border-color: var(--border); color: var(--success); }
 .settings-card .ui-button.settings-save:hover:not(:disabled) { background: color-mix(in srgb, var(--success) 10%, transparent); border-color: var(--success); }
 .settings-card .settings-save svg { width: 16px; height: 16px; stroke-width: 2.25; }

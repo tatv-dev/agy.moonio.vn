@@ -5,7 +5,21 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { stripVTControlCharacters } from 'node:util';
 import { config } from '../config.js';
-import { applyRunAsEnv, getCliRunAs, isDifferentFromServiceIdentity, wrapCliCommand } from '../system/cli-identity.js';
+import { applyRunAsEnv, getCliRunAs, getServiceIdentity, isDifferentFromServiceIdentity, wrapCliCommand } from '../system/cli-identity.js';
+
+function hasPosixAcl(dirPath: string): boolean {
+  if (process.platform !== 'linux') return false;
+  try {
+    const out = execFileSync('getfacl', ['--omit-header', '--skip-base', '--', dirPath], {
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return Boolean(out.trim());
+  } catch {
+    return false;
+  }
+}
 
 export type RpcObject = Record<string, unknown>;
 export const object = (value: unknown): RpcObject => value && typeof value === 'object' && !Array.isArray(value) ? value as RpcObject : {};
@@ -35,12 +49,14 @@ export class CodexRpc extends EventEmitter {
   private seq = 0;
   private closed = false;
   private pending = new Map<number, { settle: (error: Error | null, value?: RpcObject) => void }>();
+  readonly launchedRunAs: string;
   readonly exited: Promise<void>;
   readonly ready: Promise<RpcObject>;
 
   constructor(home: string) {
     super();
     const effectiveRunAs = getCliRunAs('codex');
+    this.launchedRunAs = effectiveRunAs || getServiceIdentity().label;
     const delegated = isDifferentFromServiceIdentity(effectiveRunAs);
     if (!fs.existsSync(home)) {
       if (delegated && (home === config.codex.home || process.geteuid?.() !== 0)) {
@@ -52,8 +68,20 @@ export class CodexRpc extends EventEmitter {
       if (delegated) execFileSync('/usr/bin/chown', [effectiveRunAs, '--', marker, home], { timeout: 5000 });
     }
     assertCodexProfileOwner(home);
-    if (!delegated) fs.chmodSync(home, 0o700);
-    else if (fs.lstatSync(home).mode & 0o077) throw new Error('Codex profile must be private');
+    const mode = fs.lstatSync(home).mode & 0o777;
+    if (mode !== 0o700) {
+      const acl = hasPosixAcl(home);
+      if (acl) {
+        if ((mode & 0o007) !== 0) {
+          if (!delegated) fs.chmodSync(home, mode & 0o770);
+          else throw new Error('Codex profile must not be world-accessible');
+        }
+      } else if (!delegated) {
+        fs.chmodSync(home, 0o700);
+      } else if ((mode & 0o077) !== 0) {
+        throw new Error('Codex profile must be private');
+      }
+    }
     const command = codexCommand([...codexFileStoreArgs, 'app-server']);
     this.proc = spawn(command.bin, command.args, {
       cwd: home, env: codexLaunchEnv(home), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
@@ -98,6 +126,10 @@ export class CodexRpc extends EventEmitter {
       this.write({ method: 'initialized' });
       return result;
     });
+  }
+
+  get pid(): number | null {
+    return !this.closed && typeof this.proc.pid === 'number' ? this.proc.pid : null;
   }
 
   call(method: string, params?: RpcObject, timeout = 20_000): Promise<RpcObject> {

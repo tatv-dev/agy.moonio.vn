@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
 import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 
@@ -44,6 +44,11 @@ export type DirectoryAccessEntry = {
   read: boolean;
   write: boolean;
   execute: boolean;
+};
+
+export type SandboxCheckResult = {
+  status: 'ok' | 'failed' | 'skipped';
+  detail: string;
 };
 
 const ACCOUNT_SEGMENT_RE = /^[a-z_][a-z0-9._-]{0,31}$/i;
@@ -149,6 +154,27 @@ export function getServiceIdentity(): ServiceIdentity {
   let user = 'service';
   try { user = os.userInfo().username; } catch { /* ignore */ }
   return { user, group: user, uid: null, gid: null, label: user };
+}
+
+export function getProcessIdentity(pid: number): string | null {
+  if (process.platform !== 'linux' || !Number.isInteger(pid) || pid <= 0) return null;
+  try {
+    const status = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
+    const uidMatch = status.match(/^Uid:\s+\d+\s+(\d+)/m);
+    const gidMatch = status.match(/^Gid:\s+\d+\s+(\d+)/m);
+    if (!uidMatch || !gidMatch) return null;
+    const uid = Number.parseInt(uidMatch[1], 10);
+    const gid = Number.parseInt(gidMatch[1], 10);
+    if (!Number.isFinite(uid) || !Number.isFinite(gid)) return null;
+    const groups = readEtcGroups();
+    const groupsByGid = new Map(groups.map((g) => [g.gid, g.name]));
+    const users = readEtcPasswd(groupsByGid);
+    const user = users.find((u) => u.uid === uid)?.name ?? String(uid);
+    const group = groupsByGid.get(gid) ?? String(gid);
+    return `${user}:${group}`;
+  } catch {
+    return null;
+  }
 }
 
 export function getEnvDefaultRunAs(provider: CliProvider): string {
@@ -271,10 +297,71 @@ function collectInspectablePaths(): Array<{ path: string; label: string; kind: D
   return items;
 }
 
+async function checkCodexSandboxLaunch(
+  parsed: { user: string; group: string; normalized: string } | null,
+): Promise<SandboxCheckResult> {
+  if (process.platform !== 'linux' || !config.codex.bin) {
+    return { status: 'skipped', detail: 'Codex Linux sandbox check is only available on Linux when Codex is configured.' };
+  }
+  if (!fs.existsSync(config.codex.home)) {
+    return { status: 'skipped', detail: 'Codex profile directory does not exist yet.' };
+  }
+  const delegated = Boolean(parsed && isDifferentFromServiceIdentity(parsed.normalized));
+  const bin = delegated ? '/usr/bin/setpriv' : config.codex.bin;
+  const args = delegated
+    ? [
+        `--reuid=${parsed!.user}`,
+        `--regid=${parsed!.group}`,
+        '--init-groups',
+        '--no-new-privs',
+        '--',
+        config.codex.bin,
+        'sandbox',
+        '--',
+        '/bin/echo',
+        'agy-sandbox-ok',
+      ]
+    : ['sandbox', '--', '/bin/echo', 'agy-sandbox-ok'];
+  const baseEnv: NodeJS.ProcessEnv = {
+    CODEX_HOME: config.codex.home,
+    HOME: config.codex.home,
+  };
+  for (const key of ['PATH', 'TEMP', 'TMP', 'LANG', 'LC_ALL']) {
+    if (process.env[key]) baseEnv[key] = process.env[key];
+  }
+  const env = applyRunAsEnv(baseEnv, 'codex', parsed ? parsed.normalized : '');
+  try {
+    const { stdout } = await execFileAsync(bin, args, {
+      cwd: config.codex.home,
+      env,
+      timeout: 8000,
+      maxBuffer: 32 * 1024,
+      windowsHide: true,
+    });
+    if (stdout.includes('agy-sandbox-ok')) {
+      return { status: 'ok', detail: 'Codex sandbox launched successfully (bwrap user namespace OK).' };
+    }
+    return { status: 'failed', detail: 'Codex sandbox exited without expected output.' };
+  } catch (err) {
+    const e = err as { stdout?: unknown; stderr?: unknown; message?: unknown };
+    const raw = `${typeof e.stderr === 'string' ? e.stderr : ''}\n${typeof e.stdout === 'string' ? e.stdout : ''}\n${typeof e.message === 'string' ? e.message : ''}`;
+    const lines = stripVTControlCharacters(raw)
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const match = lines.find((l) => /bwrap:|permission denied|error|failed|denied/i.test(l)) ?? lines[0];
+    return {
+      status: 'failed',
+      detail: (match || 'Codex sandbox failed to launch.').slice(0, 240),
+    };
+  }
+}
+
 export async function checkDirectoryAccess(rawRunAs: string): Promise<{
   runAs: string;
   resolvedAs: string;
   paths: DirectoryAccessEntry[];
+  sandbox: SandboxCheckResult;
 }> {
   const parsed = parseRunAs(rawRunAs);
   const service = getServiceIdentity();
@@ -359,9 +446,12 @@ export async function checkDirectoryAccess(rawRunAs: string): Promise<{
     };
   });
 
+  const sandbox = await checkCodexSandboxLaunch(parsed);
+
   return {
     runAs: parsed ? parsed.normalized : '',
     resolvedAs,
     paths,
+    sandbox,
   };
 }

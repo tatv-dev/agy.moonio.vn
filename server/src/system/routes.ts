@@ -19,7 +19,7 @@ import {
   setCliRunAs,
 } from './cli-identity.js';
 import { profileOwnership } from './codex-ownership.js';
-import { codexFor, codexMaintenance, stopCodex, withIdleCodex } from '../codex/provider.js';
+import { codexFor, codexMaintenance, getCodexLiveProcesses, stopCodex, withIdleCodex } from '../codex/provider.js';
 import { agyProfileExists, getActiveAgyProfileId, getProjectAgyProfileId } from '../antigravity/agy-profiles.js';
 import { acpManager } from '../antigravity/acp-bridge.js';
 import { getDb } from '../db/index.js';
@@ -58,7 +58,15 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
 
   app.get('/api/system/runtime-status', adminReads, async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return await runtimeReadiness.get();
+    const data = await runtimeReadiness.get();
+    const service = getServiceIdentity();
+    const liveCodex = getCodexLiveProcesses();
+    return {
+      ...data,
+      runtimes: data.runtimes.map(r => r.id === 'codex'
+        ? { ...r, runAs: getCliRunAs('codex') || service.label, liveProcesses: liveCodex }
+        : { ...r, runAs: getCliRunAs('agy') || service.label }),
+    };
   });
 
   app.get('/api/system/cache', adminReads, async (_req, reply) => {

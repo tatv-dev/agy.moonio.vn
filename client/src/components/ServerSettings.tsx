@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Database, FolderCheck, FolderLock, RefreshCw, Check, Server, Trash2, Users, Wrench } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Database, FolderCheck, FolderLock, RefreshCw, Server, Trash2, Users, Wrench } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AllowedRoot } from '../lib/types';
 
-type RuntimeCheck = { runAs?: string; id: 'agy' | 'codex'; cli: 'available' | 'unavailable' | 'unknown'; auth: 'signed_in' | 'signed_out' | 'unknown'; detail: string };
+type RuntimeCheck = { runAs?: string; liveProcesses?: { profileId: string; pid: number; runAs: string }[]; id: 'agy' | 'codex'; cli: 'available' | 'unavailable' | 'unknown'; auth: 'signed_in' | 'signed_out' | 'unknown'; detail: string };
 type RuntimeStatus = { checkedAt: number | string; runtimes: RuntimeCheck[] };
 type CacheStatus = { caches: { id: string; label: string; location?: string; entries: number; bytes?: number }[] };
 
@@ -18,7 +18,7 @@ type SystemUser = { name: string; uid: number; gid: number; primaryGroup: string
 type SystemGroup = { name: string; gid: number; members: string[] };
 type OwnershipReport = {
   owner: string;
-  profiles: { id: string; name: string; before?: number; changed?: number; mismatches?: number; error?: string; status?: string }[];
+  profiles: { id: string; name: string; before?: number; changed?: number; mismatches?: number; accessOk?: boolean; accessError?: string; error?: string; status?: string }[];
 };
 type CliIdentitiesResponse = {
   platform: string;
@@ -44,6 +44,7 @@ type DirectoryAccessResponse = {
   runAs: string;
   resolvedAs: string;
   paths: DirectoryAccessEntry[];
+  sandbox?: { status: 'ok' | 'failed' | 'skipped'; detail: string };
 };
 
 const runtimeLabel = { agy: 'Antigravity · AGY', codex: 'OpenAI · Codex' };
@@ -205,7 +206,7 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
       });
       setOwnership(res.report);
       window.dispatchEvent(new Event('codex-profiles-changed'));
-      if (res.report.profiles.some(p => p.error || p.mismatches)) setIdentitiesError('Some Codex profiles need attention. See details below.');
+      if (res.report.profiles.some(p => p.error || p.accessOk === false || p.mismatches)) setIdentitiesError('Some Codex profiles need attention. See details below.');
       else setIdentitiesNotice('Verified profile ownership: ' + res.report.owner);
       setChecking(true);
       setCycle(v => v + 1);
@@ -262,6 +263,24 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
           <div className="settings-card-toolbar"><strong>{runtimeLabel[runtime.id]}</strong><span className="settings-status" data-tone={runtime.cli === 'available' && runtime.auth === 'signed_in' ? 'positive' : 'warning'}>{runtime.cli === 'available' && runtime.auth === 'signed_in' ? 'CLI and sign-in OK' : 'Not confirmed ready'}</span></div>
           <dl className="settings-profile"><div><dt>CLI</dt><dd>{cliLabel[runtime.cli]}</dd></div><div><dt>Sign-in</dt><dd>{authLabel[runtime.auth]}</dd></div></dl>
           {runtime.runAs && <p>Configured user/group: <code>{runtime.runAs}</code></p>}
+          {runtime.id === 'codex' && runtime.liveProcesses !== undefined && (
+            <p>
+              Running process:{' '}
+              {runtime.liveProcesses.length === 0 ? (
+                'Not running'
+              ) : (
+                runtime.liveProcesses.map((proc, idx) => (
+                  <span key={`${proc.profileId}-${proc.pid}`}>
+                    {idx > 0 && ', '}
+                    <code>{proc.runAs}</code> (PID {proc.pid})
+                    {runtime.runAs && proc.runAs !== runtime.runAs && (
+                      <> <span className="settings-status" data-tone="warning">Mismatch with configured</span></>
+                    )}
+                  </span>
+                ))
+              )}
+            </p>
+          )}
           <p>{runtime.detail}</p>
         </li>)}</ul>
         <p>Last checked: {new Date(status.checkedAt).toLocaleString()}</p>
@@ -405,19 +424,28 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
           {(scanning || syncingProfile) && <p role="status">{syncingProfile ? 'Syncing and checking Codex profiles…' : 'Checking Codex profile ownership…'}</p>}
           {ownership && !syncingProfile && <div className="agy-profile-quota-list" aria-live="polite">
             <strong>Codex profiles · {ownership.owner}</strong>
-            {ownership.profiles.map(p => <div key={p.id} className="agy-profile-quota-line">
-              <strong>{p.name}</strong>
-              <span className="settings-status" data-tone={p.error || p.mismatches ? 'warning' : 'positive'}>
-                {p.changed ? p.changed + ' fixed · ' : ''}
-                {p.error || (p.mismatches ? p.mismatches + ' ownership mismatches' : 'Owner OK')}
-                {p.status && ' · ' + p.status}
-              </span>
-            </div>)}
+            {ownership.profiles.map(p => {
+              const tone = p.error || p.accessOk === false ? 'danger' : p.mismatches ? 'warning' : 'positive';
+              let labelText = '';
+              if (p.error) {
+                labelText = p.error;
+              } else if (p.accessOk === false) {
+                labelText = `Permission error: ${p.accessError}${p.mismatches ? ` · ${p.mismatches} owner mismatches` : ''}`;
+              } else if (p.mismatches) {
+                labelText = `${p.changed ? p.changed + ' fixed · ' : ''}${p.mismatches} owner mismatches · Access OK${p.status ? ' · ' + p.status : ''}`;
+              } else {
+                labelText = `${p.changed ? p.changed + ' fixed · ' : ''}Owner & access OK${p.status ? ' · ' + p.status : ''}`;
+              }
+              return <div key={p.id} className="agy-profile-quota-line">
+                <strong>{p.name}</strong>
+                <span className="settings-status" data-tone={tone}>{labelText}</span>
+              </div>;
+            })}
           </div>}
 
           <div className="settings-divider">
             <header className="settings-card-heading"><FolderCheck size={16} /><h4>Directory access check</h4></header>
-            <p>Checks directory permissions only. Execute means directory traversal, not a Codex sandbox launch.</p>
+            <p>Checks directory permissions (Read / Write / traversal) and tests a real Codex sandbox launch as the selected user/group.</p>
             <div className="settings-access-bar">
               <label className="settings-access-field">
                 User
@@ -444,58 +472,79 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
               </button>
             </div>
             {accessError && <p className="chat-error" role="alert">{accessError}</p>}
-            {accessResult && (
-              <>
-                <p>Effective permissions as <code>{accessResult.resolvedAs}</code>:</p>
-                {accessResult.paths.length === 0 ? (
-                  <p>No projects or allowed roots configured.</p>
-                ) : (
-                  <div className="settings-table-wrap">
-                    <table className="settings-table">
-                      <thead>
-                        <tr>
-                          <th>Directory</th>
-                          <th>Owner / Mode</th>
-                          <th className="settings-cell-center">Read</th>
-                          <th className="settings-cell-center">Write</th>
-                          <th className="settings-cell-center">Exec</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {accessResult.paths.map(entry => (
-                          <tr key={entry.path}>
-                            <td>
-                              <strong>{entry.label}</strong>{' '}
-                              <span className="settings-status">{pathKindLabel[entry.kind]}</span>
-                              <span className="settings-table-sub"><code>{entry.path}</code></span>
-                            </td>
-                            <td>
-                              {entry.exists ? (
-                                <>
-                                  <code>{entry.owner}</code>
-                                  <span className="settings-table-sub"><code>{entry.mode}</code></span>
-                                </>
-                              ) : (
-                                <span className="settings-status" data-tone="warning">Missing</span>
-                              )}
-                            </td>
-                            <td className="settings-cell-center">
-                              {entry.exists ? <span className="settings-status" data-tone={entry.read ? 'positive' : 'danger'}>{entry.read ? 'Yes' : 'No'}</span> : '—'}
-                            </td>
-                            <td className="settings-cell-center">
-                              {entry.exists ? <span className="settings-status" data-tone={entry.write ? 'positive' : 'danger'}>{entry.write ? 'Yes' : 'No'}</span> : '—'}
-                            </td>
-                            <td className="settings-cell-center">
-                              {entry.exists ? <span className="settings-status" data-tone={entry.execute ? 'positive' : 'danger'}>{entry.execute ? 'Yes' : 'No'}</span> : '—'}
-                            </td>
+            {accessResult && (() => {
+              const unwritableProjects = accessResult.paths.filter(p => p.kind === 'project' && p.exists && !p.write);
+              return (
+                <>
+                  <p>Effective permissions as <code>{accessResult.resolvedAs}</code>:</p>
+                  {accessResult.sandbox && accessResult.sandbox.status !== 'skipped' && (
+                    <div className="settings-sandbox-check">
+                      <strong>Codex sandbox:</strong>
+                      <span className="settings-status" data-tone={accessResult.sandbox.status === 'ok' ? 'positive' : 'danger'}>
+                        {accessResult.sandbox.status === 'ok' ? 'Launch OK' : 'Launch failed'}
+                      </span>
+                      <span>{accessResult.sandbox.detail}</span>
+                    </div>
+                  )}
+                  {unwritableProjects.length > 0 && (
+                    <div className="settings-warning-box" role="alert">
+                      <AlertTriangle size={15} aria-hidden="true" />
+                      <span>
+                        Workspace write warning: <code>{accessResult.resolvedAs}</code> cannot write to{' '}
+                        {unwritableProjects.map(p => p.label).join(', ')}. Codex Turbo mode (workspace-write) and file edits will fail with Permission denied.
+                      </span>
+                    </div>
+                  )}
+                  {accessResult.paths.length === 0 ? (
+                    <p>No projects or allowed roots configured.</p>
+                  ) : (
+                    <div className="settings-table-wrap">
+                      <table className="settings-table">
+                        <thead>
+                          <tr>
+                            <th>Directory</th>
+                            <th>Owner / Mode</th>
+                            <th className="settings-cell-center">Read</th>
+                            <th className="settings-cell-center">Write</th>
+                            <th className="settings-cell-center">Exec</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </>
-            )}
+                        </thead>
+                        <tbody>
+                          {accessResult.paths.map(entry => (
+                            <tr key={entry.path}>
+                              <td>
+                                <strong>{entry.label}</strong>{' '}
+                                <span className="settings-status">{pathKindLabel[entry.kind]}</span>
+                                <span className="settings-table-sub"><code>{entry.path}</code></span>
+                              </td>
+                              <td>
+                                {entry.exists ? (
+                                  <>
+                                    <code>{entry.owner}</code>
+                                    <span className="settings-table-sub"><code>{entry.mode}</code></span>
+                                  </>
+                                ) : (
+                                  <span className="settings-status" data-tone="warning">Missing</span>
+                                )}
+                              </td>
+                              <td className="settings-cell-center">
+                                {entry.exists ? <span className="settings-status" data-tone={entry.read ? 'positive' : 'danger'}>{entry.read ? 'Yes' : 'No'}</span> : '—'}
+                              </td>
+                              <td className="settings-cell-center">
+                                {entry.exists ? <span className="settings-status" data-tone={entry.write ? 'positive' : 'danger'}>{entry.write ? 'Yes' : 'No'}</span> : '—'}
+                              </td>
+                              <td className="settings-cell-center">
+                                {entry.exists ? <span className="settings-status" data-tone={entry.execute ? 'positive' : 'danger'}>{entry.execute ? 'Yes' : 'No'}</span> : '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </>
       )}
