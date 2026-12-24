@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { Eye, EyeOff, KeyRound, RefreshCw, ScrollText, Search, ShieldCheck } from 'lucide-react';
+import { Check, UserRound, X, Eye, EyeOff, KeyRound, RefreshCw, ScrollText, Search, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AuditLog, AuthUser } from '../lib/types';
 
@@ -21,6 +21,7 @@ export function PasswordDisclosure({ user }: { user: AuthUser }) {
     setCurrentPassword('');
     setNewPassword('');
     setConfirmation('');
+    setShowCurrent(false); setShowNew(false); setShowConfirm(false);
   }
 
   function toggle() {
@@ -50,14 +51,16 @@ export function PasswordDisclosure({ user }: { user: AuthUser }) {
   }
 
   return <>
-    <div className="settings-actions">
-      <button type="button" className="ui-button settings-secondary" aria-expanded={open} aria-controls={panelId} disabled={busy} onClick={toggle}>
-        <KeyRound size={14} /> Change password
+    <div className="settings-card-toolbar">
+      <header className="settings-card-heading"><UserRound size={17} /><h3 id="profile-heading">Workspace account</h3></header>
+      <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-expanded={open} aria-controls={panelId}
+        title={open ? 'Cancel' : 'Change password'} aria-label={open ? 'Cancel password change' : 'Change password'} disabled={busy} onClick={toggle}>
+        {open ? <X size={16} /> : <KeyRound size={16} />}
       </button>
     </div>
+    <dl className="settings-profile"><div><dt>Signed in as</dt><dd>{user.username}</dd></div><div><dt>Role</dt><dd>{user.role === 'admin' ? 'Administrator' : 'Scoped user'}</dd></div></dl>
     <div id={panelId} hidden={!open}>
       {open && <form className="settings-form settings-password-form" onSubmit={save}>
-        <p>This does not change your Google or OpenAI password.</p>
         <input type="hidden" name="username" autoComplete="username" value={user.username} />
         <label>Current password<div className="password-input-wrap"><input name="current-password" type={showCurrent ? 'text' : 'password'} required autoComplete="current-password" disabled={busy} value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} /><button type="button" className="password-toggle-btn" aria-label={showCurrent ? 'Hide password' : 'Show password'} aria-pressed={showCurrent} disabled={busy} onClick={() => setShowCurrent(v => !v)}>{showCurrent ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>
         <label>New password<div className="password-input-wrap"><input name="new-password" type={showNew ? 'text' : 'password'} required minLength={8} autoComplete="new-password" aria-describedby={lengthId} disabled={busy} value={newPassword} onChange={e => setNewPassword(e.target.value)} /><button type="button" className="password-toggle-btn" aria-label={showNew ? 'Hide password' : 'Show password'} aria-pressed={showNew} disabled={busy} onClick={() => setShowNew(v => !v)}>{showNew ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>
@@ -66,7 +69,10 @@ export function PasswordDisclosure({ user }: { user: AuthUser }) {
         <p className="settings-note"><ShieldCheck size={15} /> Other workspace sessions will be signed out.</p>
         {error && <p className="chat-error" role="alert">{error}</p>}
         {saved && <p className="settings-positive" role="status">Password updated. Other workspace sessions were signed out.</p>}
-        <button type="submit" className="ui-button work-primary" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button>
+        <div className="settings-actions password-actions">
+          <button type="submit" className="ui-button work-primary settings-icon-btn" aria-label="Update password" title="Update password" disabled={busy}><Check size={16} /></button>
+          <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="Cancel" title="Cancel" disabled={busy} onClick={toggle}><X size={16} /></button>
+        </div>
       </form>}
     </div>
   </>;

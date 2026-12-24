@@ -1,6 +1,6 @@
 import { DefaultProfileButton, ProfileQuotaLine } from './ProfileControls';
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, Bot, UserRound, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
@@ -606,181 +606,173 @@ function DefaultModelCard({
 
   return (
     <section className="settings-card" aria-labelledby="default-model-heading">
-      <header className="settings-card-heading"><Cpu size={17} /><h3 id="default-model-heading">Default model</h3></header>
-      <p className="settings-status" role="status">
-        {defaultModel
-          ? `${defaultModel.provider === 'codex' ? 'Codex' : 'Antigravity'} · ${defaultModel.label ?? defaultModel.modelId}`
-          : 'Using CLI default'}
-      </p>
-      {error && <p className="chat-error" role="alert">{error}</p>}
-      {notice && <p className="settings-positive" role="status">{notice}</p>}
-      <form className="settings-form users-form" onSubmit={(e) => void save(e)}>
-        {admin && codexConnected && (
-          <label>
-            Provider
-            <div className="users-select-wrap">
-              <select
-                value={provider}
-                disabled={busy}
-                onChange={(e) => {
-                  const next = e.target.value as 'acp' | 'codex';
-                  setProvider(next);
-                  setModelId('');
-                  setReasoningId('');
-                }}
-              >
-                <option value="acp">Google · Antigravity</option>
-                <option value="codex">OpenAI · Codex</option>
-              </select>
-              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-            </div>
-          </label>
-        )}
-
-        <label>
-          Model
-          {provider === 'acp' && agyGroups.length > 0 ? (
-            <div className="users-select-wrap">
-              <select
-                value={selectedAgyGroup?.key ?? (modelId ? '__custom__' : '')}
-                disabled={busy}
-                onChange={(e) => {
-                  const group = agyGroups.find((g) => g.key === e.target.value);
-                  if (!group) { setModelId(''); setReasoningId(''); return; }
-                  const firstLevel = group.subModels?.[0]?.levels?.[0] ?? group.levels?.[0];
-                  setModelId(group.defaultModelId);
-                  setReasoningId(firstLevel?.reasoningId ?? '');
-                }}
-                required
-              >
-                <option value="">Select a model…</option>
-                {agyGroups.map((group) => (
-                  <option key={group.key} value={group.key}>{group.name}</option>
-                ))}
-                {modelId && !selectedAgyGroup && (
-                  <option value="__custom__">{modelId}</option>
-                )}
-              </select>
-              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-            </div>
-          ) : provider === 'codex' && codexModels.length > 0 ? (
-            <div className="users-select-wrap">
-              <select
-                value={modelId}
-                disabled={busy}
-                onChange={(e) => {
-                  setModelId(e.target.value);
-                  setReasoningId('');
-                }}
-                required
-              >
-                <option value="">Select a model…</option>
-                {codexModels.map((opt) => (
-                  <option key={opt.id} value={opt.id}>{opt.name}</option>
-                ))}
-                {modelId && !codexModels.some((o) => o.id === modelId) && (
-                  <option value={modelId}>{modelId}</option>
-                )}
-              </select>
-              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-            </div>
-          ) : (
-            <input
-              type="text"
-              placeholder={provider === 'codex' ? 'e.g. gpt-5-codex' : 'Open a chat once to load list, or enter model ID'}
-              value={modelId}
-              onChange={(e) => setModelId(e.target.value)}
-              disabled={busy}
-              required
-            />
-          )}
-        </label>
-
-        {provider === 'acp' && selectedAgyGroup?.subModels && selectedAgyGroup.subModels.length > 0 && (
-          <label>
-            Planner model
-            <div className="users-select-wrap">
-              <select
-                value={selectedAgySub?.key ?? ''}
-                disabled={busy}
-                onChange={(e) => {
-                  const sub = selectedAgyGroup.subModels?.find((s) => s.key === e.target.value);
-                  if (!sub) return;
-                  const defaultLevel = sub.levels?.find((l) => l.modelId === sub.defaultModelId) ?? sub.levels?.[0];
-                  setModelId(sub.defaultModelId);
-                  setReasoningId(defaultLevel?.reasoningId ?? '');
-                }}
-              >
-                {selectedAgyGroup.subModels.map((sub) => (
-                  <option key={sub.key} value={sub.key}>{sub.name}</option>
-                ))}
-              </select>
-              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-            </div>
-          </label>
-        )}
-
-        {provider === 'acp' && agyLevelChoices.length > 0 && (
-          <label>
-            Reasoning effort
-            <div className="users-select-wrap">
-              <select
-                value={activeAgyLevelValue}
-                disabled={busy}
-                onChange={(e) => {
-                  const level = agyLevelChoices.find((l) => l.id === e.target.value);
-                  if (!level) return;
-                  setModelId(level.modelId);
-                  setReasoningId(level.reasoningId ?? '');
-                }}
-              >
-                {agyLevelChoices.map((level) => (
-                  <option key={level.id} value={level.id}>{level.label}</option>
-                ))}
-              </select>
-              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-            </div>
-          </label>
-        )}
-
-        {provider === 'codex' && codexReasoningOptions.length > 0 && (
-          <label>
-            Reasoning effort
-            <div className="users-select-wrap">
-              <select value={reasoningId} onChange={(e) => setReasoningId(e.target.value)} disabled={busy}>
-                <option value="">Model default</option>
-                {codexReasoningOptions.map((opt) => (
-                  <option key={opt.id} value={opt.id}>{opt.name}</option>
-                ))}
-              </select>
-              <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-            </div>
-          </label>
-        )}
-
-        <div className="settings-actions default-model-actions">
-          <button
-            type="submit"
-            className="ui-button work-primary"
-            disabled={busy || !modelId.trim() || isSaved}
-            aria-label={isSaved ? 'Default model saved' : 'Save default model'}
-            title={isSaved ? 'Saved' : 'Save default model'}
-          >
-            <Check size={15} aria-hidden="true" />
-          </button>
-          {defaultModel && (
+      <form className="settings-form default-model-form" onSubmit={(e) => void save(e)}>
+        <div className="settings-card-toolbar">
+          <header className="settings-card-heading"><Cpu size={17} /><h3 id="default-model-heading">Default model</h3></header>
+          <div className="settings-actions default-model-actions">
             <button
-              type="button"
-              className="ui-button settings-secondary"
-              disabled={busy}
-              aria-label="Reset to CLI default"
-              title="Reset to CLI default"
-              onClick={() => void reset()}
+              type="submit"
+              className="ui-button work-primary"
+              disabled={busy || !modelId.trim() || isSaved}
+              aria-label={isSaved ? 'Default model saved' : 'Save default model'}
+              title={isSaved ? 'Saved' : 'Save default model'}
             >
-              <RotateCcw size={15} aria-hidden="true" />
+              <Check size={15} aria-hidden="true" />
             </button>
+            {defaultModel && (
+              <button
+                type="button"
+                className="ui-button settings-secondary"
+                disabled={busy}
+                aria-label="Reset to CLI default"
+                title="Reset to CLI default"
+                onClick={() => void reset()}
+              >
+                <RotateCcw size={15} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="default-model-current" role="status">
+          <CheckCircle2 size={14} aria-hidden="true" />
+          <span>{defaultModel ? (defaultModel.provider === 'codex' ? 'Codex' : 'Antigravity') + ' \u00b7 ' + (defaultModel.label ?? defaultModel.modelId) : 'Using CLI default'}</span>
+        </div>
+        {admin && codexConnected && (
+          <div className="model-provider-switch" role="group" aria-label="Provider">
+            {(['acp', 'codex'] as const).map(id => (
+              <button key={id} type="button" disabled={busy} aria-pressed={provider === id} onClick={() => {
+                if (provider === id) return;
+                setProvider(id); setModelId(''); setReasoningId(''); setError(''); setNotice('');
+              }}>
+                {id === 'acp' ? <><Sparkles size={14} /> Antigravity</> : <><Bot size={14} /> Codex</>}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="default-model-fields">
+          <label>
+            Model
+            {provider === 'acp' && agyGroups.length > 0 ? (
+              <div className="users-select-wrap">
+                <select
+                  value={selectedAgyGroup?.key ?? (modelId ? '__custom__' : '')}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const group = agyGroups.find((g) => g.key === e.target.value);
+                    if (!group) { setModelId(''); setReasoningId(''); return; }
+                    const firstLevel = group.subModels?.[0]?.levels?.[0] ?? group.levels?.[0];
+                    setModelId(group.defaultModelId);
+                    setReasoningId(firstLevel?.reasoningId ?? '');
+                  }}
+                  required
+                >
+                  <option value="">Select a model…</option>
+                  {agyGroups.map((group) => (
+                    <option key={group.key} value={group.key}>{group.name}</option>
+                  ))}
+                  {modelId && !selectedAgyGroup && (
+                    <option value="__custom__">{modelId}</option>
+                  )}
+                </select>
+                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+              </div>
+            ) : provider === 'codex' && codexModels.length > 0 ? (
+              <div className="users-select-wrap">
+                <select
+                  value={modelId}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setModelId(e.target.value);
+                    setReasoningId('');
+                  }}
+                  required
+                >
+                  <option value="">Select a model…</option>
+                  {codexModels.map((opt) => (
+                    <option key={opt.id} value={opt.id}>{opt.name}</option>
+                  ))}
+                  {modelId && !codexModels.some((o) => o.id === modelId) && (
+                    <option value={modelId}>{modelId}</option>
+                  )}
+                </select>
+                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+              </div>
+            ) : (
+              <input
+                type="text"
+                placeholder={provider === 'codex' ? 'e.g. gpt-5-codex' : 'Open a chat once to load list, or enter model ID'}
+                value={modelId}
+                onChange={(e) => setModelId(e.target.value)}
+                disabled={busy}
+                required
+              />
+            )}
+          </label>
+
+          {provider === 'acp' && selectedAgyGroup?.subModels && selectedAgyGroup.subModels.length > 0 && (
+            <label>
+              Planner model
+              <div className="users-select-wrap">
+                <select
+                  value={selectedAgySub?.key ?? ''}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const sub = selectedAgyGroup.subModels?.find((s) => s.key === e.target.value);
+                    if (!sub) return;
+                    const defaultLevel = sub.levels?.find((l) => l.modelId === sub.defaultModelId) ?? sub.levels?.[0];
+                    setModelId(sub.defaultModelId);
+                    setReasoningId(defaultLevel?.reasoningId ?? '');
+                  }}
+                >
+                  {selectedAgyGroup.subModels.map((sub) => (
+                    <option key={sub.key} value={sub.key}>{sub.name}</option>
+                  ))}
+                </select>
+                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+              </div>
+            </label>
+          )}
+
+          {provider === 'acp' && agyLevelChoices.length > 0 && (
+            <label>
+              Reasoning effort
+              <div className="users-select-wrap">
+                <select
+                  value={activeAgyLevelValue}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const level = agyLevelChoices.find((l) => l.id === e.target.value);
+                    if (!level) return;
+                    setModelId(level.modelId);
+                    setReasoningId(level.reasoningId ?? '');
+                  }}
+                >
+                  {agyLevelChoices.map((level) => (
+                    <option key={level.id} value={level.id}>{level.label}</option>
+                  ))}
+                </select>
+                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+              </div>
+            </label>
+          )}
+
+          {provider === 'codex' && codexReasoningOptions.length > 0 && (
+            <label>
+              Reasoning effort
+              <div className="users-select-wrap">
+                <select value={reasoningId} onChange={(e) => setReasoningId(e.target.value)} disabled={busy}>
+                  <option value="">Model default</option>
+                  {codexReasoningOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>{opt.name}</option>
+                  ))}
+                </select>
+                <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+              </div>
+            </label>
           )}
         </div>
+        {error && <p className="chat-error" role="alert">{error}</p>}
+        {notice && <span className="sr-only" role="status">{notice}</span>}
       </form>
     </section>
   );
@@ -800,8 +792,6 @@ export function WorkspaceSettings({ user, roots, projects = [], codexConnected =
     <div className="ide-settings-content settings-stack" key={active.id}>
       {active.id === 'accounts' && <>
         <section className="settings-card" aria-labelledby="profile-heading">
-          <header className="settings-card-heading"><UserRound size={17} /><h3 id="profile-heading">Workspace account</h3></header>
-          <dl className="settings-profile"><div><dt>Signed in as</dt><dd>{user.username}</dd></div><div><dt>Role</dt><dd>{admin ? 'Administrator' : 'Scoped user'}</dd></div></dl>
           <PasswordDisclosure user={user} />
         </section>
         <DefaultModelCard
