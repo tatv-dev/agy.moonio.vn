@@ -20,6 +20,8 @@ import { attachWebSocketServer } from './antigravity/ws-handler.js';
 import { registerCodexRoutes } from './codex/routes.js';
 import { stopCodex } from './codex/provider.js';
 import { registerSshRoutes } from './ssh/routes.js';
+import { registerDbManagerRoutes } from './db-manager/routes.js';
+import { dbSessionManager } from './db-manager/connection.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -53,6 +55,7 @@ async function main() {
   await registerLocalGitSkillRoutes(app);
   registerCodexRoutes(app);
   await registerSshRoutes(app);
+  await registerDbManagerRoutes(app);
 
   // Health endpoint (public minimal)
   app.get('/api/health', async () => ({ ok: true }));
@@ -79,6 +82,7 @@ async function main() {
   const shutdown = async () => {
     stopAgyAuthProcess();
     stopCodex();
+    dbSessionManager.stopAll();
     cleanupWs();
     await app.close();
     closeDb();

@@ -874,3 +874,43 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 @media (max-width: 640px) {
   .ssh-form-grid { grid-template-columns: 1fr; }
 }
+
+/* Database Manager (/db) */
+.db-conn-toggle-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.db-workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.db-workspace[hidden] { display: none; }
+.db-sidebar { width: 240px; flex-shrink: 0; border-right: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+.db-sidebar-top { display: flex; align-items: center; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); }
+.db-sidebar-top .settings-select-wrap { flex: 1; min-width: 0; }
+.db-sidebar-filter { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.db-sidebar-filter input { width: 100%; min-height: 28px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12px; }
+.db-table-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 1px; }
+.db-sidebar-empty { padding: 14px 8px; text-align: center; color: var(--muted); font-size: 12px; }
+.db-table-item { display: flex; align-items: center; gap: 7px; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12.5px; text-align: left; cursor: pointer; }
+.db-table-item:hover { background: var(--hover); color: var(--text); }
+.db-table-item[data-active="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); font-weight: 600; }
+.db-table-item svg { flex: none; opacity: .85; }
+.db-table-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-table-item small { color: var(--muted); font-size: 11px; flex: none; }
+.db-main-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.db-version-badge { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.db-grid-wrap { flex: 1; min-height: 0; overflow: auto; }
+.db-grid td { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.db-grid tbody tr { cursor: pointer; }
+.db-grid tbody tr:hover { background: var(--hover); }
+.db-grid tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.db-null { color: var(--muted); font-style: italic; font-size: 11px; }
+.db-cell-input { width: 100%; min-width: 90px; padding: 2px 5px; border: 1px solid var(--accent); border-radius: 4px; background: var(--bg); color: var(--text); font-family: inherit; font-size: 12px; outline: none; }
+.db-page-info { font-size: 11.5px; color: var(--muted); padding: 0 6px; white-space: nowrap; }
+.db-structure-scroll { overflow-y: auto; }
+.db-structure-body { padding: 14px; display: grid; gap: 12px; }
+.db-structure-body h4 { margin: 0; font-size: 13px; font-weight: 650; }
+.db-ddl-header { display: flex; align-items: center; justify-content: space-between; }
+.db-ddl-pre { margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-family: JetBrains Mono, Consolas, ui-monospace, monospace; font-size: 12px; line-height: 1.5; overflow: auto; white-space: pre-wrap; }
+.db-sql-editor { height: 170px; min-height: 110px; max-height: 45dvh; width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border); background: var(--bg); color: var(--text); font-family: JetBrains Mono, Consolas, ui-monospace, monospace; font-size: 13px; line-height: 1.5; resize: vertical; outline: none; flex-shrink: 0; }
+@media (max-width: 720px) {
+  .db-workspace { flex-direction: column; }
+  .db-sidebar { width: 100%; max-height: 32dvh; border-right: 0; border-bottom: 1px solid var(--border); }
+  .db-conn-toggle-3 { grid-template-columns: 1fr; }
+}

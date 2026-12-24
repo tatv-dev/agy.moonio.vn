@@ -135,7 +135,7 @@ export function stopAllCloudflareBridges(): void {
   cfBridges.clear();
 }
 
-async function acquireCloudflareBridge(
+export async function acquireCloudflareBridge(
   cfHostname: string,
   timeoutMs = 15_000,
 ): Promise<{ port: number; release: () => void; invalidate: () => void; getLastError: () => string | null }> {

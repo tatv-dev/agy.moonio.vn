@@ -5,6 +5,7 @@ import { LoginPage } from './pages/LoginPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 
 const SshPage = lazy(() => import('./pages/SshPage').then((m) => ({ default: m.SshPage })));
+const DbPage = lazy(() => import('./pages/DbPage').then((m) => ({ default: m.DbPage })));
 
 export function App() {
   const [loading, setLoading] = useState(true);
@@ -21,9 +22,14 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
-    const isSshRoute = window.location.pathname === '/ssh' || window.location.pathname.startsWith('/ssh/');
-    document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href', isSshRoute ? '/favicon-ssh.svg' : '/favicon.svg');
-    document.title = isSshRoute ? 'SSH · AGY Control' : 'AGY Control';
+    const path = window.location.pathname;
+    const isSshRoute = path === '/ssh' || path.startsWith('/ssh/');
+    const isDbRoute = path === '/db' || path.startsWith('/db/');
+    document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute(
+      'href',
+      isSshRoute ? '/favicon-ssh.svg' : isDbRoute ? '/favicon-db.svg' : '/favicon.svg',
+    );
+    document.title = isSshRoute ? 'SSH · AGY Control' : isDbRoute ? 'DB · AGY Control' : 'AGY Control';
   }, []);
 
   useEffect(() => {
@@ -83,6 +89,29 @@ export function App() {
         }
       >
         <SshPage
+          user={user}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onLogout={handleLogout}
+        />
+      </Suspense>
+    );
+  }
+
+  const isDbRoute = window.location.pathname === '/db' || window.location.pathname.startsWith('/db/');
+  if (isDbRoute) {
+    return (
+      <Suspense
+        fallback={
+          <div
+            className="h-screen flex items-center justify-center text-xs font-mono"
+            style={{ backgroundColor: 'var(--bg)', color: 'var(--muted)' }}
+          >
+            Loading Database Manager…
+          </div>
+        }
+      >
+        <DbPage
           user={user}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
