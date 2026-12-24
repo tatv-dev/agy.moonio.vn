@@ -71,6 +71,14 @@ export type RestHistoryDTO = {
   createdAt: number;
 };
 
+export type RestEnvironmentDTO = {
+  id: string;
+  name: string;
+  variables: KeyValueItem[];
+  createdAt: number;
+  updatedAt: number;
+};
+
 type CollectionRow = {
   id: string;
   name: string;
@@ -103,6 +111,14 @@ type HistoryRow = {
   size_bytes: number;
   request_json: string;
   created_at: number;
+};
+
+type EnvironmentRow = {
+  id: string;
+  name: string;
+  variables_json: string;
+  created_at: number;
+  updated_at: number;
 };
 
 function safeJson<T>(raw: string, fallback: T): T {
@@ -161,10 +177,21 @@ function toHistoryDTO(row: HistoryRow): RestHistoryDTO {
   };
 }
 
+function toEnvironmentDTO(row: EnvironmentRow): RestEnvironmentDTO {
+  return {
+    id: row.id,
+    name: row.name,
+    variables: safeJson<KeyValueItem[]>(row.variables_json, []),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 export function listRestWorkspace(userId: string): {
   collections: RestCollectionDTO[];
   requests: RestRequestDTO[];
   history: RestHistoryDTO[];
+  environments: RestEnvironmentDTO[];
 } {
   const db = getDb();
   const collections = (
@@ -178,8 +205,11 @@ export function listRestWorkspace(userId: string): {
       .prepare('SELECT * FROM rest_history WHERE user_id = ? ORDER BY created_at DESC LIMIT 50')
       .all(userId) as HistoryRow[]
   ).map(toHistoryDTO);
+  const environments = (
+    db.prepare('SELECT * FROM rest_environments WHERE user_id = ? ORDER BY name ASC').all(userId) as EnvironmentRow[]
+  ).map(toEnvironmentDTO);
 
-  return { collections, requests, history };
+  return { collections, requests, history, environments };
 }
 
 export function createRestCollection(userId: string, name: string, colorToken: string): RestCollectionDTO {
@@ -342,4 +372,82 @@ export function addRestHistory(
 
 export function clearRestHistory(userId: string): void {
   getDb().prepare('DELETE FROM rest_history WHERE user_id = ?').run(userId);
+}
+
+export function importRestCollection(
+  userId: string,
+  name: string,
+  colorToken: string,
+  requests: Array<Omit<RestRequestInput, 'collectionId'>>,
+): { collection: RestCollectionDTO; importedCount: number } {
+  const db = getDb();
+  const colId = crypto.randomUUID();
+  const now = Date.now();
+  const insertCol = db.prepare(
+    'INSERT INTO rest_collections (id, user_id, name, color_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+  );
+  const insertReq = db.prepare(
+    `INSERT INTO rest_requests (
+      id, user_id, collection_id, name, method, url, params_json, headers_json, auth_json, body_type, body_content, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+
+  db.transaction(() => {
+    insertCol.run(colId, userId, name, colorToken, now, now);
+    for (const req of requests) {
+      insertReq.run(
+        crypto.randomUUID(),
+        userId,
+        colId,
+        req.name,
+        req.method,
+        req.url,
+        JSON.stringify(req.params),
+        JSON.stringify(req.headers),
+        JSON.stringify(req.auth),
+        req.bodyType,
+        req.bodyContent,
+        now,
+        now,
+      );
+    }
+  })();
+
+  const row = db.prepare('SELECT * FROM rest_collections WHERE id = ?').get(colId) as CollectionRow;
+  return { collection: toCollectionDTO(row), importedCount: requests.length };
+}
+
+export function createRestEnvironment(
+  userId: string,
+  name: string,
+  variables: KeyValueItem[],
+): RestEnvironmentDTO {
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  getDb()
+    .prepare(
+      'INSERT INTO rest_environments (id, user_id, name, variables_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    .run(id, userId, name, JSON.stringify(variables), now, now);
+  const row = getDb().prepare('SELECT * FROM rest_environments WHERE id = ?').get(id) as EnvironmentRow;
+  return toEnvironmentDTO(row);
+}
+
+export function updateRestEnvironment(
+  userId: string,
+  id: string,
+  name: string,
+  variables: KeyValueItem[],
+): RestEnvironmentDTO | null {
+  const info = getDb()
+    .prepare('UPDATE rest_environments SET name = ?, variables_json = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+    .run(name, JSON.stringify(variables), Date.now(), id, userId);
+  if (info.changes === 0) return null;
+  const row = getDb().prepare('SELECT * FROM rest_environments WHERE id = ?').get(id) as EnvironmentRow;
+  return toEnvironmentDTO(row);
+}
+
+export function deleteRestEnvironment(userId: string, id: string): boolean {
+  const info = getDb().prepare('DELETE FROM rest_environments WHERE id = ? AND user_id = ?').run(id, userId);
+  return info.changes > 0;
 }

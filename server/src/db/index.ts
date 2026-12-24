@@ -294,6 +294,18 @@ function runMigrations(db: Database.Database): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_rest_history_user_created ON rest_history(user_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS rest_environments (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      variables_json TEXT NOT NULL DEFAULT '[]',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_rest_environments_user ON rest_environments(user_id);
   `);
 
   // Keep the original account key and CODEX_HOME so existing threads still resume.

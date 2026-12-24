@@ -992,6 +992,15 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 [data-theme="light"] .json-str { color: #15803d; }
 [data-theme="light"] .json-num { color: #b91c1c; }
 [data-theme="light"] .json-bool { color: #b45309; }
+.rest-env-select { width: 150px; }
+.rest-env-select .settings-select { min-width: 0; min-height: 30px; font-size: 12px; }
+.rest-res-search { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.rest-res-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: 12px; outline: none; }
+.rest-res-search small { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.rest-mark { background: color-mix(in srgb, var(--warning) 45%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+.rest-import-file-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rest-env-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rest-env-chips .ssh-conn-btn { min-height: 28px; padding: 2px 10px; font-size: 12px; }
 @media (max-width: 720px) {
   .rest-workbench { flex-direction: column; }
   .rest-sidebar { width: 100%; max-height: 30dvh; border-right: 0; border-bottom: 1px solid var(--border); }

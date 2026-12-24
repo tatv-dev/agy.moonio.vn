@@ -1,25 +1,32 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Clock,
   Copy,
+  Download,
   Folder,
   FolderPlus,
   Home,
+  Layers,
   LogOut,
   Moon,
   Pencil,
   Plus,
   Sun,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { applyParamsToUrl } from '../components/rest/curl';
+import { exportPostmanCollection, interpolateVariables, parsePostmanJson } from '../components/rest/postman';
 import { RestRequestEditor } from '../components/rest/RestRequestEditor';
 import type {
+  KeyValueItem,
+  RestAuthConfig,
   RestCollection,
+  RestEnvironment,
   RestHistoryItem,
   RestOpenTab,
   RestRequest,
@@ -59,6 +66,8 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   const [collections, setCollections] = useState<RestCollection[]>([]);
   const [requests, setRequests] = useState<RestRequest[]>([]);
   const [history, setHistory] = useState<RestHistoryItem[]>([]);
+  const [environments, setEnvironments] = useState<RestEnvironment[]>([]);
+  const [activeEnvId, setActiveEnvId] = useState<string>('');
   const [sidebarMode, setSidebarMode] = useState<'collections' | 'history'>('collections');
   const [filterText, setFilterText] = useState('');
   const [collapsedCols, setCollapsedCols] = useState<Record<string, boolean>>({});
@@ -70,15 +79,28 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   const [saveName, setSaveName] = useState('');
   const [saveColId, setSaveColId] = useState<string>('');
 
+  const [importOpen, setImportOpen] = useState(false);
+  const [importJson, setImportJson] = useState('');
+  const [importError, setImportError] = useState('');
+  const [importing, setImporting] = useState(false);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+
+  const [envModalOpen, setEnvModalOpen] = useState(false);
+  const [editingEnvId, setEditingEnvId] = useState<string | null>(null);
+  const [envName, setEnvName] = useState('');
+  const [envVars, setEnvVars] = useState<KeyValueItem[]>([]);
+
   const loadWorkspace = useCallback(async () => {
     const res = await api<{
       collections: RestCollection[];
       requests: RestRequest[];
       history: RestHistoryItem[];
+      environments: RestEnvironment[];
     }>('/api/rest/workspace', { cache: 'no-store' });
     setCollections(res.collections);
     setRequests(res.requests);
     setHistory(res.history);
+    setEnvironments(res.environments ?? []);
   }, []);
 
   useEffect(() => {
@@ -185,18 +207,30 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   async function sendTab(tabId: string) {
     const tab = tabs.find((t) => t.tabId === tabId);
     if (!tab || !tab.url.trim() || tab.sending) return;
+    const activeEnv = environments.find((e) => e.id === activeEnvId);
+    const vars = activeEnv?.variables ?? [];
+    const sub = (s: string) => interpolateVariables(s, vars);
+    const resolvedAuth: RestAuthConfig =
+      tab.auth.type === 'bearer'
+        ? { type: 'bearer', token: sub(tab.auth.token) }
+        : tab.auth.type === 'basic'
+          ? { type: 'basic', username: sub(tab.auth.username), password: sub(tab.auth.password) }
+          : tab.auth.type === 'apikey'
+            ? { type: 'apikey', key: sub(tab.auth.key), value: sub(tab.auth.value), addTo: tab.auth.addTo }
+            : { type: 'none' };
+
     updateTab(tabId, { sending: true, error: '' });
     try {
       const res = await api<RestResponse>('/api/rest/send', {
         method: 'POST',
         body: JSON.stringify({
           method: tab.method,
-          url: tab.url,
+          url: sub(tab.url),
           params: [],
-          headers: tab.headers,
-          auth: tab.auth,
+          headers: tab.headers.map((h) => ({ ...h, key: sub(h.key), value: sub(h.value) })),
+          auth: resolvedAuth,
           bodyType: tab.bodyType,
-          bodyContent: tab.bodyContent,
+          bodyContent: sub(tab.bodyContent),
         }),
       });
       updateTab(tabId, { sending: false, response: res });
@@ -329,6 +363,96 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     setHistory([]);
   }
 
+  async function handleImportPostman() {
+    if (!importJson.trim() || importing) return;
+    setImporting(true);
+    setImportError('');
+    try {
+      const parsed = parsePostmanJson(importJson);
+      if (parsed.kind === 'environment') {
+        const res = await api<{ environment: RestEnvironment }>('/api/rest/environments', {
+          method: 'POST',
+          body: JSON.stringify({ name: parsed.name, variables: parsed.variables }),
+        });
+        setActiveEnvId(res.environment.id);
+      } else {
+        await api('/api/rest/collections/import', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: parsed.name,
+            colorToken: 'c7',
+            requests: parsed.requests,
+          }),
+        });
+        if (parsed.variables.length > 0) {
+          const envRes = await api<{ environment: RestEnvironment }>('/api/rest/environments', {
+            method: 'POST',
+            body: JSON.stringify({ name: `${parsed.name} Vars`, variables: parsed.variables }),
+          });
+          setActiveEnvId(envRes.environment.id);
+        }
+      }
+      setImportOpen(false);
+      setImportJson('');
+      await loadWorkspace();
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Could not import Postman JSON.');
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  function handleExportCollection(col: RestCollection) {
+    const colReqs = requests.filter((r) => r.collectionId === col.id);
+    const json = exportPostmanCollection(col, colReqs);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${col.name.replace(/[^a-z0-9_-]+/gi, '_')}.postman_collection.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function openEnvModal(env?: RestEnvironment) {
+    if (env) {
+      setEditingEnvId(env.id);
+      setEnvName(env.name);
+      setEnvVars(env.variables.length > 0 ? env.variables : [{ key: '', value: '', enabled: true }]);
+    } else {
+      setEditingEnvId(null);
+      setEnvName('');
+      setEnvVars([{ key: 'baseUrl', value: 'https://api.example.com', enabled: true }]);
+    }
+    setEnvModalOpen(true);
+  }
+
+  async function saveEnvironment() {
+    if (!envName.trim()) return;
+    const cleanVars = envVars.filter((v) => v.key.trim().length > 0);
+    if (editingEnvId) {
+      await api(`/api/rest/environments/${encodeURIComponent(editingEnvId)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name: envName.trim(), variables: cleanVars }),
+      });
+    } else {
+      const res = await api<{ environment: RestEnvironment }>('/api/rest/environments', {
+        method: 'POST',
+        body: JSON.stringify({ name: envName.trim(), variables: cleanVars }),
+      });
+      setActiveEnvId(res.environment.id);
+    }
+    setEnvModalOpen(false);
+    await loadWorkspace();
+  }
+
+  async function deleteEnvironment(id: string) {
+    await api(`/api/rest/environments/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (activeEnvId === id) setActiveEnvId('');
+    setEnvModalOpen(false);
+    await loadWorkspace();
+  }
+
   const term = filterText.trim().toLowerCase();
   const filteredRequests = requests.filter(
     (r) => !term || r.name.toLowerCase().includes(term) || r.url.toLowerCase().includes(term) || r.method.toLowerCase().includes(term),
@@ -369,6 +493,30 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
         </div>
 
         <div className="ssh-top-actions">
+          <span className="settings-select-wrap rest-env-select">
+            <select
+              className="settings-select"
+              value={activeEnvId}
+              onChange={(e) => setActiveEnvId(e.target.value)}
+              aria-label="Active environment"
+              title="Active environment for {{variables}}"
+            >
+              <option value="">No Environment</option>
+              {environments.map((env) => (
+                <option key={env.id} value={env.id}>{env.name}</option>
+              ))}
+            </select>
+            <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+          </span>
+          <button
+            type="button"
+            className="ui-button settings-secondary ssh-icon-btn"
+            onClick={() => openEnvModal(environments.find((e) => e.id === activeEnvId))}
+            title="Manage environments ({{variables}})"
+            aria-label="Manage environments"
+          >
+            <Layers size={15} />
+          </button>
           <a href="/" className="ui-button settings-secondary ssh-icon-btn" title="Home" aria-label="Home">
             <Home size={15} />
           </a>
@@ -411,6 +559,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
             />
             {sidebarMode === 'collections' ? (
               <>
+                <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => { setImportError(''); setImportJson(''); setImportOpen(true); }} title="Import Postman JSON" aria-label="Import Postman JSON">
+                  <Upload size={14} />
+                </button>
                 <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => void createCollection()} title="New collection" aria-label="New collection">
                   <FolderPlus size={14} />
                 </button>
@@ -442,6 +593,15 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                           {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                           <Folder size={13} />
                           <span>{col.name}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="ssh-subtab-close"
+                          onClick={() => handleExportCollection(col)}
+                          title="Export Postman JSON"
+                          aria-label={`Export ${col.name}`}
+                        >
+                          <Download size={11} />
                         </button>
                         <button
                           type="button"
@@ -574,6 +734,182 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                   <X size={15} />
                 </button>
                 <button type="button" className="ui-button popup-btn popup-btn-confirm" disabled={!saveName.trim()} onClick={() => void confirmSaveModal()} title="Save" aria-label="Save">
+                  <Check size={16} />
+                </button>
+              </footer>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {importOpen && (
+        <div className="ssh-modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setImportOpen(false); }}>
+          <div className="ssh-modal" role="dialog" aria-modal="true" aria-label="Import Postman JSON">
+            <header className="ssh-modal-header">
+              <strong>Import Postman JSON</strong>
+              <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setImportOpen(false)} aria-label="Close">
+                <X size={15} />
+              </button>
+            </header>
+            <div className="ssh-modal-body">
+              {importError && <p className="chat-error" role="alert">{importError}</p>}
+              <div className="rest-import-file-row">
+                <button type="button" className="ui-button settings-secondary" onClick={() => importFileRef.current?.click()}>
+                  <Upload size={14} /> Choose .json file
+                </button>
+                <input
+                  ref={importFileRef}
+                  type="file"
+                  accept=".json,application/json"
+                  hidden
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    void file.text().then((text) => setImportJson(text));
+                    e.target.value = '';
+                  }}
+                />
+                <small className="ssh-field-hint">Supports Postman Collection v2.0 / v2.1 &amp; Environment JSON</small>
+              </div>
+              <label className="ssh-field">
+                <span>Or paste JSON directly</span>
+                <textarea
+                  rows={8}
+                  value={importJson}
+                  onChange={(e) => setImportJson(e.target.value)}
+                  placeholder='{"info": {"name": "My API"}, "item": [...]}'
+                  spellCheck={false}
+                />
+              </label>
+              <footer className="ssh-modal-footer">
+                <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setImportOpen(false)} disabled={importing} title="Cancel" aria-label="Cancel">
+                  <X size={15} />
+                </button>
+                <button type="button" className="ui-button popup-btn popup-btn-confirm" disabled={importing || !importJson.trim()} onClick={() => void handleImportPostman()} title="Import" aria-label="Import">
+                  <Check size={16} />
+                </button>
+              </footer>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {envModalOpen && (
+        <div className="ssh-modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setEnvModalOpen(false); }}>
+          <div className="ssh-modal" role="dialog" aria-modal="true" aria-label="Manage Environments">
+            <header className="ssh-modal-header">
+              <strong>Environments (&#123;&#123;variables&#125;&#125;)</strong>
+              <div className="ssh-terminal-actions">
+                <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => openEnvModal()} title="New environment" aria-label="New environment">
+                  <Plus size={14} />
+                </button>
+                <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setEnvModalOpen(false)} aria-label="Close">
+                  <X size={15} />
+                </button>
+              </div>
+            </header>
+            <div className="ssh-modal-body">
+              {environments.length > 0 && (
+                <div className="rest-env-chips">
+                  {environments.map((env) => (
+                    <button
+                      key={env.id}
+                      type="button"
+                      className="ssh-conn-btn"
+                      data-active={editingEnvId === env.id}
+                      onClick={() => openEnvModal(env)}
+                    >
+                      {env.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <label className="ssh-field">
+                <span>Environment name</span>
+                <input
+                  type="text"
+                  value={envName}
+                  onChange={(e) => setEnvName(e.target.value)}
+                  placeholder="e.g. Production, Local"
+                />
+              </label>
+
+              <div className="settings-table-wrap">
+                <table className="settings-table rest-kv-table">
+                  <thead>
+                    <tr><th style={{ width: 32 }} /><th>Variable</th><th>Value</th><th style={{ width: 36 }} /></tr>
+                  </thead>
+                  <tbody>
+                    {envVars.map((v, idx) => (
+                      <tr key={idx}>
+                        <td className="settings-cell-center">
+                          <input
+                            type="checkbox"
+                            checked={v.enabled}
+                            onChange={(e) => setEnvVars((prev) => prev.map((it, i) => (i === idx ? { ...it, enabled: e.target.checked } : it)))}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={v.key}
+                            placeholder="baseUrl"
+                            onChange={(e) => setEnvVars((prev) => prev.map((it, i) => (i === idx ? { ...it, key: e.target.value } : it)))}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={v.value}
+                            placeholder="https://api.example.com"
+                            onChange={(e) => setEnvVars((prev) => prev.map((it, i) => (i === idx ? { ...it, value: e.target.value } : it)))}
+                          />
+                        </td>
+                        <td className="settings-cell-center">
+                          <button
+                            type="button"
+                            className="ui-button settings-danger ssh-icon-btn"
+                            onClick={() => setEnvVars((prev) => prev.filter((_, i) => i !== idx))}
+                            title="Remove variable"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="rest-kv-add">
+                <button
+                  type="button"
+                  className="ui-button settings-secondary ssh-icon-btn"
+                  onClick={() => setEnvVars((prev) => [...prev, { key: '', value: '', enabled: true }])}
+                  title="Add variable"
+                >
+                  <Plus size={14} />
+                </button>
+              </div>
+
+              <footer className="ssh-modal-footer">
+                {editingEnvId && (
+                  <button
+                    type="button"
+                    className="ui-button popup-btn popup-btn-danger"
+                    onClick={() => void deleteEnvironment(editingEnvId)}
+                    title="Delete environment"
+                    aria-label="Delete environment"
+                    style={{ marginRight: 'auto' }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+                <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setEnvModalOpen(false)} title="Cancel" aria-label="Cancel">
+                  <X size={15} />
+                </button>
+                <button type="button" className="ui-button popup-btn popup-btn-confirm" disabled={!envName.trim()} onClick={() => void saveEnvironment()} title="Save environment" aria-label="Save environment">
                   <Check size={16} />
                 </button>
               </footer>

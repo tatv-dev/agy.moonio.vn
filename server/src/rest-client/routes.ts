@@ -5,12 +5,16 @@ import {
   addRestHistory,
   clearRestHistory,
   createRestCollection,
+  createRestEnvironment,
   createRestRequest,
   deleteRestCollection,
+  deleteRestEnvironment,
   deleteRestRequest,
   duplicateRestRequest,
+  importRestCollection,
   listRestWorkspace,
   updateRestCollection,
+  updateRestEnvironment,
   updateRestRequest,
 } from './store.js';
 
@@ -136,6 +140,74 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
   app.delete('/api/rest/history', { preHandler: requireAuth }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     clearRestHistory(req.authUser!.id);
+    return { ok: true };
+  });
+
+  app.post('/api/rest/collections/import', {
+    preHandler: requireAuth,
+    bodyLimit: 10 * 1024 * 1024,
+  }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const ImportRequestItemSchema = z.object({
+      name: z.string().trim().min(1).max(160),
+      method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']).default('GET'),
+      url: z.string().trim().max(4096).default(''),
+      params: z.array(KeyValueSchema).max(100).default([]),
+      headers: z.array(KeyValueSchema).max(100).default([]),
+      auth: AuthSchema.default({ type: 'none' }),
+      bodyType: z.enum(['none', 'json', 'raw', 'urlencoded']).default('none'),
+      bodyContent: z.string().max(2_000_000).default(''),
+    });
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1, 'Collection name is required').max(120),
+        colorToken: z.enum(['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']).default('c7'),
+        requests: z.array(ImportRequestItemSchema).max(500).default([]),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid import payload' });
+    }
+    return importRestCollection(req.authUser!.id, parsed.data.name, parsed.data.colorToken, parsed.data.requests);
+  });
+
+  app.post('/api/rest/environments', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1, 'Environment name is required').max(120),
+        variables: z.array(KeyValueSchema).max(200).default([]),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid environment' });
+    }
+    return { environment: createRestEnvironment(req.authUser!.id, parsed.data.name, parsed.data.variables) };
+  });
+
+  app.put('/api/rest/environments/:id', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = req.params as { id: string };
+    const parsed = z
+      .object({
+        name: z.string().trim().min(1, 'Environment name is required').max(120),
+        variables: z.array(KeyValueSchema).max(200).default([]),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid environment' });
+    }
+    const environment = updateRestEnvironment(req.authUser!.id, id, parsed.data.name, parsed.data.variables);
+    if (!environment) return reply.code(404).send({ error: 'Environment not found' });
+    return { environment };
+  });
+
+  app.delete('/api/rest/environments/:id', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = req.params as { id: string };
+    if (!deleteRestEnvironment(req.authUser!.id, id)) {
+      return reply.code(404).send({ error: 'Environment not found' });
+    }
     return { ok: true };
   });
 

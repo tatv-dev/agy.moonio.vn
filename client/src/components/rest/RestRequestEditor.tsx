@@ -7,6 +7,7 @@ import {
   Download,
   Plus,
   Save,
+  Search,
   Send,
   Sparkles,
   Terminal,
@@ -162,11 +163,42 @@ function KeyValueTable({
   );
 }
 
+function parseSetCookieHeaders(headers: [string, string][]): Array<{ name: string; value: string; attrs: string }> {
+  return headers
+    .filter(([k]) => k.toLowerCase() === 'set-cookie')
+    .map(([, raw]) => {
+      const parts = raw.split(';').map((p) => p.trim()).filter(Boolean);
+      const first = parts[0] ?? '';
+      const eq = first.indexOf('=');
+      return {
+        name: eq >= 0 ? first.slice(0, eq) : first,
+        value: eq >= 0 ? first.slice(eq + 1) : '',
+        attrs: parts.slice(1).join('; '),
+      };
+    });
+}
+
+function SearchHighlightedView({ text, query }: { text: string; query: string }) {
+  if (!query || text.length > 300_000) return <>{text}</>;
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(${escaped})`, 'gi');
+  const parts = text.split(re);
+  return (
+    <>
+      {parts.map((part, i) =>
+        i % 2 === 1 ? <mark key={i} className="rest-mark">{part}</mark> : part,
+      )}
+    </>
+  );
+}
+
 export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: RestRequestEditorProps) {
   const [reqSection, setReqSection] = useState<'params' | 'auth' | 'headers' | 'body'>('params');
-  const [resSection, setResSection] = useState<'body' | 'headers'>('body');
+  const [resSection, setResSection] = useState<'body' | 'headers' | 'cookies'>('body');
   const [prettyJson, setPrettyJson] = useState(true);
   const [wordWrap, setWordWrap] = useState(true);
+  const [resSearchOpen, setResSearchOpen] = useState(false);
+  const [resSearch, setResSearch] = useState('');
   const [copiedRes, setCopiedRes] = useState(false);
   const [copiedCurl, setCopiedCurl] = useState(false);
   const [curlNotice, setCurlNotice] = useState('');
@@ -260,6 +292,11 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
           : undefined;
 
   const renderedRes = renderResponseBody();
+  const resCookies = tab.response ? parseSetCookieHeaders(tab.response.headers) : [];
+  const searchMatchCount =
+    resSearchOpen && resSearch.trim() && renderedRes.text
+      ? Math.max(0, renderedRes.text.toLowerCase().split(resSearch.trim().toLowerCase()).length - 1)
+      : 0;
 
   return (
     <div
@@ -601,6 +638,11 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                   Headers {tab.response ? `(${tab.response.headers.length})` : ''}
                 </button>
               </div>
+              <div className="ssh-subtab" data-active={resSection === 'cookies'}>
+                <button type="button" role="tab" aria-selected={resSection === 'cookies'} className="ssh-subtab-btn" onClick={() => setResSection('cookies')}>
+                  Cookies {resCookies.length > 0 ? `(${resCookies.length})` : ''}
+                </button>
+              </div>
             </div>
 
             <div className="ssh-subtabs-add">
@@ -612,6 +654,21 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                   <span className="settings-status">{tab.response.durationMs} ms</span>
                   <span className="settings-status">{formatBytes(tab.response.sizeBytes)}</span>
                   {tab.response.truncated && <span className="settings-status" data-tone="warning">Truncated 5 MB</span>}
+                  {resSection === 'body' && (
+                    <button
+                      type="button"
+                      className="ui-button settings-secondary ssh-icon-btn"
+                      aria-pressed={resSearchOpen}
+                      onClick={() => {
+                        setResSearchOpen((v) => !v);
+                        if (resSearchOpen) setResSearch('');
+                      }}
+                      title="Search response"
+                      aria-label="Search response"
+                    >
+                      <Search size={13} />
+                    </button>
+                  )}
                   {tab.response.isJson && resSection === 'body' && (
                     <button
                       type="button"
@@ -665,6 +722,28 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
 
           {tab.error && <p className="chat-error ssh-sftp-error" role="alert">{tab.error}</p>}
 
+          {resSearchOpen && resSection === 'body' && tab.response && (
+            <div className="rest-res-search">
+              <Search size={13} aria-hidden="true" />
+              <input
+                type="search"
+                value={resSearch}
+                onChange={(e) => setResSearch(e.target.value)}
+                placeholder="Search in response body…"
+                autoFocus
+              />
+              {resSearch.trim() && <small>{searchMatchCount} matches</small>}
+              <button
+                type="button"
+                className="ssh-subtab-close"
+                onClick={() => { setResSearchOpen(false); setResSearch(''); }}
+                aria-label="Close search"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
+
           <div className="rest-pane-body">
             {tab.sending ? (
               <div className="ssh-empty">Sending request…</div>
@@ -672,9 +751,15 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
               <div className="ssh-empty">Enter a URL (or paste a cURL command) and click Send.</div>
             ) : resSection === 'body' ? (
               <pre className="rest-response-pre" data-wrap={wordWrap}>
-                {renderedRes.isFormattedJson ? <JsonHighlightedView text={renderedRes.text} /> : renderedRes.text}
+                {resSearch.trim() ? (
+                  <SearchHighlightedView text={renderedRes.text} query={resSearch.trim()} />
+                ) : renderedRes.isFormattedJson ? (
+                  <JsonHighlightedView text={renderedRes.text} />
+                ) : (
+                  renderedRes.text
+                )}
               </pre>
-            ) : (
+            ) : resSection === 'headers' ? (
               <div className="settings-table-wrap">
                 <table className="settings-table">
                   <thead><tr><th>Header</th><th>Value</th></tr></thead>
@@ -683,6 +768,23 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                       <tr key={`${k}-${i}`}>
                         <td><strong>{k}</strong></td>
                         <td><code>{v}</code></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : resCookies.length === 0 ? (
+              <div className="ssh-empty">No Set-Cookie headers in this response.</div>
+            ) : (
+              <div className="settings-table-wrap">
+                <table className="settings-table">
+                  <thead><tr><th>Name</th><th>Value</th><th>Attributes</th></tr></thead>
+                  <tbody>
+                    {resCookies.map((c, i) => (
+                      <tr key={`${c.name}-${i}`}>
+                        <td><strong>{c.name}</strong></td>
+                        <td><code>{c.value}</code></td>
+                        <td><small>{c.attrs || '—'}</small></td>
                       </tr>
                     ))}
                   </tbody>

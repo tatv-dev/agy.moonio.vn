@@ -22,6 +22,14 @@ export type RestCollection = {
   updatedAt: number;
 };
 
+export type RestEnvironment = {
+  id: string;
+  name: string;
+  variables: KeyValueItem[];
+  createdAt: number;
+  updatedAt: number;
+};
+
 export type RestRequest = {
   id: string;
   collectionId: string | null;
