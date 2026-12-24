@@ -1,6 +1,7 @@
+import { ComposerPopover } from './ComposerPopover';
 import { DefaultProfileButton, ProfileQuotaLine } from './ProfileControls';
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users, X } from 'lucide-react';
+import { AlertTriangle, Bot, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
@@ -533,22 +534,15 @@ function DefaultModelCard({
     (defaultModel.reasoningId ?? '') === reasoningId,
   );
 
-  function computeLabel(trimmedModel: string): string {
-    if (provider === 'codex') {
-      const modelName = codexModels.find((m) => m.id === trimmedModel)?.name ?? trimmedModel;
-      const reasonName = codexReasoningOptions.find((r) => r.id === reasoningId)?.name;
-      return reasonName ? `${modelName} (${reasonName})` : modelName;
-    }
-    const rawName = agyModels?.options.find((m) => m.id === trimmedModel)?.name ?? trimmedModel;
-    const reasonName = agyModels?.reasoning?.options.find((r) => r.id === reasoningId)?.name;
-    return reasonName ? `${rawName} (${reasonName})` : rawName;
-  }
+  const modelName = (provider === 'codex' ? codexModels : agyModels?.options)?.find(m => m.id === modelId)?.name;
+  const reasonName = (provider === 'codex' ? codexReasoningOptions : agyModels?.reasoning?.options)?.find(r => r.id === reasoningId)?.name;
+  const label = reasonName ? `${modelName ?? modelId} (${reasonName})` : modelName ?? modelId;
+  const triggerName = !modelId ? 'CLI default' : modelName ?? (isSaved && defaultModel?.label || modelId);
 
   async function save() {
     const trimmedModel = modelId.trim();
     if (!trimmedModel || busy || isSaved) return;
     setBusy(true); setError(''); setNotice('');
-    const label = computeLabel(trimmedModel);
     try {
       const res = await api<{ defaultModel: DefaultModelPref | null }>('/api/auth/preferences', {
         method: 'PUT',
@@ -619,20 +613,32 @@ function DefaultModelCard({
             )}
           </div>
         </div>
-        <div className="default-model-current" role="status">
-          <CheckCircle2 size={14} aria-hidden="true" />
-          <span>{modelId ? (provider === 'codex' ? 'Codex' : 'Antigravity') + ' \u00b7 ' + (isSaved && defaultModel?.label ? defaultModel.label : computeLabel(modelId)) : 'Using CLI default'}</span>
-        </div>
+        <ComposerPopover
+          label={`Default model: ${modelName ? label : triggerName}`}
+          className="composer-unified-popover"
+          disabled={busy}
+          trigger={<>
+            {!modelId ? <Terminal size={15} /> : provider === 'codex' ? <Bot size={15} /> : <Sparkles size={15} />}
+            <span title={modelName ? label : triggerName}>
+              {triggerName}
+              {modelName && reasonName && <small className="composer-trigger-sub"> {reasonName}</small>}
+            </span>
+            <ChevronDown size={13} aria-hidden="true" style={{ marginInlineStart: 1, marginInlineEnd: 4 }} />
+          </>}
+        >
+          {close => (
+            <UnifiedModelMenu cloudOnly selectedProvider={provider} agyModels={menuModels} codexModels={codexModels}
+              localModels={[]} activeLocalModelId={null} localCatalogStatus=""
+              activeCodexModelId={provider === 'codex' ? modelId : null} activeCodexReasoningId={reasoningId || null}
+              loading={loading} canViewQuota={false} quotaRevision={0} quotaUsage={undefined} onQuotaUsage={() => {}}
+              onRefresh={() => setRefresh(v => v + 1)} onClose={close}
+              onSelectModel={(next, id, level) => {
+                if (busy || next === 'local' || !id) return;
+                setProvider(next); setModelId(id); setReasoningId(level ?? ''); setError(''); setNotice('');
+              }} />
+          )}
+        </ComposerPopover>
         {catalogError && <p className="chat-error" role="alert">{catalogError}</p>}
-        <UnifiedModelMenu embedded selectedProvider={provider} agyModels={menuModels} codexModels={codexModels}
-          localModels={[]} activeLocalModelId={null} localCatalogStatus=""
-          activeCodexModelId={provider === 'codex' ? modelId : null} activeCodexReasoningId={reasoningId || null}
-          loading={loading} canViewQuota={false} quotaRevision={0} quotaUsage={undefined} onQuotaUsage={() => {}}
-          onRefresh={() => setRefresh(v => v + 1)} onClose={() => {}}
-          onSelectModel={(next, id, level) => {
-            if (busy || next === 'local' || !id) return;
-            setProvider(next); setModelId(id); setReasoningId(level ?? ''); setError(''); setNotice('');
-          }} />
         {error && <p className="chat-error" role="alert">{error}</p>}
         {notice && <span className="sr-only" role="status">{notice}</span>}
       </div>

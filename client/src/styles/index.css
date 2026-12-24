@@ -534,14 +534,8 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .default-model-actions .ui-button { inline-size: 32px; min-height: 30px; padding: 3px; }
 .default-model-form, .settings-password-form { max-width: none; min-width: 0; gap: 8px; }
 .password-actions { justify-content: flex-end; gap: 4px; }
-.default-model-current { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.default-model-current svg { flex: none; color: var(--success); }
 .default-model-form { display: grid; grid-template-columns: minmax(0, 1fr); }
-.default-model-form .composer-model-layers { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
-.default-model-form .composer-model-picker { width: 100%; box-shadow: none; border-color: var(--border); border-radius: 8px; }
-.default-model-form .composer-model-layers > section { position: relative; inset: auto; grid-area: 1 / 1; width: 100%; max-height: 360px; box-shadow: none; z-index: 1; }
-.default-model-form .composer-model-layers:has(> section) .composer-model-picker,
-.default-model-form .composer-submodel-popup:has(+ .composer-reasoning-popup) { display: none; }
+.default-model-form > .composer-choice { justify-self: start; }
 .explorer-project-row { display: flex; align-items: center; gap: 2px; padding-inline-end: 3px; }
 .explorer-project-entry > svg { flex: none; }
 .explorer-add { color: var(--accent); font-weight: 600; }

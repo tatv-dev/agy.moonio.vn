@@ -46,7 +46,7 @@ type GroupedModelRow = {
 };
 
 interface UnifiedModelMenuProps {
-  embedded?: boolean;
+  cloudOnly?: boolean;
   selectedProvider: Provider;
   agyModels: AgyModelsState | undefined;
   codexModels: CodexCatalogModel[];
@@ -251,7 +251,7 @@ function ModelIcon({ provider, name }: { provider: Provider; name: string }) {
 }
 
 export function UnifiedModelMenu({
-  embedded = false, selectedProvider, agyModels, codexModels, activeCodexModelId, activeCodexReasoningId,
+  cloudOnly = false, selectedProvider, agyModels, codexModels, activeCodexModelId, activeCodexReasoningId,
   localModels, activeLocalModelId, localCatalogStatus,
   codexProfiles, codexProfile, onCodexProfileChange, loading, canViewQuota: canViewAgyQuota, quotaRevision, quotaUsage, onQuotaUsage, projectId, sessionId,
   onSelectModel, onRefresh, onOpenAccounts, onClose,
@@ -349,7 +349,7 @@ export function UnifiedModelMenu({
 
   return (
     <div
-      className="composer-model-layers" data-embedded={embedded || undefined}
+      className="composer-model-layers"
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !hasSideOverlay) return;
         event.preventDefault();
@@ -387,7 +387,7 @@ export function UnifiedModelMenu({
             <ChevronDown size={15} aria-hidden="true" style={{ position: 'absolute', right: 10, color: 'var(--muted)', pointerEvents: 'none' }} />
           </label>
         )}
-        {(embedded || allRows.length > 5) && (
+        {(cloudOnly || allRows.length > 5) && (
           <label className="composer-search">
             <Search size={14} aria-hidden="true" />
             <input
@@ -431,7 +431,7 @@ export function UnifiedModelMenu({
                     aria-expanded={activeRow === row}
                     aria-controls={activeRow === row ? (row.subModels ? subPanelId : reasoningId) : undefined}
                     onPointerEnter={(event) => {
-                      if (embedded || event.pointerType !== 'mouse') return;
+                      if (event.pointerType !== 'mouse') return;
                       setUsageOpen(false);
                       rowTrigger.current = event.currentTarget;
                       setActiveRowKey(row.key);
@@ -454,17 +454,17 @@ export function UnifiedModelMenu({
               </div>
             );
           })}
-          {embedded && !agyRows.length && !term && <p className="composer-popover-heading" role="status">
+          {cloudOnly && !agyRows.length && !term && <p className="composer-popover-heading" role="status">
             {loading ? 'Loading models…' : 'Gemini models unavailable. Check Antigravity sign-in and refresh.'}
           </p>}
-          {!embedded && !agyRows.length && !term && (
+          {!cloudOnly && !agyRows.length && !term && (
             <button type="button" className="composer-option composer-model-main composer-model-fallback" onClick={() => select('acp', '')}>
               <Sparkles size={15} className="composer-provider-icon gemini" aria-hidden="true" />
               <span><strong>Antigravity</strong><small>{loading ? 'Loading models…' : 'Load Antigravity models'}</small></span>
               {selectedProvider === 'acp' && <Check size={15} aria-hidden="true" />}
             </button>
           )}
-          {!embedded && (!term || filtered.some(row => row.provider === 'local')) && (
+          {!cloudOnly && (!term || filtered.some(row => row.provider === 'local')) && (
             <section aria-label="Local models">
               <h3 className="composer-popover-heading font-semibold">Local</h3>
               {localCatalogStatus && <p className="composer-popover-heading" role="status">{localCatalogStatus}</p>}
@@ -497,7 +497,7 @@ export function UnifiedModelMenu({
               aria-expanded={usageOpen}
               aria-controls={usageOpen ? usageId : undefined}
               onPointerEnter={(event) => {
-                if (embedded || event.pointerType !== 'mouse') return;
+                if (event.pointerType !== 'mouse') return;
                 closeSubPanels();
                 setUsageOpen(true);
               }}
@@ -514,7 +514,7 @@ export function UnifiedModelMenu({
         )}
       </div>
 
-      {!embedded && hasSideOverlay && (
+      {hasSideOverlay && (
         <div
           className="composer-sheet-backdrop"
           onClick={() => {
@@ -555,7 +555,7 @@ export function UnifiedModelMenu({
                   aria-expanded={activeSubModel === sub}
                   aria-controls={activeSubModel === sub ? reasoningId : undefined}
                   onPointerEnter={(event) => {
-                    if (embedded || event.pointerType !== 'mouse') return;
+                    if (event.pointerType !== 'mouse') return;
                     setActiveSubModelKey(sub.key);
                   }}
                   onClick={() => {
