@@ -1,3 +1,4 @@
+import { DefaultProfileButton, ProfileQuotaLine } from './ProfileControls';
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
@@ -54,34 +55,6 @@ type AgyProfileQuota = {
   groups?: AgyProfileQuotaGroup[];
   error?: string;
 };
-
-const resetDateFormatter = new Intl.DateTimeFormat(undefined, {
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-});
-
-function formatWindowLabel(label: string): string {
-  if (/^weekly limit remaining$/i.test(label)) return 'Weekly';
-  if (/^five hour limit remaining$/i.test(label)) return '5h';
-  return label.replace(/\s+limit remaining$/i, '');
-}
-
-function formatResetFull(iso: string | null): string {
-  if (!iso) return '';
-  const target = Date.parse(iso);
-  if (!Number.isFinite(target)) return '';
-  const diffMs = target - Date.now();
-  const formatted = resetDateFormatter.format(new Date(target));
-  if (diffMs <= 0) return `resets soon (${formatted})`;
-  const mins = Math.round(diffMs / 60_000);
-  if (mins < 60) return `resets in ${mins}m (${formatted})`;
-  const hours = Math.round(mins / 60);
-  if (hours < 48) return `resets in ${hours}h (${formatted})`;
-  const days = Math.round(hours / 24);
-  return `resets in ${days}d (${formatted})`;
-}
 
 type AgyRouting = {
   fallback: 'user' | 'workspace';
@@ -386,9 +359,7 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
                   {p.isActive && <span className="settings-status agy-profile-badge" data-tone="positive">Active default</span>}
                 </div>
                 <div className="agy-profile-actions">
-                  <button type="button" className="ui-button settings-secondary" disabled={busy || p.isActive} aria-label={`Use ${p.name} as workspace default`} title={p.isActive ? 'Already the workspace default' : 'Set as workspace default'} onClick={() => void activateProfile(p.id, p.name)}>
-                    <Check size={15} aria-hidden="true" />
-                  </button>
+                  <DefaultProfileButton active={p.isActive} busy={busy} name={p.name} onSelect={() => void activateProfile(p.id, p.name)} />
                   <button type="button" className="ui-button settings-secondary" disabled={busy || pending} aria-label={`Sign in to ${p.name}`} title="Sign in" onClick={() => void act('start', p.id)}>
                     <LogIn size={15} aria-hidden="true" />
                   </button>
@@ -415,25 +386,9 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
               return (
                 <div className="agy-profile-quota-list">
                   {q.groups.flatMap((group) =>
-                    group.limits.map((limit, idx) => {
-                      const tone = limit.percent === null
-                        ? undefined
-                        : limit.percent >= 50
-                          ? 'positive'
-                          : limit.percent >= 20
-                            ? 'warning'
-                            : 'danger';
-                      const resetText = formatResetFull(limit.resetsAt);
-                      return (
-                        <div key={`${group.name}-${limit.label}-${idx}`} className="agy-profile-quota-line">
-                          <span><strong>{group.name}</strong> ({formatWindowLabel(limit.label)})</span>
-                          <span className="settings-actions">
-                            <span className="settings-status" data-tone={tone}>{limit.remaining}</span>
-                            {resetText && <span>{resetText}</span>}
-                          </span>
-                        </div>
-                      );
-                    }),
+                    group.limits.map((limit, idx) => (
+                      <ProfileQuotaLine key={group.name + limit.label + idx} name={group.name} {...limit} />
+                    )),
                   )}
                   {timeLabel && <small className="agy-profile-quota-time">{timeLabel}</small>}
                 </div>

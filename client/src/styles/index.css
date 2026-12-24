@@ -521,8 +521,10 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .agy-profile-quota-list { display: grid; gap: 4px; margin-top: 4px; }
 .agy-profile-quota-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-size: 11.5px; color: var(--muted); }
 .agy-profile-quota-time { color: var(--muted); font-size: 11px; white-space: nowrap; }
-.codex-quota-list { display: grid; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px; }
-.codex-quota-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.agy-profile-actions .profile-star[aria-pressed="true"] { color: var(--warning); opacity: 1; }
+.agy-profile-title strong, .codex-profile-meta { overflow-wrap: anywhere; }
+.codex-profile-meta { color: var(--muted); font-size: 11.5px; }
+.codex-profile-meta strong { margin-left: 8px; text-transform: capitalize; }
 .agy-profile-add { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
 .agy-profile-add input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12.5px; }
 .agy-profile-rename { display: flex; gap: 4px; align-items: center; flex: 1; min-width: 0; }
