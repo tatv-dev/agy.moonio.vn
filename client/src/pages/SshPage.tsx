@@ -36,6 +36,11 @@ export function SshPage({ user, theme, onToggleTheme, onLogout }: SshPageProps) 
     void loadServers();
   }, [loadServers]);
 
+  useEffect(() => {
+    const activeServer = openTabs.find((t) => t.id === activeTabId);
+    document.title = activeServer ? `${activeServer.name} · SSH` : 'SSH · AGY Control';
+  }, [activeTabId, openTabs]);
+
   function openServer(server: SshServer) {
     setOpenTabs((prev) => (prev.some((t) => t.id === server.id) ? prev : [...prev, server]));
     setActiveTabId(server.id);

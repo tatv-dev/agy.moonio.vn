@@ -21,6 +21,12 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    const isSshRoute = window.location.pathname === '/ssh' || window.location.pathname.startsWith('/ssh/');
+    document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href', isSshRoute ? '/favicon-ssh.svg' : '/favicon.svg');
+    document.title = isSshRoute ? 'SSH · AGY Control' : 'AGY Control';
+  }, []);
+
+  useEffect(() => {
     api<{ authenticated: boolean; hasUsers: boolean; user: AuthUser | null }>('/api/auth/me')
       .then((res) => {
         setHasUsers(res.hasUsers);
