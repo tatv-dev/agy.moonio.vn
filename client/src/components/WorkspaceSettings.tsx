@@ -1,6 +1,6 @@
 import { DefaultProfileButton, ProfileQuotaLine } from './ProfileControls';
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, Bot, UserRound, Users, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, Bot, UserRound, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
@@ -64,6 +64,7 @@ type AgyRouting = {
 function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRoutingChanged?: () => void }) {
   const [status, setStatus] = useState<AgyAuthStatus>();
   const [profiles, setProfiles] = useState<AgyProfile[]>([]);
+  const [routingOpen, setRoutingOpen] = useState(false);
   const [routing, setRouting] = useState<AgyRouting>();
   const [routingError, setRoutingError] = useState('');
   const [routingNotice, setRoutingNotice] = useState('');
@@ -290,15 +291,70 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
   return <section className="settings-card" aria-labelledby="agy-account-heading">
     <div className="settings-card-toolbar">
       <header className="settings-card-heading"><Terminal size={17} /><h3 id="agy-account-heading">Google · Antigravity</h3></header>
-      <button
-        type="button"
-        className="ui-button settings-secondary settings-icon-btn" aria-label="Refresh all Antigravity profiles"
-        disabled={busy || refreshingAllQuotas || quotaChecking !== null}
-        onClick={() => void loadCachedQuotas(true)}
-        title="Refresh sign-in status and quota for all sandboxes (cached automatically every 5 minutes)"
-      >
-        <RefreshCw size={15} aria-hidden="true" />
-      </button>
+      <div className="agy-profile-actions">
+        <button type="button" className="ui-button settings-secondary settings-icon-btn"
+          aria-label="Project account routing" title="Project account routing" aria-expanded={routingOpen}
+          aria-controls="agy-project-routing" onClick={() => setRoutingOpen(open => !open)}>
+          <Route size={15} aria-hidden="true" style={{ color: routingOpen ? 'var(--accent)' : undefined }} />
+        </button>
+        <button
+          type="button"
+          className="ui-button settings-secondary settings-icon-btn" aria-label="Refresh all Antigravity profiles"
+          disabled={busy || refreshingAllQuotas || quotaChecking !== null}
+          onClick={() => void loadCachedQuotas(true)}
+          title="Refresh sign-in status and quota for all sandboxes (cached automatically every 5 minutes)"
+        >
+          <RefreshCw size={15} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+    <div id="agy-project-routing" hidden={!routingOpen}>
+      <fieldset className="settings-form agy-routing" disabled={busy || routingBusy || !routing}>
+        <legend>Project account routing</legend>
+        {routingError && <p className="chat-error" role="alert">{routingError}</p>}
+        {openedProjects.length ? (
+          <div className="agy-routing-project-list">
+            {openedProjects.map((project) => {
+              const assignedId = assignments.get(project.id) ?? '';
+              return (
+                <div key={project.id} className="agy-routing-project">
+                  <span className="agy-routing-project-meta">
+                    <strong>{project.name}</strong>
+                    <small>{project.root_path}</small>
+                  </span>
+                  <span className="users-select-wrap agy-routing-select">
+                    <select
+                      aria-label={`AGY account for ${project.name}`}
+                      value={assignedId}
+                      onChange={(e) => void saveProjectProfile(project.id, e.target.value || null)}
+                    >
+                      <option value="">Fallback</option>
+                      {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+                    </select>
+                    <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        ) : <p>No previously opened projects yet.</p>}
+        <label className="agy-routing-fallback">
+          Fallback for unassigned projects
+          <span className="users-select-wrap">
+            <select value={routing?.fallback ?? 'user'} onChange={(e) => {
+              const fallback = e.target.value === 'workspace' ? 'workspace' : 'user';
+              void saveFallback(fallback);
+            }}>
+              <option value="user">User profile, then workspace default</option>
+              <option value="workspace">Workspace default only</option>
+            </select>
+            <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
+          </span>
+        </label>
+        {(routingBusy || routingNotice) && (
+          <p className="agy-routing-status" role="status">{routingBusy ? 'Saving…' : routingNotice}</p>
+        )}
+      </fieldset>
     </div>
     {label && <p className="settings-status" role="status">{label}</p>}
     {error && <p className="chat-error" role="alert">{error}</p>}
@@ -404,53 +460,6 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
         </li>
       ))}
     </ul>
-
-    <fieldset className="settings-form agy-routing" disabled={busy || routingBusy || !routing}>
-      <legend>Project account routing</legend>
-      {routingError && <p className="chat-error" role="alert">{routingError}</p>}
-      {openedProjects.length ? (
-        <div className="agy-routing-project-list">
-          {openedProjects.map((project) => {
-            const assignedId = assignments.get(project.id) ?? '';
-            return (
-              <div key={project.id} className="agy-routing-project">
-                <span className="agy-routing-project-meta">
-                  <strong>{project.name}</strong>
-                  <small>{project.root_path}</small>
-                </span>
-                <span className="users-select-wrap agy-routing-select">
-                  <select
-                    aria-label={`AGY account for ${project.name}`}
-                    value={assignedId}
-                    onChange={(e) => void saveProjectProfile(project.id, e.target.value || null)}
-                  >
-                    <option value="">Fallback</option>
-                    {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
-                  </select>
-                  <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      ) : <p>No previously opened projects yet.</p>}
-      <label className="agy-routing-fallback">
-        Fallback for unassigned projects
-        <span className="users-select-wrap">
-          <select value={routing?.fallback ?? 'user'} onChange={(e) => {
-            const fallback = e.target.value === 'workspace' ? 'workspace' : 'user';
-            void saveFallback(fallback);
-          }}>
-            <option value="user">User profile, then workspace default</option>
-            <option value="workspace">Workspace default only</option>
-          </select>
-          <ChevronDown size={15} className="users-select-icon" aria-hidden="true" />
-        </span>
-      </label>
-      {(routingBusy || routingNotice) && (
-        <p className="agy-routing-status" role="status">{routingBusy ? 'Saving…' : routingNotice}</p>
-      )}
-    </fieldset>
 
     <form className="agy-profile-add" onSubmit={(e) => void createProfile(e)}>
       <input
