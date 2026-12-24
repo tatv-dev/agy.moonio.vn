@@ -104,7 +104,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
 
     const started = Date.now();
     try {
-      const conn = await openSshConnection(server, 12_000);
+      const conn = await openSshConnection(server, 10_000, { retry: false });
       conn.close();
       return { ok: true, latencyMs: Date.now() - started };
     } catch (err) {

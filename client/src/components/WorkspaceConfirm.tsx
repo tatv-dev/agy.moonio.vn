@@ -13,8 +13,8 @@ export function WorkspaceConfirm({ action, onCancel, onConfirm }: { action: Conf
   }}>
     <p role="alert"><ShieldAlert size={16} aria-hidden="true" /><span>{action.message}</span></p>
     <div className="ide-confirm-actions">
-      <button ref={cancel} type="button" className="ui-button settings-icon-btn" title="Cancel" aria-label="Cancel" onClick={onCancel}><X size={15} aria-hidden="true" /></button>
-      <button type="button" className="ui-button ide-danger settings-icon-btn" title={action.label} aria-label={action.label} onClick={onConfirm}><Check size={15} aria-hidden="true" /></button>
+      <button ref={cancel} type="button" className="ui-button popup-btn popup-btn-cancel" title="Cancel" aria-label="Cancel" onClick={onCancel}><X size={15} aria-hidden="true" /></button>
+      <button type="button" className="ui-button popup-btn popup-btn-danger" title={action.label} aria-label={action.label} onClick={onConfirm}><Check size={15} aria-hidden="true" /></button>
     </div>
   </section>;
 }

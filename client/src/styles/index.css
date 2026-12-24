@@ -418,6 +418,15 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .settings-card .ui-button.settings-save:hover:not(:disabled), .ssh-app .ui-button.settings-save:hover:not(:disabled) { background: color-mix(in srgb, var(--success) 10%, transparent); border-color: var(--success); }
 .settings-card .settings-save svg, .ssh-app .settings-save svg { width: 16px; height: 16px; stroke-width: 2.25; }
 .settings-card .settings-save:disabled, .ssh-app .settings-save:disabled { color: var(--muted); }
+.ui-button.popup-btn { inline-size: 32px; min-height: 32px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); justify-content: center; transition: background-color .14s ease, border-color .14s ease, color .14s ease; }
+.ui-button.popup-btn svg { width: 15px; height: 15px; stroke-width: 2.1; }
+.ui-button.popup-btn-cancel { color: var(--muted); }
+.ui-button.popup-btn-cancel:hover:not(:disabled) { background: var(--hover); color: var(--text); border-color: color-mix(in srgb, var(--text) 25%, var(--border)); }
+.ui-button.popup-btn-confirm { color: var(--success); border-color: color-mix(in srgb, var(--success) 40%, var(--border)); }
+.ui-button.popup-btn-confirm:hover:not(:disabled) { background: color-mix(in srgb, var(--success) 12%, transparent); border-color: var(--success); color: var(--success); }
+.ui-button.popup-btn-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 42%, var(--border)); }
+.ui-button.popup-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); border-color: var(--danger); color: var(--danger); }
+.ui-button.popup-btn:disabled { opacity: .45; cursor: default; }
 .settings-icon-btn { inline-size: 32px; min-height: 30px; padding: 3px; justify-content: center; }
 .history-item-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .history-user-tag { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); }
@@ -803,7 +812,9 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .ssh-inline-badge { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ssh-table .settings-status { white-space: nowrap; }
 .ssh-cf-badge { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
-.ssh-test-badge { display: inline-block; margin-left: 8px; }
+.ssh-home .settings-secondary, .ssh-home .settings-danger, .ssh-modal .settings-secondary { border-color: var(--border); }
+.ssh-home .settings-danger { color: var(--danger); }
+.ssh-test-badge { display: inline-block; margin-left: 8px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .ssh-tags-cell { display: flex; flex-wrap: wrap; gap: 4px; }
 .ssh-actions-col { text-align: right; }
 .ssh-row-actions { justify-content: flex-end; }

@@ -573,8 +573,8 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
           {confirming !== cache.id && <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label={`Clear ${cache.label} cache`} title={`Clear ${cache.label} cache`} disabled={!cache.entries || checking || loadingCache || !!clearing} onClick={() => { setNotice(''); setCacheError(''); setConfirming(cache.id); }}><Trash2 size={14} aria-hidden="true" /></button>}
         </div>
         {confirming === cache.id && <div className="settings-inline-confirm"><p>Clear this cache? The next check will rebuild it.</p><div className="settings-actions">
-          <button type="button" className="ui-button settings-secondary settings-icon-btn" title="Cancel" aria-label="Cancel" disabled={!!clearing} onClick={() => setConfirming(undefined)}><X size={15} aria-hidden="true" /></button>
-          <button type="button" className="ui-button settings-danger settings-icon-btn" title="Confirm clear" aria-label="Confirm clear" disabled={checking || loadingCache || !!clearing} onClick={() => void clear(cache.id, cache.label)}><Check size={15} aria-hidden="true" /></button>
+          <button type="button" className="ui-button popup-btn popup-btn-cancel" title="Cancel" aria-label="Cancel" disabled={!!clearing} onClick={() => setConfirming(undefined)}><X size={15} aria-hidden="true" /></button>
+          <button type="button" className="ui-button popup-btn popup-btn-danger" title="Confirm clear" aria-label="Confirm clear" disabled={checking || loadingCache || !!clearing} onClick={() => void clear(cache.id, cache.label)}><Check size={15} aria-hidden="true" /></button>
         </div></div>}
       </li>)}</ul>}
     </section>

@@ -137,6 +137,7 @@ export function stopAllCloudflareBridges(): void {
 
 async function acquireCloudflareBridge(
   cfHostname: string,
+  timeoutMs = 15_000,
 ): Promise<{ port: number; release: () => void; invalidate: () => void; getLastError: () => string | null }> {
   if (!CF_HOSTNAME_RE.test(cfHostname)) {
     throw new Error('Invalid Cloudflare Tunnel hostname');
@@ -191,7 +192,7 @@ async function acquireCloudflareBridge(
       }
     };
 
-    const readyPromise = waitForBridgeReady(port, child).catch((err) => {
+    const readyPromise = waitForBridgeReady(port, child, Math.min(timeoutMs, 15_000)).catch((err) => {
       closeNow();
       throw err;
     });
@@ -262,7 +263,7 @@ function connectSshOnce(
     let port = server.port;
 
     if (server.connectionType === 'cloudflare') {
-      bridge = await acquireCloudflareBridge(server.cfHostname);
+      bridge = await acquireCloudflareBridge(server.cfHostname, timeoutMs);
       host = '127.0.0.1';
       port = bridge.port;
     } else if (!host) {
@@ -326,7 +327,7 @@ function connectSshOnce(
           host,
           port,
           username: server.sshUser,
-          readyTimeout: Math.max(timeoutMs, server.connectionType === 'cloudflare' ? 25_000 : 15_000),
+          readyTimeout: timeoutMs,
           keepaliveInterval: 15_000,
           keepaliveCountMax: 3,
           ...(server.authMethod === 'password'
@@ -346,12 +347,14 @@ function connectSshOnce(
 export async function openSshConnection(
   server: SshServerWithSecrets,
   timeoutMs = 20_000,
+  opts?: { retry?: boolean },
 ): Promise<{ client: Client; close: () => void }> {
+  const canRetry = opts?.retry !== false;
   try {
-    return await connectSshOnce(server, timeoutMs, true);
+    return await connectSshOnce(server, timeoutMs, canRetry);
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
-    if (/Connection lost before handshake|ECONNRESET|EPIPE|Timed out while waiting for handshake/i.test(msg)) {
+    if (canRetry && /Connection lost before handshake|ECONNRESET|EPIPE|Timed out while waiting for handshake/i.test(msg)) {
       await new Promise((r) => setTimeout(r, 600));
       return connectSshOnce(server, timeoutMs, false);
     }

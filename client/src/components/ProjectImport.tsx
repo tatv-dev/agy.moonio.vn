@@ -60,7 +60,7 @@ export function ProjectImport({ mode, onAdded, onCancel }: { mode: 'new' | 'open
     <div className="explorer-open-heading">
       <FolderOpen size={16} /><strong>{isNew ? 'New project' : 'Open a folder'}</strong>
       {!isNew && <button className="ui-button" type="button" aria-label="Create folder" title={folder?.selectable ? 'Create folder here' : 'Open an allowed parent folder first'} disabled={busy || !folder?.selectable || creatingFolder} onClick={() => { setError(''); setCreatingFolder(true); }}><FolderPlus size={16} aria-hidden="true" /></button>}
-      <button className="ui-button settings-icon-btn" type="button" title="Cancel" aria-label="Cancel" onClick={onCancel} disabled={saving}><X size={15} aria-hidden="true" /></button>
+      <button className="ui-button popup-btn popup-btn-cancel" type="button" title="Cancel" aria-label="Cancel" onClick={onCancel} disabled={saving}><X size={15} aria-hidden="true" /></button>
     </div>
     {isNew && <p className="explorer-empty">Choose where to create the new project folder.</p>}
     <div className="explorer-location" title={folder?.currentPath ?? undefined}>
@@ -74,8 +74,8 @@ export function ProjectImport({ mode, onAdded, onCancel }: { mode: 'new' | 'open
         void createFolder();
       }} /></label>
       <div className="explorer-open-heading">
-        <button type="button" className="work-primary settings-icon-btn" title="Create folder" aria-label="Create folder" disabled={busy || !folderName.trim()} onClick={() => void createFolder()}><Check size={15} aria-hidden="true" /></button>
-        <button type="button" className="ui-button settings-icon-btn" title="Cancel" aria-label="Cancel" disabled={busy} onClick={() => { setCreatingFolder(false); setFolderName(''); setError(''); }}><X size={15} aria-hidden="true" /></button>
+        <button type="button" className="ui-button popup-btn popup-btn-confirm" title="Create folder" aria-label="Create folder" disabled={busy || !folderName.trim()} onClick={() => void createFolder()}><Check size={15} aria-hidden="true" /></button>
+        <button type="button" className="ui-button popup-btn popup-btn-cancel" title="Cancel" aria-label="Cancel" disabled={busy} onClick={() => { setCreatingFolder(false); setFolderName(''); setError(''); }}><X size={15} aria-hidden="true" /></button>
       </div>
     </div>}
     <div className="explorer-folder-list" aria-busy={folderBusy}>
@@ -85,7 +85,7 @@ export function ProjectImport({ mode, onAdded, onCancel }: { mode: 'new' | 'open
     {error && !folder && <button type="button" className="ui-button settings-icon-btn" title="Retry" aria-label="Retry" onClick={() => void browse()}><RotateCw size={15} aria-hidden="true" /></button>}
     {!creatingFolder && <>
       {folder?.selectable && <label className="explorer-field">{isNew ? 'Project and folder name' : 'Project name'}<input value={name} onChange={event => setName(event.target.value)} required disabled={busy} maxLength={80} /></label>}
-      <button type="submit" className="work-primary settings-icon-btn" title={isNew ? 'Create project' : 'Open this folder'} aria-label={isNew ? 'Create project' : 'Open this folder'} disabled={busy || !folder?.selectable || !name.trim()}><Check size={16} aria-hidden="true" /></button>
+      <button type="submit" className="ui-button popup-btn popup-btn-confirm" title={isNew ? 'Create project' : 'Open this folder'} aria-label={isNew ? 'Create project' : 'Open this folder'} disabled={busy || !folder?.selectable || !name.trim()}><Check size={16} aria-hidden="true" /></button>
     </>}
   </form>;
 }

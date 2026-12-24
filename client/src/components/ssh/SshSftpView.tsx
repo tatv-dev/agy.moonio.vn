@@ -451,10 +451,10 @@ export function SshSftpView({ serverId, active }: SshSftpViewProps) {
               </div>
               <div className="ssh-terminal-actions">
                 {editorStatus && <span className="settings-status" data-tone={editorStatus === 'Saved' ? 'positive' : 'danger'}>{editorStatus}</span>}
-                <button type="button" className="ui-button settings-save ssh-icon-btn" disabled={editorSaving} title="Save (Ctrl+S)" aria-label="Save file" onClick={() => void saveEditor()}>
+                <button type="button" className="ui-button popup-btn popup-btn-confirm" disabled={editorSaving} title="Save (Ctrl+S)" aria-label="Save file" onClick={() => void saveEditor()}>
                   <Check size={16} />
                 </button>
-                <button type="button" className="ui-button ssh-icon-btn" aria-label="Close editor" onClick={() => setEditingFile(null)}>
+                <button type="button" className="ui-button popup-btn popup-btn-cancel" title="Close editor" aria-label="Close editor" onClick={() => setEditingFile(null)}>
                   <X size={15} />
                 </button>
               </div>

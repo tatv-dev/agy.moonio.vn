@@ -158,7 +158,7 @@ export function SshHomeView({ servers, loading, onRefresh, onOpenServer }: SshHo
           </button>
           <button
             type="button"
-            className="ui-button work-primary ssh-icon-btn"
+            className="ui-button settings-secondary ssh-icon-btn"
             onClick={() => { setEditingServer(null); setModalOpen(true); }}
             title="Add server"
             aria-label="Add server"
@@ -238,6 +238,7 @@ export function SshHomeView({ servers, loading, onRefresh, onOpenServer }: SshHo
                       <span
                         className="settings-status ssh-test-badge"
                         data-tone={testResult.ok ? 'positive' : 'danger'}
+                        title={testResult.text}
                       >
                         {testResult.text}
                       </span>
@@ -260,7 +261,7 @@ export function SshHomeView({ servers, loading, onRefresh, onOpenServer }: SshHo
                     <div className="settings-table-actions ssh-row-actions">
                       <button
                         type="button"
-                        className="ui-button work-primary ssh-icon-btn"
+                        className="ui-button settings-secondary ssh-icon-btn"
                         onClick={() => onOpenServer(s)}
                         title="Connect (Terminal + SFTP)"
                         aria-label={`Connect ${s.name}`}

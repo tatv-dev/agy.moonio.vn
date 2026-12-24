@@ -31,8 +31,13 @@ export async function api<T>(url: string, options: RequestInit = {}): Promise<T>
   }
 
   if (!res.ok) {
+    const contentType = res.headers.get('content-type') || '';
+    const isHtml = contentType.includes('text/html') || text.trimStart().startsWith('<');
     const errObj = data as { error?: string };
-    throw new ApiError(errObj.error || `Request failed (${res.status})`, res.status);
+    const message = isHtml
+      ? `Request failed (${res.status}${res.statusText ? ` ${res.statusText}` : ''})`
+      : errObj.error || `Request failed (${res.status})`;
+    throw new ApiError(message, res.status);
   }
 
   return data as T;

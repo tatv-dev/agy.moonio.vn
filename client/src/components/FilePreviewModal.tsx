@@ -156,7 +156,7 @@ export function FilePreviewModal({
           {data && data.kind === 'unsupported' && (
             <div className="file-preview-empty">
               <p>Cannot render preview for this file ({data.mimeType}, {formatSize(data.size)}).</p>
-              <a href={data.rawUrl} target="_blank" rel="noopener noreferrer" className="ui-button work-primary settings-icon-btn" title="Open / Download file" aria-label="Open / Download file">
+              <a href={data.rawUrl} target="_blank" rel="noopener noreferrer" className="ui-button settings-secondary settings-icon-btn" title="Open / Download file" aria-label="Open / Download file">
                 <Download size={15} aria-hidden="true" />
               </a>
             </div>
