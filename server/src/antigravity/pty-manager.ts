@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
-import pty, { type IPty } from 'node:pty';
+import pty, { type IPty } from 'node-pty';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 
 const MAX_SCROLLBACK_CHARS = 128 * 1024;
