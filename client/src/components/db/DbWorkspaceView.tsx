@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Columns3,
   Copy,
-  Database,
   Download,
   Eraser,
   Eye,
