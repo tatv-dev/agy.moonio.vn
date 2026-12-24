@@ -106,12 +106,13 @@ export function FilePreviewModal({
             {data?.kind === 'markdown' && (
               <button
                 type="button"
-                className="ui-button"
+                className="ui-button settings-icon-btn"
                 aria-pressed={rawMarkdown}
+                title={rawMarkdown ? 'Rendered view' : 'Raw markdown'}
+                aria-label={rawMarkdown ? 'Rendered view' : 'Raw markdown'}
                 onClick={() => setRawMarkdown((v) => !v)}
               >
-                {rawMarkdown ? <Eye size={14} /> : <Code2 size={14} />}
-                <span>{rawMarkdown ? 'Rendered' : 'Raw'}</span>
+                {rawMarkdown ? <Eye size={15} aria-hidden="true" /> : <Code2 size={15} aria-hidden="true" />}
               </button>
             )}
             {data?.rawUrl && (
@@ -119,15 +120,15 @@ export function FilePreviewModal({
                 href={data.rawUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="ui-button"
-                title="Open in new tab"
+                className="ui-button settings-icon-btn"
+                title="Open / Download"
+                aria-label="Open / Download"
               >
-                <Download size={14} />
-                <span>Open</span>
+                <Download size={15} aria-hidden="true" />
               </a>
             )}
-            <button type="button" ref={closeButton} className="ui-button" aria-label="Close preview" onClick={onClose}>
-              <X size={16} />
+            <button type="button" ref={closeButton} className="ui-button settings-icon-btn" title="Close preview" aria-label="Close preview" onClick={onClose}>
+              <X size={16} aria-hidden="true" />
             </button>
           </div>
         </header>
@@ -155,8 +156,8 @@ export function FilePreviewModal({
           {data && data.kind === 'unsupported' && (
             <div className="file-preview-empty">
               <p>Cannot render preview for this file ({data.mimeType}, {formatSize(data.size)}).</p>
-              <a href={data.rawUrl} target="_blank" rel="noopener noreferrer" className="ui-button work-primary">
-                <Download size={14} /> Open / Download file
+              <a href={data.rawUrl} target="_blank" rel="noopener noreferrer" className="ui-button work-primary settings-icon-btn" title="Open / Download file" aria-label="Open / Download file">
+                <Download size={15} aria-hidden="true" />
               </a>
             </div>
           )}

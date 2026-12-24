@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Folder, FolderOpen, Plus, Trash2 } from 'lucide-react';
+import { Folder, FolderOpen, FolderPlus, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { ProjectImport } from './ProjectImport';
 import type { RequestConfirm } from './WorkspaceConfirm';
@@ -61,11 +61,11 @@ export function ProjectPickerPanel({
         <>
           {isAdmin && (
             <div className="projects-panel-actions">
-              <button type="button" className="explorer-add workspace-row" onClick={() => setAddMode('new')}>
-                <Plus size={16} /> New project
+              <button type="button" className="ui-button settings-secondary settings-icon-btn" onClick={() => setAddMode('new')} title="New project" aria-label="New project">
+                <FolderPlus size={16} aria-hidden="true" />
               </button>
-              <button type="button" className="explorer-add workspace-row" onClick={() => setAddMode('open')}>
-                <FolderOpen size={16} /> Open a folder
+              <button type="button" className="ui-button settings-secondary settings-icon-btn" onClick={() => setAddMode('open')} title="Open a folder" aria-label="Open a folder">
+                <FolderOpen size={16} aria-hidden="true" />
               </button>
             </div>
           )}

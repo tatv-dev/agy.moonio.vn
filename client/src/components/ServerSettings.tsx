@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, Database, FolderCheck, FolderLock, RefreshCw, Server, Trash2, Users, Wrench } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Database, FolderCheck, FolderLock, RefreshCw, Server, Trash2, Users, Wrench, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AllowedRoot } from '../lib/types';
 
@@ -573,8 +573,8 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
           {confirming !== cache.id && <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label={`Clear ${cache.label} cache`} title={`Clear ${cache.label} cache`} disabled={!cache.entries || checking || loadingCache || !!clearing} onClick={() => { setNotice(''); setCacheError(''); setConfirming(cache.id); }}><Trash2 size={14} aria-hidden="true" /></button>}
         </div>
         {confirming === cache.id && <div className="settings-inline-confirm"><p>Clear this cache? The next check will rebuild it.</p><div className="settings-actions">
-          <button type="button" className="ui-button settings-secondary" disabled={!!clearing} onClick={() => setConfirming(undefined)}>Cancel</button>
-          <button type="button" className="ui-button settings-danger" disabled={checking || loadingCache || !!clearing} onClick={() => void clear(cache.id, cache.label)}>{clearing ? 'Clearing…' : 'Confirm clear'}</button>
+          <button type="button" className="ui-button settings-secondary settings-icon-btn" title="Cancel" aria-label="Cancel" disabled={!!clearing} onClick={() => setConfirming(undefined)}><X size={15} aria-hidden="true" /></button>
+          <button type="button" className="ui-button settings-danger settings-icon-btn" title="Confirm clear" aria-label="Confirm clear" disabled={checking || loadingCache || !!clearing} onClick={() => void clear(cache.id, cache.label)}><Check size={15} aria-hidden="true" /></button>
         </div></div>}
       </li>)}</ul>}
     </section>

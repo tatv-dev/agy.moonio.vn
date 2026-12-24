@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, ChevronRight, Folder, FolderOpen, FolderPlus } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, Folder, FolderOpen, FolderPlus, RotateCw, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Project } from '../lib/types';
 
@@ -60,7 +60,7 @@ export function ProjectImport({ mode, onAdded, onCancel }: { mode: 'new' | 'open
     <div className="explorer-open-heading">
       <FolderOpen size={16} /><strong>{isNew ? 'New project' : 'Open a folder'}</strong>
       {!isNew && <button className="ui-button" type="button" aria-label="Create folder" title={folder?.selectable ? 'Create folder here' : 'Open an allowed parent folder first'} disabled={busy || !folder?.selectable || creatingFolder} onClick={() => { setError(''); setCreatingFolder(true); }}><FolderPlus size={16} aria-hidden="true" /></button>}
-      <button className="ui-button" type="button" onClick={onCancel} disabled={saving}>Cancel</button>
+      <button className="ui-button settings-icon-btn" type="button" title="Cancel" aria-label="Cancel" onClick={onCancel} disabled={saving}><X size={15} aria-hidden="true" /></button>
     </div>
     {isNew && <p className="explorer-empty">Choose where to create the new project folder.</p>}
     <div className="explorer-location" title={folder?.currentPath ?? undefined}>
@@ -74,18 +74,18 @@ export function ProjectImport({ mode, onAdded, onCancel }: { mode: 'new' | 'open
         void createFolder();
       }} /></label>
       <div className="explorer-open-heading">
-        <button type="button" className="work-primary" disabled={busy || !folderName.trim()} onClick={() => void createFolder()}>{saving ? 'Creating…' : 'Create folder'}</button>
-        <button type="button" className="ui-button" disabled={busy} onClick={() => { setCreatingFolder(false); setFolderName(''); setError(''); }}>Cancel creation</button>
+        <button type="button" className="work-primary settings-icon-btn" title="Create folder" aria-label="Create folder" disabled={busy || !folderName.trim()} onClick={() => void createFolder()}><Check size={15} aria-hidden="true" /></button>
+        <button type="button" className="ui-button settings-icon-btn" title="Cancel" aria-label="Cancel" disabled={busy} onClick={() => { setCreatingFolder(false); setFolderName(''); setError(''); }}><X size={15} aria-hidden="true" /></button>
       </div>
     </div>}
     <div className="explorer-folder-list" aria-busy={folderBusy}>
       {folderBusy ? <p role="status">Loading folders…</p> : folder?.entries.length ? folder.entries.map(entry => <button key={entry.path} type="button" disabled={saving} onClick={() => void browse(entry.path)} title={entry.path}><Folder size={15} /><span>{entry.name}</span><ChevronRight size={13} /></button>) : folder && <p>{folder.currentPath ? 'No subfolders here.' : 'No allowed folders are configured on the server.'}</p>}
     </div>
     {error && <p className="ide-inline-error" role="alert">{error}</p>}
-    {error && !folder && <button type="button" className="ui-button" onClick={() => void browse()}>Retry</button>}
+    {error && !folder && <button type="button" className="ui-button settings-icon-btn" title="Retry" aria-label="Retry" onClick={() => void browse()}><RotateCw size={15} aria-hidden="true" /></button>}
     {!creatingFolder && <>
       {folder?.selectable && <label className="explorer-field">{isNew ? 'Project and folder name' : 'Project name'}<input value={name} onChange={event => setName(event.target.value)} required disabled={busy} maxLength={80} /></label>}
-      <button type="submit" className="work-primary" disabled={busy || !folder?.selectable || !name.trim()}>{isNew ? (saving ? 'Creating…' : 'Create project') : (saving ? 'Opening…' : 'Open this folder')}</button>
+      <button type="submit" className="work-primary settings-icon-btn" title={isNew ? 'Create project' : 'Open this folder'} aria-label={isNew ? 'Create project' : 'Open this folder'} disabled={busy || !folder?.selectable || !name.trim()}><Check size={16} aria-hidden="true" /></button>
     </>}
   </form>;
 }
