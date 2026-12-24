@@ -257,7 +257,11 @@ export function UnifiedModelMenu({
 }: UnifiedModelMenuProps) {
   const [query, setQuery] = useState('');
   const codexConnected = !!codexProfile?.connected;
-  const canViewQuota = canViewAgyQuota || codexConnected;
+  // A conversation keeps its original account even after the workspace default changes.
+  const defaultProfile = codexProfiles?.find(profile => profile.isDefault && profile.connected);
+  const usageProfiles = defaultProfile ? [defaultProfile] : [];
+  if (codexProfile?.connected && codexProfile.id !== defaultProfile?.id) usageProfiles.push(codexProfile);
+  const canViewQuota = canViewAgyQuota || usageProfiles.length > 0;
   const [usageOpen, setUsageOpen] = useState(false);
   const [activeRowKey, setActiveRowKey] = useState<string>();
   const [activeSubModelKey, setActiveSubModelKey] = useState<string>();
@@ -599,7 +603,11 @@ export function UnifiedModelMenu({
       {canViewQuota && usageOpen && (
         <div id={usageId} ref={usagePanel} className="composer-usage-popup" role="dialog" aria-label="Usage" tabIndex={-1}>
           {canViewAgyQuota && <AgyQuota embedded revision={quotaRevision} usage={quotaUsage} onUsage={onQuotaUsage} onClose={closeUsage} projectId={projectId} sessionId={sessionId} />}
-          {codexProfile?.connected && <CodexUsage key={codexProfile.id} profileId={codexProfile.id} name={codexProfile.name} onClose={canViewAgyQuota ? undefined : closeUsage} />}
+          {usageProfiles.map((profile, index) => (
+            <CodexUsage key={profile.id} profileId={profile.id}
+              name={profile.isDefault ? `${profile.name} (Default)` : `${profile.name} (Chat)`}
+              onClose={!canViewAgyQuota && index === 0 ? closeUsage : undefined} />
+          ))}
         </div>
       )}
     </div>
