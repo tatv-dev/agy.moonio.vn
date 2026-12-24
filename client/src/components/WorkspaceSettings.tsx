@@ -292,12 +292,12 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
       <header className="settings-card-heading"><Terminal size={17} /><h3 id="agy-account-heading">Google · Antigravity</h3></header>
       <button
         type="button"
-        className="ui-button settings-secondary"
+        className="ui-button settings-secondary settings-icon-btn" aria-label="Refresh all Antigravity profiles"
         disabled={busy || refreshingAllQuotas || quotaChecking !== null}
         onClick={() => void loadCachedQuotas(true)}
         title="Refresh sign-in status and quota for all sandboxes (cached automatically every 5 minutes)"
       >
-        <RefreshCw size={14} /> {refreshingAllQuotas ? 'Checking…' : 'Refresh all'}
+        <RefreshCw size={15} aria-hidden="true" />
       </button>
     </div>
     {label && <p className="settings-status" role="status">{label}</p>}

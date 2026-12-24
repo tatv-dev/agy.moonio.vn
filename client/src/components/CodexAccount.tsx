@@ -69,9 +69,9 @@ export function CodexAccount({ onChange }: { onChange: (state: CodexAccountState
   return <section className="settings-card" aria-labelledby="codex-account-heading">
     <div className="settings-card-toolbar">
       <header className="settings-card-heading"><Bot size={17} /><h3 id="codex-account-heading">ChatGPT · Codex</h3></header>
-      {data?.canManage && <button type="button" className="ui-button settings-secondary" disabled={saving}
+      {data?.canManage && <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="Refresh all ChatGPT profiles" disabled={saving}
         onClick={() => setRefreshAll(v => v + 1)} title="Refresh sign-in status and quota for all profiles">
-        <RefreshCw size={14} /> Refresh all
+        <RefreshCw size={15} aria-hidden="true" />
       </button>}
     </div>
     {error && <div className="settings-actions"><p className="chat-error" role="alert">{error}</p>
