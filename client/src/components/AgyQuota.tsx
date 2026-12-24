@@ -81,7 +81,7 @@ function QuotaGroups({ groups }: { groups: NonNullable<AgyQuotaUsage['groups']> 
   ));
 }
 
-export function CodexUsage({ profileId, name, onClose }: { profileId: string; name: string; onClose?: () => void }) {
+export function CodexUsage({ profileId, name }: { profileId: string; name: string }) {
   const { quota, quotaLoading, quotaError, fetchQuota } = useCodexQuota(true, profileId);
   const groups = (quota?.buckets ?? []).filter(bucket => bucket.windows.length).map(bucket => ({
     name: bucket.name,
@@ -97,7 +97,6 @@ export function CodexUsage({ profileId, name, onClose }: { profileId: string; na
         <button type="button" className="ui-button quota-refresh" title="Refresh ChatGPT usage" aria-label="Refresh ChatGPT usage" disabled={quotaLoading} data-refreshing={quotaLoading} onClick={() => void fetchQuota(true)}>
           <RefreshCw size={14} aria-hidden="true" />
         </button>
-        {onClose && <button type="button" className="ui-button" aria-label="Close usage" onClick={onClose}><X size={14} /></button>}
       </header>
       {quotaError && <p className="chat-error" role="alert">{quotaError}</p>}
       {!groups.length && !quotaError && <p className="quota-meta" role="status">{quotaLoading ? 'Checking usage…' : 'No quota limits reported'}</p>}
@@ -192,14 +191,9 @@ export function AgyQuota({ revision, usage, onUsage, onClose, embedded, onBack, 
             </button>
           )}
           <strong>Antigravity{usage?.profileName ? ` · ${usage.profileName}` : ''}</strong>
-          <div className="quota-actions">
-            <button type="button" className="ui-button quota-refresh" title="Refresh Antigravity usage" aria-label="Refresh Antigravity usage" disabled={loading} data-refreshing={loading} onClick={() => void refresh(false, true)}>
-              <RefreshCw size={14} aria-hidden="true" />
-            </button>
-            <button type="button" className="ui-button" title="Close" aria-label="Close" onClick={onClose}>
-              <X size={14} />
-            </button>
-          </div>
+          <button type="button" className="ui-button quota-refresh" title="Refresh Antigravity usage" aria-label="Refresh Antigravity usage" disabled={loading} data-refreshing={loading} onClick={() => void refresh(false, true)}>
+            <RefreshCw size={14} aria-hidden="true" />
+          </button>
         </header>
         {error && <p className="chat-error" role="alert">{error}</p>}
         {!usage && !error && <p className="quota-meta" role="status">{loading ? 'Checking usage…' : 'Waiting to check usage'}</p>}

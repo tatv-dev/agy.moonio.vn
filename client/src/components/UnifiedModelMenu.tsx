@@ -601,12 +601,17 @@ export function UnifiedModelMenu({
       )}
 
       {canViewQuota && usageOpen && (
-        <div id={usageId} ref={usagePanel} className="composer-usage-popup" role="dialog" aria-label="Usage" tabIndex={-1}>
+        <div id={usageId} ref={usagePanel} className="composer-usage-popup" role="dialog" aria-label="View Usage" tabIndex={-1}>
+          <header className="composer-menu-header usage-panel-heading">
+            <strong>View Usage</strong>
+            <button type="button" className="ui-button composer-menu-icon" title="Close usage" aria-label="Close usage" onClick={closeUsage}>
+              <X size={15} aria-hidden="true" />
+            </button>
+          </header>
           {canViewAgyQuota && <AgyQuota embedded revision={quotaRevision} usage={quotaUsage} onUsage={onQuotaUsage} onClose={closeUsage} projectId={projectId} sessionId={sessionId} />}
-          {usageProfiles.map((profile, index) => (
+          {usageProfiles.map(profile => (
             <CodexUsage key={profile.id} profileId={profile.id}
-              name={profile.isDefault ? `${profile.name} (Default)` : `${profile.name} (Chat)`}
-              onClose={!canViewAgyQuota && index === 0 ? closeUsage : undefined} />
+              name={profile.isDefault ? `${profile.name} (Default)` : `${profile.name} (Chat)`} />
           ))}
         </div>
       )}
