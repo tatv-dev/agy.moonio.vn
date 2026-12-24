@@ -14,6 +14,7 @@ import { clearSessionHandoff, markSessionHandoff } from './session-handoff.js';
 import { getProjectAgyProfileId } from './agy-profiles.js';
 import { listLocalModels } from '../local/inference.js';
 import { localManager } from './local-runtime.js';
+import { isValidTerminalId, ptyManager } from './pty-manager.js';
 
 const LocalModelId = z.string().trim().min(1).max(256);
 const SwitchProviderSchema = z.discriminatedUnion('mode', [
@@ -358,5 +359,27 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
 
     reply.header('Cache-Control', 'no-store');
     return limit === undefined ? { messages } : { messages, olderCursor };
+  });
+
+  app.get('/api/projects/:projectId/terminals', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { projectId } = req.params as { projectId: string };
+    if (!canUserAccessProject(req.authUser!, projectId)) {
+      return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    }
+    if (!getProjectById(projectId)) return reply.code(404).send({ error: 'Project not found' });
+    return { terminals: ptyManager.list(req.authUser!.id, projectId) };
+  });
+
+  app.delete('/api/projects/:projectId/terminals/:terminalId', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { projectId, terminalId } = req.params as { projectId: string; terminalId: string };
+    if (!canUserAccessProject(req.authUser!, projectId)) {
+      return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    }
+    if (!getProjectById(projectId)) return reply.code(404).send({ error: 'Project not found' });
+    if (!isValidTerminalId(terminalId)) return reply.code(400).send({ error: 'Invalid terminal ID' });
+    ptyManager.kill(req.authUser!.id, projectId, terminalId);
+    return { ok: true };
   });
 }

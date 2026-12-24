@@ -12,7 +12,7 @@ import {
 import { getProjectById } from '../projects/routes.js';
 import { canUserAccessProject } from '../projects/access.js';
 import { acpManager, type AcpEvent, type PromptAttachment } from './acp-bridge.js';
-import { ptyManager, type PtySession } from './pty-manager.js';
+import { isValidTerminalId, ptyManager, type PtySession } from './pty-manager.js';
 import { findCodexSession } from '../codex/provider.js';
 import { getDb } from '../db/index.js';
 import { resolveSkillAttachments } from '../skills/routes.js';
@@ -306,12 +306,18 @@ function handlePtySocket(
   ip: string | null,
 ): void {
   const projectId = url.searchParams.get('projectId');
+  const terminalId = url.searchParams.get('terminalId') || 'default';
   const cols = Number(url.searchParams.get('cols') || 80);
   const rows = Number(url.searchParams.get('rows') || 24);
   const restart = url.searchParams.get('restart') === '1';
 
   if (!projectId) {
     ws.send(JSON.stringify({ type: 'error', message: 'projectId is required' }));
+    ws.close();
+    return;
+  }
+  if (!isValidTerminalId(terminalId)) {
+    ws.send(JSON.stringify({ type: 'error', message: 'Invalid terminalId' }));
     ws.close();
     return;
   }
@@ -335,6 +341,7 @@ function handlePtySocket(
       user.id,
       projectId,
       project.root_path,
+      terminalId,
       cols,
       rows,
       restart,
@@ -344,6 +351,10 @@ function handlePtySocket(
     ws.send(JSON.stringify({ type: 'error', message: msg }));
     ws.close();
     return;
+  }
+
+  if (ws.readyState === ws.OPEN) {
+    ws.send(JSON.stringify({ type: 'meta', terminalId: ptySession.id, shellName: ptySession.shellName }));
   }
 
   if (!reattached) {

@@ -270,6 +270,39 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .ide-settings-content { flex: 1; overflow: auto; padding: 12px; overflow-wrap: anywhere; }
 .quota-refresh { justify-self: start; border-color: var(--border); }
 .ide-bottom { grid-area: 2 / 1; height: clamp(150px, 31dvh, 350px); max-height: 42dvh; border-top: 1px solid var(--border); }
+.terminal-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); }
+.terminal-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0; }
+.terminal-header-title { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text); }
+.terminal-count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 16px; padding: 0 5px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: 10px; font-weight: 650; }
+.terminal-header-actions { display: inline-flex; align-items: center; gap: 3px; }
+.terminal-header-actions .ui-button { min-height: 26px; font-size: 11px; }
+.terminal-icon-btn { inline-size: 26px; padding: 0; }
+.terminal-agy-btn { padding: 0 7px; gap: 4px; border-color: var(--border); background: var(--surface-2); color: var(--text); font-family: ui-monospace, monospace; }
+.terminal-body { flex: 1; min-height: 0; display: flex; }
+.terminal-stage { flex: 1; min-width: 0; min-height: 0; display: flex; position: relative; }
+.terminal-pane { flex: 1; min-width: 0; min-height: 0; padding: 4px; }
+.terminal-pane[hidden] { display: none; }
+.terminal-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.terminal-sidebar { width: 156px; flex-shrink: 0; border-left: 1px solid var(--border); background: var(--surface); overflow-y: auto; padding: 3px 0; display: flex; flex-direction: column; gap: 1px; }
+.terminal-tab { display: flex; align-items: center; gap: 2px; padding-right: 4px; color: var(--muted); }
+.terminal-tab:hover { background: var(--hover); color: var(--text); }
+.terminal-tab[data-active="true"] { background: var(--hover); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.terminal-tab-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 5px 4px 5px 8px; background: transparent; border: 0; color: inherit; font-size: 12px; font-family: ui-monospace, monospace; text-align: left; cursor: pointer; }
+.terminal-tab-btn svg { flex: none; opacity: .8; }
+.terminal-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-tab-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--muted); }
+.terminal-tab-dot[data-state="connected"] { background: var(--success); }
+.terminal-tab-dot[data-state="exited"] { background: var(--danger); }
+.terminal-tab-kill { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; flex: none; }
+.terminal-tab:hover .terminal-tab-kill, .terminal-tab[data-active="true"] .terminal-tab-kill, .terminal-tab-kill:focus-visible { opacity: 1; }
+.terminal-tab-kill:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+@media (hover: none) { .terminal-tab-kill { opacity: 1; } }
+@media (max-width: 720px) {
+  .terminal-body { flex-direction: column; }
+  .terminal-sidebar { order: -1; width: 100%; flex-direction: row; overflow-x: auto; overflow-y: hidden; border-left: 0; border-bottom: 1px solid var(--border); padding: 2px 4px; }
+  .terminal-tab { flex: none; max-width: 150px; border-radius: 6px; }
+  .terminal-tab[data-active="true"] { box-shadow: inset 0 -2px 0 var(--accent); }
+}
 .ide-status { display: flex; flex: none; align-items: center; gap: 10px; min-height: 27px; padding: 0 8px; border-top: 1px solid var(--border); color: var(--muted); background: var(--surface); font-size: 11px; }
 .ide-status > span { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .ide-status-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; }

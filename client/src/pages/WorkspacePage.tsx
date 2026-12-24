@@ -554,8 +554,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
           </aside>
         </>}
         {activeProject && terminalProject === activeProject.id && <section className="ide-bottom" data-open={terminalOpen} aria-label="Terminal dock">
-          <header className="ide-pane-bar"><strong>Terminal</strong><button type="button" className="ui-button" aria-label="Hide terminal dock" title="Hide terminal dock (keeps session running)" onClick={closeTerminal}><X size={16} /></button></header>
-          <div className="ide-fill"><Suspense fallback={<p className="work-loading">Loading terminal…</p>}><TerminalDrawer key={activeProject.id} project={activeProject} theme={theme} /></Suspense></div>
+          <div className="ide-fill"><Suspense fallback={<p className="work-loading">Loading terminal…</p>}><TerminalDrawer key={activeProject.id} project={activeProject} theme={theme} onClose={closeTerminal} /></Suspense></div>
         </section>}
       </main>
     </div>
