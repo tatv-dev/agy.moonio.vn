@@ -10,11 +10,13 @@ import {
   Home,
   LogOut,
   Moon,
+  Pencil,
   Plus,
   Sun,
   Trash2,
   X,
 } from 'lucide-react';
+import { applyParamsToUrl } from '../components/rest/curl';
 import { RestRequestEditor } from '../components/rest/RestRequestEditor';
 import type {
   RestCollection,
@@ -126,7 +128,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       collectionId: req.collectionId,
       name: req.name,
       method: req.method,
-      url: req.url,
+      url: applyParamsToUrl(req.url, req.params),
       params: req.params,
       headers: req.headers,
       auth: req.auth,
@@ -148,7 +150,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       collectionId: null,
       name: item.url.replace(/^https?:\/\//i, '').slice(0, 32) || 'History Request',
       method: item.request.method,
-      url: item.request.url,
+      url: applyParamsToUrl(item.request.url, item.request.params),
       params: item.request.params,
       headers: item.request.headers,
       auth: item.request.auth,
@@ -190,7 +192,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
         body: JSON.stringify({
           method: tab.method,
           url: tab.url,
-          params: tab.params,
+          params: [],
           headers: tab.headers,
           auth: tab.auth,
           bodyType: tab.bodyType,
@@ -274,9 +276,40 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     await loadWorkspace();
   }
 
+  async function renameCollection(col: RestCollection) {
+    const nextName = window.prompt('Rename collection:', col.name);
+    if (!nextName?.trim() || nextName.trim() === col.name) return;
+    await api(`/api/rest/collections/${encodeURIComponent(col.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name: nextName.trim(), colorToken: col.colorToken }),
+    });
+    await loadWorkspace();
+  }
+
   async function deleteCollection(col: RestCollection) {
     if (!window.confirm(`Delete collection "${col.name}"? Requests inside will become uncategorized.`)) return;
     await api(`/api/rest/collections/${encodeURIComponent(col.id)}`, { method: 'DELETE' });
+    await loadWorkspace();
+  }
+
+  async function renameRequest(req: RestRequest) {
+    const nextName = window.prompt('Rename request:', req.name);
+    if (!nextName?.trim() || nextName.trim() === req.name) return;
+    await api(`/api/rest/requests/${encodeURIComponent(req.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        collectionId: req.collectionId,
+        name: nextName.trim(),
+        method: req.method,
+        url: req.url,
+        params: req.params,
+        headers: req.headers,
+        auth: req.auth,
+        bodyType: req.bodyType,
+        bodyContent: req.bodyContent,
+      }),
+    });
+    setTabs((prev) => prev.map((t) => (t.savedId === req.id ? { ...t, name: nextName.trim() } : t)));
     await loadWorkspace();
   }
 
@@ -413,6 +446,15 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                         <button
                           type="button"
                           className="ssh-subtab-close"
+                          onClick={() => void renameCollection(col)}
+                          title="Rename collection"
+                          aria-label={`Rename ${col.name}`}
+                        >
+                          <Pencil size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="ssh-subtab-close"
                           onClick={() => void deleteCollection(col)}
                           title="Delete collection"
                           aria-label={`Delete ${col.name}`}
@@ -427,6 +469,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                               <button type="button" className="rest-req-btn" onClick={() => openSavedRequest(r)} title={r.url}>
                                 <span className="rest-method-pill" data-method={r.method}>{r.method}</span>
                                 <span className="rest-req-name">{r.name}</span>
+                              </button>
+                              <button type="button" className="ssh-subtab-close" onClick={() => void renameRequest(r)} title="Rename">
+                                <Pencil size={11} />
                               </button>
                               <button type="button" className="ssh-subtab-close" onClick={() => void duplicateRequest(r)} title="Duplicate">
                                 <Copy size={11} />
@@ -447,6 +492,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                     <button type="button" className="rest-req-btn" onClick={() => openSavedRequest(r)} title={r.url}>
                       <span className="rest-method-pill" data-method={r.method}>{r.method}</span>
                       <span className="rest-req-name">{r.name}</span>
+                    </button>
+                    <button type="button" className="ssh-subtab-close" onClick={() => void renameRequest(r)} title="Rename">
+                      <Pencil size={11} />
                     </button>
                     <button type="button" className="ssh-subtab-close" onClick={() => void duplicateRequest(r)} title="Duplicate">
                       <Copy size={11} />

@@ -1,5 +1,26 @@
-import { useState } from 'react';
-import { Check, ChevronDown, Copy, Plus, Save, Send, Sparkles, Trash2 } from 'lucide-react';
+import { useState, type ClipboardEvent, type ReactNode } from 'react';
+import {
+  Check,
+  ChevronDown,
+  Code2,
+  Copy,
+  Download,
+  Plus,
+  Save,
+  Send,
+  Sparkles,
+  Terminal,
+  Trash2,
+  WrapText,
+  X,
+} from 'lucide-react';
+import {
+  applyParamsToUrl,
+  buildCurlCommand,
+  extractParamsFromUrl,
+  isCurlCommand,
+  parseCurlCommand,
+} from './curl';
 import {
   HTTP_METHODS,
   type HttpMethod,
@@ -23,6 +44,37 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function JsonHighlightedView({ text }: { text: string }) {
+  if (text.length > 300_000) {
+    return <>{text}</>;
+  }
+  const nodes: ReactNode[] = [];
+  const tokenRe = /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > last) {
+      nodes.push(text.slice(last, match.index));
+    }
+    const token = match[0];
+    let cls = 'json-num';
+    if (token.startsWith('"')) {
+      cls = token.endsWith(':') ? 'json-key' : 'json-str';
+    } else if (token === 'true' || token === 'false') {
+      cls = 'json-bool';
+    } else if (token === 'null') {
+      cls = 'json-null';
+    }
+    nodes.push(<span key={idx++} className={cls}>{token}</span>);
+    last = tokenRe.lastIndex;
+  }
+  if (last < text.length) {
+    nodes.push(text.slice(last));
+  }
+  return <>{nodes}</>;
+}
+
 function KeyValueTable({
   items,
   keyPlaceholder,
@@ -35,63 +87,66 @@ function KeyValueTable({
   onChange: (next: KeyValueItem[]) => void;
 }) {
   function updateRow(idx: number, patch: Partial<KeyValueItem>) {
-    const next = items.map((item, i) => (i === idx ? { ...item, ...patch } : item));
-    onChange(next);
+    onChange(items.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
   }
 
   return (
     <div className="rest-kv-wrap">
-      <table className="settings-table rest-kv-table">
-        <thead>
-          <tr>
-            <th style={{ width: 34 }} />
-            <th>Key</th>
-            <th>Value</th>
-            <th style={{ width: 36 }} />
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((row, idx) => (
-            <tr key={idx}>
-              <td className="settings-cell-center">
-                <input
-                  type="checkbox"
-                  checked={row.enabled}
-                  onChange={(e) => updateRow(idx, { enabled: e.target.checked })}
-                  aria-label="Enable row"
-                />
-              </td>
-              <td>
-                <input
-                  type="text"
-                  value={row.key}
-                  placeholder={keyPlaceholder}
-                  onChange={(e) => updateRow(idx, { key: e.target.value })}
-                />
-              </td>
-              <td>
-                <input
-                  type="text"
-                  value={row.value}
-                  placeholder={valuePlaceholder}
-                  onChange={(e) => updateRow(idx, { value: e.target.value })}
-                />
-              </td>
-              <td className="settings-cell-center">
-                <button
-                  type="button"
-                  className="ui-button settings-danger ssh-icon-btn"
-                  onClick={() => onChange(items.filter((_, i) => i !== idx))}
-                  title="Remove row"
-                  aria-label="Remove row"
-                >
-                  <Trash2 size={13} />
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {items.length > 0 && (
+        <div className="settings-table-wrap">
+          <table className="settings-table rest-kv-table">
+            <thead>
+              <tr>
+                <th style={{ width: 34 }} />
+                <th>Key</th>
+                <th>Value</th>
+                <th style={{ width: 38 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((row, idx) => (
+                <tr key={idx}>
+                  <td className="settings-cell-center">
+                    <input
+                      type="checkbox"
+                      checked={row.enabled}
+                      onChange={(e) => updateRow(idx, { enabled: e.target.checked })}
+                      aria-label="Enable row"
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="text"
+                      value={row.key}
+                      placeholder={keyPlaceholder}
+                      onChange={(e) => updateRow(idx, { key: e.target.value })}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="text"
+                      value={row.value}
+                      placeholder={valuePlaceholder}
+                      onChange={(e) => updateRow(idx, { value: e.target.value })}
+                    />
+                  </td>
+                  <td className="settings-cell-center">
+                    <button
+                      type="button"
+                      className="ui-button settings-danger ssh-icon-btn"
+                      onClick={() => onChange(items.filter((_, i) => i !== idx))}
+                      title="Remove row"
+                      aria-label="Remove row"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <div className="rest-kv-add">
         <button
           type="button"
@@ -111,7 +166,54 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
   const [reqSection, setReqSection] = useState<'params' | 'auth' | 'headers' | 'body'>('params');
   const [resSection, setResSection] = useState<'body' | 'headers'>('body');
   const [prettyJson, setPrettyJson] = useState(true);
-  const [copied, setCopied] = useState(false);
+  const [wordWrap, setWordWrap] = useState(true);
+  const [copiedRes, setCopiedRes] = useState(false);
+  const [copiedCurl, setCopiedCurl] = useState(false);
+  const [curlNotice, setCurlNotice] = useState('');
+
+  const [curlModalOpen, setCurlModalOpen] = useState(false);
+  const [curlText, setCurlText] = useState('');
+  const [curlError, setCurlError] = useState('');
+
+  function applyImportedCurl(raw: string) {
+    const parsed = parseCurlCommand(raw);
+    onChange({
+      method: parsed.method,
+      url: parsed.url,
+      params: parsed.params,
+      headers: parsed.headers,
+      auth: parsed.auth,
+      bodyType: parsed.bodyType,
+      bodyContent: parsed.bodyContent,
+      error: '',
+    });
+    if (parsed.bodyType !== 'none') setReqSection('body');
+    else if (parsed.headers.length > 0) setReqSection('headers');
+    else if (parsed.params.length > 0) setReqSection('params');
+    setCurlNotice('Imported from cURL');
+    setTimeout(() => setCurlNotice(''), 2400);
+  }
+
+  function handleUrlPaste(e: ClipboardEvent<HTMLInputElement>) {
+    const text = e.clipboardData.getData('text');
+    if (!isCurlCommand(text)) return;
+    e.preventDefault();
+    try {
+      applyImportedCurl(text);
+    } catch (err) {
+      onChange({ error: err instanceof Error ? err.message : 'Could not parse cURL command.' });
+    }
+  }
+
+  function handleUrlChange(nextUrl: string) {
+    const disabled = tab.params.filter((p) => !p.enabled);
+    const extracted = extractParamsFromUrl(nextUrl);
+    onChange({ url: nextUrl, params: [...extracted, ...disabled] });
+  }
+
+  function handleParamsChange(nextParams: KeyValueItem[]) {
+    onChange({ params: nextParams, url: applyParamsToUrl(tab.url, nextParams) });
+  }
 
   function formatRequestBodyJson() {
     try {
@@ -122,16 +224,29 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
     }
   }
 
-  function renderResponseBody(): string {
-    if (!tab.response) return '';
+  function renderResponseBody(): { text: string; isFormattedJson: boolean } {
+    if (!tab.response) return { text: '', isFormattedJson: false };
     if (prettyJson && tab.response.isJson) {
       try {
-        return JSON.stringify(JSON.parse(tab.response.body), null, 2);
+        return { text: JSON.stringify(JSON.parse(tab.response.body), null, 2), isFormattedJson: true };
       } catch {
-        return tab.response.body;
+        return { text: tab.response.body, isFormattedJson: false };
       }
     }
-    return tab.response.body;
+    return { text: tab.response.body, isFormattedJson: false };
+  }
+
+  function downloadResponse() {
+    if (!tab.response) return;
+    const { text, isFormattedJson } = renderResponseBody();
+    const ext = isFormattedJson ? 'json' : 'txt';
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `response.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   const statusTone = !tab.response
@@ -144,8 +259,22 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
           ? 'danger'
           : undefined;
 
+  const renderedRes = renderResponseBody();
+
   return (
-    <div className="rest-editor" hidden={!active}>
+    <div
+      className="rest-editor"
+      hidden={!active}
+      onKeyDown={(e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          onSend();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+          e.preventDefault();
+          onSave();
+        }
+      }}
+    >
       <form
         className="rest-url-bar"
         onSubmit={(e) => {
@@ -171,16 +300,43 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
           type="text"
           className="rest-url-input"
           value={tab.url}
-          onChange={(e) => onChange({ url: e.target.value })}
-          placeholder="https://api.example.com/v1/users"
+          onChange={(e) => handleUrlChange(e.target.value)}
+          onPaste={handleUrlPaste}
+          placeholder="Enter URL or paste cURL command…"
           aria-label="Request URL"
         />
+
+        {curlNotice && <span className="settings-status rest-toast" data-tone="positive">{curlNotice}</span>}
+
+        <button
+          type="button"
+          className="ui-button settings-secondary ssh-icon-btn"
+          onClick={() => { setCurlError(''); setCurlText(''); setCurlModalOpen(true); }}
+          title="Import cURL"
+          aria-label="Import cURL"
+        >
+          <Terminal size={14} />
+        </button>
+
+        <button
+          type="button"
+          className="ui-button settings-secondary ssh-icon-btn"
+          onClick={() => {
+            void navigator.clipboard.writeText(buildCurlCommand(tab));
+            setCopiedCurl(true);
+            setTimeout(() => setCopiedCurl(false), 1200);
+          }}
+          title="Copy as cURL"
+          aria-label="Copy as cURL"
+        >
+          {copiedCurl ? <Check size={14} /> : <Code2 size={14} />}
+        </button>
 
         <button
           type="submit"
           className="ui-button settings-secondary ssh-icon-btn"
           disabled={tab.sending || !tab.url.trim()}
-          title="Send request (Enter)"
+          title="Send request (Ctrl+Enter)"
           aria-label="Send request"
         >
           <Send size={15} className={tab.sending ? 'ssh-spin' : ''} />
@@ -190,7 +346,7 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
           type="button"
           className="ui-button settings-save ssh-icon-btn"
           onClick={onSave}
-          title={tab.savedId ? 'Save request' : 'Save to collection'}
+          title={tab.savedId ? 'Save request (Ctrl+S)' : 'Save to collection (Ctrl+S)'}
           aria-label="Save request"
         >
           <Save size={15} />
@@ -244,7 +400,7 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                 items={tab.params}
                 keyPlaceholder="param"
                 valuePlaceholder="value"
-                onChange={(params) => onChange({ params })}
+                onChange={handleParamsChange}
               />
             )}
 
@@ -455,6 +611,7 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                   </span>
                   <span className="settings-status">{tab.response.durationMs} ms</span>
                   <span className="settings-status">{formatBytes(tab.response.sizeBytes)}</span>
+                  {tab.response.truncated && <span className="settings-status" data-tone="warning">Truncated 5 MB</span>}
                   {tab.response.isJson && resSection === 'body' && (
                     <button
                       type="button"
@@ -467,18 +624,39 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                       <Sparkles size={13} />
                     </button>
                   )}
+                  {resSection === 'body' && (
+                    <button
+                      type="button"
+                      className="ui-button settings-secondary ssh-icon-btn"
+                      aria-pressed={wordWrap}
+                      onClick={() => setWordWrap((v) => !v)}
+                      title="Toggle word wrap"
+                      aria-label="Toggle word wrap"
+                    >
+                      <WrapText size={13} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ui-button settings-secondary ssh-icon-btn"
+                    onClick={downloadResponse}
+                    title="Download response"
+                    aria-label="Download response"
+                  >
+                    <Download size={13} />
+                  </button>
                   <button
                     type="button"
                     className="ui-button settings-secondary ssh-icon-btn"
                     onClick={() => {
-                      void navigator.clipboard.writeText(renderResponseBody());
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 1200);
+                      void navigator.clipboard.writeText(renderedRes.text);
+                      setCopiedRes(true);
+                      setTimeout(() => setCopiedRes(false), 1200);
                     }}
                     title="Copy response"
                     aria-label="Copy response"
                   >
-                    {copied ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedRes ? <Check size={13} /> : <Copy size={13} />}
                   </button>
                 </>
               )}
@@ -491,9 +669,11 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
             {tab.sending ? (
               <div className="ssh-empty">Sending request…</div>
             ) : !tab.response ? (
-              <div className="ssh-empty">Enter a URL and click Send to inspect the response.</div>
+              <div className="ssh-empty">Enter a URL (or paste a cURL command) and click Send.</div>
             ) : resSection === 'body' ? (
-              <pre className="rest-response-pre">{renderResponseBody()}</pre>
+              <pre className="rest-response-pre" data-wrap={wordWrap}>
+                {renderedRes.isFormattedJson ? <JsonHighlightedView text={renderedRes.text} /> : renderedRes.text}
+              </pre>
             ) : (
               <div className="settings-table-wrap">
                 <table className="settings-table">
@@ -512,6 +692,55 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
           </div>
         </section>
       </div>
+
+      {curlModalOpen && (
+        <div className="ssh-modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setCurlModalOpen(false); }}>
+          <div className="ssh-modal" role="dialog" aria-modal="true" aria-label="Import cURL command">
+            <header className="ssh-modal-header">
+              <strong>Import cURL</strong>
+              <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setCurlModalOpen(false)} aria-label="Close">
+                <X size={15} />
+              </button>
+            </header>
+            <div className="ssh-modal-body">
+              {curlError && <p className="chat-error" role="alert">{curlError}</p>}
+              <label className="ssh-field">
+                <span>Paste cURL command (bash or cmd)</span>
+                <textarea
+                  rows={8}
+                  value={curlText}
+                  onChange={(e) => setCurlText(e.target.value)}
+                  placeholder={"curl -X POST 'https://api.example.com/v1/login' \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"email\":\"admin@example.com\"}'"}
+                  autoFocus
+                  spellCheck={false}
+                />
+              </label>
+              <footer className="ssh-modal-footer">
+                <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setCurlModalOpen(false)} title="Cancel" aria-label="Cancel">
+                  <X size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="ui-button popup-btn popup-btn-confirm"
+                  disabled={!curlText.trim()}
+                  onClick={() => {
+                    try {
+                      applyImportedCurl(curlText);
+                      setCurlModalOpen(false);
+                    } catch (err) {
+                      setCurlError(err instanceof Error ? err.message : 'Invalid cURL command');
+                    }
+                  }}
+                  title="Import cURL"
+                  aria-label="Import cURL"
+                >
+                  <Check size={16} />
+                </button>
+              </footer>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
