@@ -758,3 +758,106 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .composer-skill-name { font-weight: 600; flex: none; color: var(--text); }
 .composer-skill-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
 .composer-skill-badge { flex: none; font-size: 10px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); }
+
+/* SSH Manager (/ssh) */
+:root {
+  --ssh-c1: #3b82f6;
+  --ssh-c2: #22c55e;
+  --ssh-c3: #f59e0b;
+  --ssh-c4: #ef4444;
+  --ssh-c5: #a855f7;
+  --ssh-c6: #14b8a6;
+  --ssh-c7: #f97316;
+  --ssh-c8: #64748b;
+}
+.ssh-app { display: flex; flex-direction: column; height: 100dvh; background: var(--bg); color: var(--text); }
+.ssh-tabstrip { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 42px; padding: 0 10px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0; }
+.ssh-tabs-scroll { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; }
+.ssh-top-tab-wrap { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-2); padding-right: 4px; flex: none; }
+.ssh-top-tab-wrap[data-active="true"] { border-color: var(--accent); background: var(--hover); }
+.ssh-top-tab { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.ssh-top-tab-wrap .ssh-top-tab { border: 0; padding-right: 4px; }
+.ssh-top-tab[data-active="true"] { color: var(--text); }
+button.ssh-top-tab { border: 1px solid var(--border); background: var(--surface-2); }
+button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background: var(--hover); color: var(--text); }
+.ssh-tab-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.ssh-top-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.ssh-top-actions .ui-button { min-height: 30px; font-size: 12px; }
+.ssh-main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ssh-home { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.ssh-home-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.ssh-home-filters { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 220px; }
+.ssh-search { max-width: 320px; flex: 1; }
+.ssh-tag-filter { width: 150px; }
+.ssh-home-actions { display: flex; align-items: center; gap: 6px; }
+.ssh-icon-btn { inline-size: 32px; min-height: 32px; padding: 0; justify-content: center; }
+.ssh-spin { animation: ssh-rotate .8s linear infinite; }
+@keyframes ssh-rotate { to { transform: rotate(360deg); } }
+.ssh-table-wrap { flex: 1; min-height: 0; overflow: auto; }
+.ssh-name-cell { position: relative; display: flex; align-items: center; gap: 9px; }
+.ssh-color-dot { width: 11px; height: 11px; border-radius: 50%; border: 0; cursor: pointer; flex: none; }
+.ssh-color-popover { position: absolute; top: 24px; left: 0; z-index: 20; display: flex; gap: 6px; padding: 7px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / .28); }
+.ssh-color-swatch { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; display: inline-flex; align-items: center; justify-content: center; color: #fff; cursor: pointer; }
+.ssh-color-swatch[data-active="true"] { border-color: #fff; transform: scale(1.1); }
+.ssh-endpoint-cell { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ssh-cf-badge { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.ssh-test-badge { display: inline-block; margin-left: 8px; }
+.ssh-tags-cell { display: flex; flex-wrap: wrap; gap: 4px; }
+.ssh-actions-col { text-align: right; }
+.ssh-row-actions { justify-content: flex-end; }
+.ssh-connect-btn { min-height: 30px; padding: 4px 10px; font-size: 12px; }
+.ssh-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 36px 16px; color: var(--muted); font-size: 13px; }
+.ssh-detail { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ssh-detail[hidden] { display: none; }
+.ssh-subtabs { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--border); background: var(--surface-2); flex-shrink: 0; }
+.ssh-subtabs-list { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; }
+.ssh-subtab { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding-right: 3px; }
+.ssh-subtab[data-active="true"] { border-color: var(--accent); background: var(--bg); }
+.ssh-subtab-btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 6px 0 8px; border: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 550; cursor: pointer; white-space: nowrap; }
+.ssh-subtab[data-active="true"] .ssh-subtab-btn { color: var(--text); }
+.ssh-subtab-close { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.ssh-subtab-close:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.ssh-subtabs-add { display: flex; align-items: center; gap: 5px; flex: none; }
+.ssh-subtabs-add .ui-button { min-height: 26px; padding: 2px 8px; font-size: 12px; }
+.ssh-detail-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ssh-terminal { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.ssh-terminal[hidden] { display: none; }
+.ssh-terminal-toolbar, .ssh-sftp-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0; flex-wrap: wrap; }
+.ssh-terminal-actions, .ssh-sftp-actions { display: flex; align-items: center; gap: 4px; }
+.ssh-terminal-canvas { flex: 1; min-height: 0; padding: 6px; }
+.ssh-sftp { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ssh-sftp[hidden] { display: none; }
+.ssh-path-form { flex: 1; min-width: 160px; }
+.ssh-path-form input { width: 100%; min-height: 30px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-family: ui-monospace, monospace; font-size: 12px; }
+.ssh-sftp-error { padding: 6px 10px; margin: 0; border-bottom: 1px solid var(--border); }
+.ssh-sftp-table-wrap { flex: 1; min-height: 0; overflow: auto; outline: none; }
+.ssh-sftp-table-wrap[data-drag="true"] { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.ssh-sftp-table tbody tr { cursor: pointer; }
+.ssh-sftp-table tbody tr:hover { background: var(--hover); }
+.ssh-sftp-table tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ssh-sftp-name { display: flex; align-items: center; gap: 8px; }
+.ssh-sortable { cursor: pointer; user-select: none; }
+.ssh-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / .55); }
+.ssh-modal { width: min(560px, 100%); max-height: 90dvh; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 18px 40px rgb(0 0 0 / .4); overflow: hidden; }
+.ssh-modal-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.ssh-modal-body { padding: 14px; overflow-y: auto; display: grid; gap: 12px; }
+.ssh-modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; }
+.ssh-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ssh-field { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--text); }
+.ssh-field-full { grid-column: 1 / -1; }
+.ssh-field input, .ssh-field textarea { width: 100%; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-weight: normal; font-size: 13px; }
+.ssh-field textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; }
+.ssh-field-hint { color: var(--muted); font-weight: normal; font-size: 11px; }
+.ssh-color-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ssh-conn-toggle { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ssh-conn-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.ssh-conn-btn[data-active="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text); }
+.ssh-secret-wrap { display: flex; align-items: center; gap: 6px; }
+.ssh-secret-wrap input { flex: 1; }
+.ssh-editor-modal { width: min(920px, 100%); height: min(760px, 90dvh); display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 18px 40px rgb(0 0 0 / .45); overflow: hidden; }
+.ssh-editor-title { display: grid; gap: 2px; min-width: 0; }
+.ssh-editor-title code { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ssh-editor-textarea { flex: 1; min-height: 0; width: 100%; padding: 12px; border: 0; background: var(--bg); color: var(--text); font-family: JetBrains Mono, Consolas, ui-monospace, monospace; font-size: 13px; line-height: 1.5; resize: none; outline: none; }
+@media (max-width: 640px) {
+  .ssh-form-grid { grid-template-columns: 1fr; }
+}

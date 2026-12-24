@@ -481,6 +481,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
       <div className="work-actions">
         {status && admin && !status.agy.available && <button type="button" className="ui-button cli-status" onClick={() => showSettings('server')} title="Server readiness"><span className="indicator" />AGY CLI unavailable</button>}
         <button type="button" className="ui-button ide-desktop" aria-label="Toggle terminal dock" title="Toggle terminal dock" aria-pressed={terminalOpen} disabled={!activeProject} onClick={() => terminalOpen ? closeTerminal() : openTerminal()}><Terminal size={17} /></button>
+        <a href="/ssh" target="_blank" rel="noopener noreferrer" className="ui-button" aria-label="Open SSH Manager in new tab" title="SSH Manager (new tab)"><Server size={17} /></a>
         <button type="button" className="ui-button ide-desktop" aria-label="Toggle chat sidebar" title="Toggle chat sidebar" aria-pressed={chatDocked} disabled={!activeProject || center !== 'editor'} onClick={() => setRight(prev => prev === 'chat' ? null : 'chat')}><PanelRight size={17} /></button>
         <button type="button" className="ui-button" aria-label="Workspace settings" title="Workspace settings" aria-pressed={right === 'settings'} onClick={() => showSettings()}><Settings size={17} /></button>
         <button type="button" className="ui-button theme-button" aria-label="Toggle theme" title="Toggle theme" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>

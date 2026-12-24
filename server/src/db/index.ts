@@ -191,6 +191,35 @@ function runMigrations(db: Database.Database): void {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS ssh_servers (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      connection_type TEXT NOT NULL DEFAULT 'direct' CHECK (connection_type IN ('direct', 'cloudflare')),
+      host TEXT NOT NULL DEFAULT '',
+      port INTEGER NOT NULL DEFAULT 22,
+      cf_hostname TEXT NOT NULL DEFAULT '',
+      ssh_user TEXT NOT NULL DEFAULT 'root',
+      auth_method TEXT NOT NULL DEFAULT 'key' CHECK (auth_method IN ('key', 'password')),
+      password_enc TEXT,
+      password_iv TEXT,
+      password_tag TEXT,
+      private_key_enc TEXT,
+      private_key_iv TEXT,
+      private_key_tag TEXT,
+      passphrase_enc TEXT,
+      passphrase_iv TEXT,
+      passphrase_tag TEXT,
+      color_token TEXT NOT NULL DEFAULT 'c1',
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      description TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ssh_servers_user ON ssh_servers(user_id);
   `);
 
   // Keep the original account key and CODEX_HOME so existing threads still resume.

@@ -19,6 +19,7 @@ import { registerAgyAuthRoutes, stopAgyAuthProcess } from './antigravity/auth-he
 import { attachWebSocketServer } from './antigravity/ws-handler.js';
 import { registerCodexRoutes } from './codex/routes.js';
 import { stopCodex } from './codex/provider.js';
+import { registerSshRoutes } from './ssh/routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -51,6 +52,7 @@ async function main() {
   await registerSkillRoutes(app);
   await registerLocalGitSkillRoutes(app);
   registerCodexRoutes(app);
+  await registerSshRoutes(app);
 
   // Health endpoint (public minimal)
   app.get('/api/health', async () => ({ ok: true }));

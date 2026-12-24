@@ -17,6 +17,8 @@ import { findCodexSession } from '../codex/provider.js';
 import { getDb } from '../db/index.js';
 import { resolveSkillAttachments } from '../skills/routes.js';
 import { localManager } from './local-runtime.js';
+import { getSshServerWithSecrets } from '../ssh/store.js';
+import { openSshConnection, sftpManager } from '../ssh/connection.js';
 
 function checkWsOrigin(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
@@ -61,6 +63,7 @@ function parseAttachments(raw: unknown): PromptAttachment[] {
 export function attachWebSocketServer(app: FastifyInstance): () => void {
   const acpWss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   const ptyWss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
+  const sshWss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
 
   app.server.on('upgrade', (req, socket, head) => {
     if (!checkWsOrigin(req)) {
@@ -86,6 +89,10 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
       ptyWss.handleUpgrade(req, socket, head, (ws) => {
         handlePtySocket(ws, url, user, req.socket.remoteAddress || null);
       });
+    } else if (url.pathname === '/ws/ssh') {
+      sshWss.handleUpgrade(req, socket, head, (ws) => {
+        void handleSshSocket(ws, url, user, req.socket.remoteAddress || null);
+      });
     } else {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
@@ -94,10 +101,12 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
 
   return () => {
     ptyManager.stopAll();
+    sftpManager.stopAll();
     localManager.stopAll();
     acpManager.stopAll();
     acpWss.close();
     ptyWss.close();
+    sshWss.close();
   };
 }
 
@@ -404,4 +413,131 @@ function handlePtySocket(
     ptySession.off('data', onData);
     ptySession.off('exit', onExit);
   });
+}
+
+async function handleSshSocket(
+  ws: WebSocket,
+  url: URL,
+  user: AuthUser,
+  ip: string | null,
+): Promise<void> {
+  const serverId = url.searchParams.get('serverId');
+  const cols = Math.max(20, Math.min(300, Number(url.searchParams.get('cols') || 80) || 80));
+  const rows = Math.max(8, Math.min(120, Number(url.searchParams.get('rows') || 24) || 24));
+
+  if (!serverId) {
+    ws.send(JSON.stringify({ type: 'error', message: 'serverId is required' }));
+    ws.close();
+    return;
+  }
+
+  const server = getSshServerWithSecrets(user.id, serverId);
+  if (!server) {
+    ws.send(JSON.stringify({ type: 'error', message: 'SSH server not found' }));
+    ws.close();
+    return;
+  }
+
+  if (ws.readyState === ws.OPEN) {
+    ws.send(JSON.stringify({
+      type: 'status',
+      state: 'connecting',
+      message: server.connectionType === 'cloudflare'
+        ? `Opening Cloudflare Tunnel (${server.cfHostname})…`
+        : `Connecting to ${server.host}:${server.port}…`,
+    }));
+  }
+
+  let conn: { client: import('ssh2').Client; close: () => void } | null = null;
+  let closed = false;
+
+  ws.on('close', () => {
+    closed = true;
+    conn?.close();
+    conn = null;
+  });
+
+  try {
+    conn = await openSshConnection(server, 15_000);
+    if (closed || ws.readyState !== ws.OPEN) {
+      conn.close();
+      return;
+    }
+
+    logAudit(
+      user.id,
+      'ssh.connect',
+      server.connectionType === 'cloudflare' ? `cf://${server.cfHostname}` : `${server.host}:${server.port}`,
+      ip,
+    );
+
+    conn.client.shell({ term: 'xterm-256color', cols, rows }, (err, stream) => {
+      if (err || !stream) {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: 'error', message: err?.message || 'Failed to open remote shell' }));
+          ws.close();
+        }
+        conn?.close();
+        return;
+      }
+
+      if (ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify({ type: 'status', state: 'connected' }));
+      }
+
+      stream.on('data', (chunk: Buffer) => {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: 'data', data: chunk.toString('utf8') }));
+        }
+      });
+
+      stream.stderr.on('data', (chunk: Buffer) => {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: 'data', data: chunk.toString('utf8') }));
+        }
+      });
+
+      stream.on('close', (code: number | null) => {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: 'exit', code: code ?? 0 }));
+          ws.close();
+        }
+        conn?.close();
+      });
+
+      ws.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString('utf8')) as {
+            type: string;
+            data?: string;
+            cols?: number;
+            rows?: number;
+          };
+          if (msg.type === 'input' && typeof msg.data === 'string') {
+            stream.write(msg.data);
+          } else if (msg.type === 'resize' && typeof msg.cols === 'number' && typeof msg.rows === 'number') {
+            const safeCols = Math.max(20, Math.min(300, Math.floor(msg.cols)));
+            const safeRows = Math.max(8, Math.min(120, Math.floor(msg.rows)));
+            stream.setWindow(safeRows, safeCols, 0, 0);
+          }
+        } catch {
+          // Ignore malformed terminal input
+        }
+      });
+
+      ws.on('close', () => {
+        try {
+          stream.end();
+        } catch {
+          // Ignore
+        }
+      });
+    });
+  } catch (err) {
+    if (ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify({ type: 'error', message: err instanceof Error ? err.message : 'SSH connection failed' }));
+      ws.close();
+    }
+    conn?.close();
+  }
 }

@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { api } from './lib/api';
 import type { AuthUser } from './lib/types';
 import { LoginPage } from './pages/LoginPage';
 import { WorkspacePage } from './pages/WorkspacePage';
+
+const SshPage = lazy(() => import('./pages/SshPage').then((m) => ({ default: m.SshPage })));
 
 export function App() {
   const [loading, setLoading] = useState(true);
@@ -58,6 +60,29 @@ export function App() {
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onSuccess={(u) => setUser(u)}
       />
+    );
+  }
+
+  const isSshRoute = window.location.pathname === '/ssh' || window.location.pathname.startsWith('/ssh/');
+  if (isSshRoute) {
+    return (
+      <Suspense
+        fallback={
+          <div
+            className="h-screen flex items-center justify-center text-xs font-mono"
+            style={{ backgroundColor: 'var(--bg)', color: 'var(--muted)' }}
+          >
+            Loading SSH Manager…
+          </div>
+        }
+      >
+        <SshPage
+          user={user}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onLogout={handleLogout}
+        />
+      </Suspense>
     );
   }
 
