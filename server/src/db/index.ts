@@ -124,6 +124,7 @@ function runMigrations(db: Database.Database): void {
       status TEXT NOT NULL DEFAULT 'idle',
       acp_session_id TEXT,
       local_model_id TEXT,
+      external_model_id TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
@@ -306,6 +307,19 @@ function runMigrations(db: Database.Database): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_rest_environments_user ON rest_environments(user_id);
+
+    CREATE TABLE IF NOT EXISTS external_providers (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      preset TEXT NOT NULL DEFAULT 'custom',
+      api_format TEXT NOT NULL CHECK (api_format IN ('openai-compatible', 'anthropic-messages')),
+      base_url TEXT NOT NULL,
+      api_key_enc TEXT NOT NULL DEFAULT '',
+      models_json TEXT NOT NULL DEFAULT '[]',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   // Keep the original account key and CODEX_HOME so existing threads still resume.
@@ -357,6 +371,9 @@ function runMigrations(db: Database.Database): void {
   const agentSessionCols = db.prepare('PRAGMA table_info(agent_sessions)').all() as Array<{ name: string }>;
   if (!agentSessionCols.some((c) => c.name === 'local_model_id')) {
     db.exec('ALTER TABLE agent_sessions ADD COLUMN local_model_id TEXT');
+  }
+  if (!agentSessionCols.some((c) => c.name === 'external_model_id')) {
+    db.exec('ALTER TABLE agent_sessions ADD COLUMN external_model_id TEXT');
   }
 
   const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;

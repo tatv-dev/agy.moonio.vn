@@ -819,6 +819,10 @@ button.chat-tool-loc:hover { border-color: var(--accent); background: var(--hove
 .skills-item-info small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .skills-item-sync { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .skills-sync-chip { min-height: 22px; padding: 1px 6px; font-size: 11px; border-color: var(--border); background: var(--bg); gap: 3px; }
+.external-curl-box { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.external-provider-models { display: flex; flex-wrap: wrap; gap: 4px; max-height: 150px; overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.external-model-chip { min-height: 24px; padding: 2px 7px; font-size: 11.5px; border-color: var(--border); background: var(--bg); gap: 4px; }
+.external-model-chip[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); }
 .skills-item-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .skills-item-actions .ui-button { min-height: 28px; padding: 3px 6px; border-color: var(--border); }
 .composer-skill-menu { margin-bottom: 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); overflow: hidden; }

@@ -17,6 +17,7 @@ import { findCodexSession } from '../codex/provider.js';
 import { getDb } from '../db/index.js';
 import { resolveSkillAttachments } from '../skills/routes.js';
 import { localManager } from './local-runtime.js';
+import { externalManager } from '../external/runtime.js';
 import { getSshServerWithSecrets } from '../ssh/store.js';
 import { openSshConnection, sftpManager } from '../ssh/connection.js';
 
@@ -104,6 +105,7 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
     sftpManager.stopAll();
     localManager.stopAll();
     acpManager.stopAll();
+    externalManager.stopAll();
     acpWss.close();
     ptyWss.close();
     sshWss.close();
@@ -146,7 +148,9 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
 
   const runtime = projectRow.mode === 'codex'
     ? findCodexSession(sessionId, user.id)
-    : acpManager.getOrCreate(sessionId, user.id);
+    : projectRow.mode === 'external'
+      ? externalManager.getOrCreate(sessionId, user.id)
+      : acpManager.getOrCreate(sessionId, user.id);
   if (!runtime) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'Agent session not found' } }));
     ws.close();

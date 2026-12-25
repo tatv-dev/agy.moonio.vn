@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, Bot, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
+import { ExternalProvidersSettings } from './ExternalProvidersSettings';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
 import { ServerSettings } from './ServerSettings';
 import { UsersSettings } from './UsersSettings';
@@ -630,7 +631,7 @@ function DefaultModelCard({
               loading={loading} canViewQuota={false} quotaRevision={0} quotaUsage={undefined} onQuotaUsage={() => {}}
               onRefresh={() => setRefresh(v => v + 1)} onClose={close}
               onSelectModel={(next, id, level) => {
-                if (busy || next === 'local' || !id) return;
+                if (busy || next === 'local' || next === 'external' || !id) return;
                 setProvider(next); setModelId(id); setReasoningId(level ?? ''); setError(''); setNotice('');
               }} />
           )}
@@ -657,7 +658,7 @@ export function AccountsPanel({
         defaultModel={defaultModel}
         onDefaultModelChange={(next) => onDefaultModelChange?.(next)}
       />
-      {isAdmin && <><AgyAccount projects={projects} onRoutingChanged={onAgyRoutingChanged} /><CodexAccount onChange={onCodexChange} /></>}
+      {isAdmin && <><AgyAccount projects={projects} onRoutingChanged={onAgyRoutingChanged} /><CodexAccount onChange={onCodexChange} /><ExternalProvidersSettings /></>}
     </div>
   );
 }

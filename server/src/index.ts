@@ -23,6 +23,8 @@ import { registerSshRoutes } from './ssh/routes.js';
 import { registerDbManagerRoutes } from './db-manager/routes.js';
 import { dbSessionManager } from './db-manager/connection.js';
 import { registerRestClientRoutes } from './rest-client/routes.js';
+import { registerExternalProviderRoutes } from './external/routes.js';
+import { externalManager } from './external/runtime.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -58,6 +60,7 @@ async function main() {
   await registerSshRoutes(app);
   await registerDbManagerRoutes(app);
   await registerRestClientRoutes(app);
+  await registerExternalProviderRoutes(app);
 
   // Health endpoint (public minimal)
   app.get('/api/health', async () => ({ ok: true }));
@@ -84,6 +87,7 @@ async function main() {
   const shutdown = async () => {
     stopAgyAuthProcess();
     stopCodex();
+    externalManager.stopAll();
     dbSessionManager.stopAll();
     cleanupWs();
     await app.close();

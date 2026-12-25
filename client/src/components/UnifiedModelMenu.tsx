@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Bot, Check, ChevronDown, ChevronRight, Cpu, Gauge, RefreshCw, Search, Sparkles, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, ChevronRight, Cpu, Gauge, Globe, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { AgyQuota, CodexUsage, type AgyQuotaUsage } from './AgyQuota';
-import type { ChatProvider as Provider, LocalCatalogModel } from '../lib/types';
+import type { ChatProvider as Provider, ExternalCatalogModel, LocalCatalogModel } from '../lib/types';
 
 export type ChoiceOption = { id: string; name: string; description?: string };
 export type SelectionGroup = { options: ChoiceOption[]; currentId: string | null };
@@ -52,6 +52,8 @@ interface UnifiedModelMenuProps {
   selectedProvider: Provider;
   agyModels: AgyModelsState | undefined;
   codexModels: CodexCatalogModel[];
+  externalModels?: ExternalCatalogModel[];
+  activeExternalModelId?: string | null;
   localModels: LocalCatalogModel[];
   activeLocalModelId: string | null;
   localCatalogStatus: string;
@@ -245,12 +247,14 @@ export function buildAgyModelRows(agyModels: AgyModelsState | undefined, selecte
 
 function ModelIcon({ provider, name }: { provider: Provider; name: string }) {
   if (provider === 'codex') return <Bot size={15} className="composer-provider-icon codex" aria-hidden="true" />;
+  if (provider === 'external') return <Globe size={15} className="composer-provider-icon" aria-hidden="true" />;
   if (provider === 'acp' && /gemini|orchestrator/i.test(name)) return <Sparkles size={15} className="composer-provider-icon gemini" aria-hidden="true" />;
   return <Cpu size={15} className="composer-provider-icon" aria-hidden="true" />;
 }
 
 export function UnifiedModelMenu({
   cloudOnly = false, selectedProvider, agyModels, codexModels, activeCodexModelId, activeCodexReasoningId,
+  externalModels = [], activeExternalModelId = null,
   localModels, activeLocalModelId, localCatalogStatus,
   codexProfiles, codexProfile, onCodexProfileChange, loading, canViewQuota: canViewAgyQuota, quotaRevision, quotaUsage, onQuotaUsage, projectId, sessionId,
   onSelectModel, onRefresh, onOpenAccounts, onClose,
@@ -305,7 +309,16 @@ export function UnifiedModelMenu({
     };
   });
 
-  const allRows = [...agyRows, ...codexRows, ...localModels.map((model): GroupedModelRow => ({
+  const externalRows: GroupedModelRow[] = externalModels.map((model) => ({
+    key: `external-${model.id}`,
+    provider: 'external',
+    name: model.name,
+    defaultModelId: model.id,
+    activeSubLabel: model.apiFormat === 'anthropic-messages' ? 'Anthropic' : 'OpenAI',
+    selected: selectedProvider === 'external' && model.id === activeExternalModelId,
+  }));
+
+  const allRows = [...agyRows, ...codexRows, ...externalRows, ...localModels.map((model): GroupedModelRow => ({
     key: `local-${model.id}`,
     provider: 'local',
     name: model.name,
@@ -403,7 +416,7 @@ export function UnifiedModelMenu({
           </label>
         )}
         <div className="composer-model-list" ref={list} role="group" aria-label="Available models" onScroll={() => closeSubPanels()}>
-          {filtered.filter(row => row.provider !== 'local').map((row) => {
+          {filtered.filter(row => row.provider !== 'local' && row.provider !== 'external').map((row) => {
             const hasSub = Boolean(row.levels?.length || row.subModels?.length);
             return (
               <div className="composer-model-row" key={row.key}>
@@ -462,6 +475,23 @@ export function UnifiedModelMenu({
               <span><strong>Antigravity</strong><small>{loading ? 'Loading models…' : 'Load Antigravity models'}</small></span>
               {selectedProvider === 'acp' && <Check size={15} aria-hidden="true" />}
             </button>
+          )}
+          {!cloudOnly && (!term || filtered.some(row => row.provider === 'external')) && externalRows.length > 0 && (
+            <section aria-label="External APIs">
+              <h3 className="composer-popover-heading font-semibold">External APIs</h3>
+              {filtered.filter(row => row.provider === 'external').map(row => (
+                <div className="composer-model-row" key={row.key}>
+                  <button type="button" className="composer-option composer-model-main" aria-pressed={row.selected} title={row.name} onClick={() => select('external', row.defaultModelId)}>
+                    <ModelIcon provider="external" name={row.name} />
+                    <span className="composer-model-text">
+                      <strong>{row.name}</strong>
+                      {row.activeSubLabel && <small className="composer-model-sub">{row.activeSubLabel}</small>}
+                    </span>
+                    {row.selected && <Check size={15} aria-hidden="true" />}
+                  </button>
+                </div>
+              ))}
+            </section>
           )}
           {!cloudOnly && (!term || filtered.some(row => row.provider === 'local')) && (
             <section aria-label="Local models">

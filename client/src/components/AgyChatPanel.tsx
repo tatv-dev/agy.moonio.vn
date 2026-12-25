@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import {
-  ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Cpu, FileText, GitFork, History,
+  ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Cpu, FileText, GitFork, Globe, History,
   Paperclip, Pencil, Plus, RefreshCw, ShieldCheck, Sparkles, Square, Trash2, X, Zap,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
@@ -13,7 +13,7 @@ import { SKILL_SOURCE_LABELS, type WorkspaceSkill } from './SkillsSettings';
 import { PermissionCard, ToolCallGroup, ToolCallRow, mergeToolCallPayload, type ToolItem } from './ToolCallView';
 import { UnifiedModelMenu, type AgyModelsState, type ChatCodexProfile, type CodexCatalogModel } from './UnifiedModelMenu';
 import type { RequestConfirm } from './WorkspaceConfirm';
-import type { AgentMessage, AgentSession, ChatProvider as Provider, DefaultModelPref, LocalCatalogModel, PermissionRequest, Project, SearchLocation } from '../lib/types';
+import type { AgentMessage, AgentSession, ChatProvider as Provider, DefaultModelPref, ExternalCatalogModel, LocalCatalogModel, PermissionRequest, Project, SearchLocation } from '../lib/types';
 
 const CHAT_PAGE_SIZE = 40;
 type MessagePage = { messages: AgentMessage[]; olderCursor: string | null };
@@ -29,7 +29,7 @@ function chatProvider(mode: AgentSession['mode']): Provider {
 }
 
 function providerLabel(provider: Provider) {
-  return provider === 'local' ? 'Local' : provider === 'codex' ? 'Codex' : 'Antigravity';
+  return provider === 'local' ? 'Local' : provider === 'codex' ? 'Codex' : provider === 'external' ? 'External' : 'Antigravity';
 }
 const composerChevronSpacing = { marginInlineStart: 1, marginInlineEnd: 4 };
 
@@ -188,6 +188,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const [localLoading, setLocalLoading] = useState(true);
   const [localCatalogError, setLocalCatalogError] = useState('');
   const localCatalogRequest = useRef<AbortController | null>(null);
+  const [externalCatalog, setExternalCatalog] = useState<ExternalCatalogModel[]>([]);
   const [changing, setChanging] = useState(false);
   const [nextModelLabel, setNextModelLabel] = useState('');
   const [modelError, setModelError] = useState('');
@@ -228,7 +229,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   }, []);
   const selectedProvider = chatProvider(session?.mode ?? mode);
   const isLocal = selectedProvider === 'local';
+  const isExternal = selectedProvider === 'external';
   const localModelId = isLocal ? session?.local_model_id ?? null : null;
+  const externalModelId = isExternal ? (session?.external_model_id ?? models?.currentId ?? null) : null;
   const scope = JSON.stringify([project.id, session?.id, selectedProvider, localModelId]);
   const attachmentScope = useRef(0);
   useLayoutEffect(() => {
@@ -412,6 +415,22 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     void fetchLocalCatalog();
     return () => localCatalogRequest.current?.abort();
   }, [fetchLocalCatalog]);
+
+  const fetchExternalCatalog = useCallback(async () => {
+    try {
+      const data = await api<{ models: ExternalCatalogModel[] }>('/api/external/models', { cache: 'no-store' });
+      setExternalCatalog(data.models);
+    } catch {
+      setExternalCatalog([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchExternalCatalog();
+    const onChanged = () => void fetchExternalCatalog();
+    window.addEventListener('external-providers-changed', onChanged);
+    return () => window.removeEventListener('external-providers-changed', onChanged);
+  }, [fetchExternalCatalog]);
 
   useEffect(() => {
     if (!keepBottom.current || !scroll.current) return;
@@ -771,7 +790,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   }
 
   async function create(text?: string, files: ClientAttachment[] = [], targetProvider: Provider = mode, modelId?: string) {
-    if (busy || (targetProvider === 'codex' && !codexConnected) || (targetProvider === 'local' && !modelId)) return;
+    if (busy || (targetProvider === 'codex' && !codexConnected) || ((targetProvider === 'local' || targetProvider === 'external') && !modelId)) return;
     setBusy(true); setError('');
     try {
       if (!pendingSelection.current && defaultModel && defaultModel.provider === targetProvider) {
@@ -784,7 +803,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       const titleSource = text || (files.length ? `Attached ${files.map(f => f.name).join(', ')}` : undefined);
       const data = await api<{ session: AgentSession }>(`/api/projects/${project.id}/sessions`, {
         method: 'POST',
-        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'codex' ? { codexProfileId: codexProfile?.id } : {}), ...(targetProvider === 'local' ? { modelId } : {}), ...(titleSource ? { title: titleSource.replace(/\s+/g, ' ').slice(0, 70) } : {}) }),
+        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'codex' ? { codexProfileId: codexProfile?.id } : {}), ...((targetProvider === 'local' || targetProvider === 'external') ? { modelId } : {}), ...(titleSource ? { title: titleSource.replace(/\s+/g, ' ').slice(0, 70) } : {}) }),
       });
       if (text || files.length) queued.current = { id: data.session.id, text: text ?? '', attachments: files };
       setMode(targetProvider);
@@ -913,7 +932,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       pendingSelection.current = targetProvider !== 'local' && modelId ? { provider: targetProvider, modelId, reasoningId } : null;
       const data = await api<{ session: AgentSession }>(`/api/sessions/${encodeURIComponent(session.id)}/provider`, {
         method: 'POST',
-        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'codex' ? { codexProfileId: codexProfile?.id } : {}), ...(targetProvider === 'local' ? { modelId } : {}) }),
+        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'codex' ? { codexProfileId: codexProfile?.id } : {}), ...((targetProvider === 'local' || targetProvider === 'external') ? { modelId } : {}) }),
       });
       setMode(targetProvider);
       setSession(data.session);
@@ -965,6 +984,14 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       else void create(undefined, [], 'local', modelId);
       return;
     }
+    if (targetProvider === 'external') {
+      if (!externalCatalog.some(model => model.id === modelId)) { setModelError('This external model is unavailable.'); return; }
+      if (selectedProvider === 'external' && modelId === externalModelId) return;
+      if (running || sending.current) { setModelError('Wait for the current turn to finish before switching external models.'); return; }
+      if (session) void switchSessionProvider('external', modelId);
+      else void create(undefined, [], 'external', modelId);
+      return;
+    }
     if (running || sending.current) {
       if (targetProvider !== selectedProvider && !isLocal) {
         setModelError('Wait for the current turn to finish before switching providers.');
@@ -1006,6 +1033,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   function handleRefreshCatalog() {
     void fetchCodexCatalog();
     void fetchLocalCatalog();
+    void fetchExternalCatalog();
     if (session && selectedProvider !== 'codex' && link === 'ready') send({ type: 'prepare' });
     // Retain the explicit ACP refresh for the cold catalog without opening ACP on menu hover/open.
     else if (!session && selectedProvider === 'acp' && !agyCatalog?.options.length && !localCatalog.length && !restoringSession.current) void create(undefined, [], 'acp');
@@ -1046,6 +1074,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       : (effectiveAgyModels?.currentId ?? null);
   const activeModelName = isLocal
     ? (localCatalog.find(model => model.id === localModelId)?.name ?? localModelId ?? 'Local')
+    : isExternal
+    ? (externalCatalog.find(model => model.id === externalModelId)?.name ?? externalModelId ?? 'External')
     : draftDefaultMatches && defaultModel.label
     ? defaultModel.label
     : isCodex
@@ -1440,7 +1470,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                 disabled={settingsDisabled}
                 trigger={
                   <>
-                    {isLocal ? <Cpu size={15} /> : isCodex ? <Bot size={15} /> : <Sparkles size={15} />}
+                    {isLocal ? <Cpu size={15} /> : isExternal ? <Globe size={15} /> : isCodex ? <Bot size={15} /> : <Sparkles size={15} />}
                     <span title={running && nextModelLabel ? `Next: ${nextModelLabel}` : activeModelName}>
                       {changing
                         ? 'Applying…'
@@ -1458,6 +1488,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                     selectedProvider={selectedProvider}
                     agyModels={menuAgyModels}
                     codexModels={codexCatalog}
+                    externalModels={externalCatalog}
+                    activeExternalModelId={externalModelId}
                     localModels={localCatalog}
                     activeLocalModelId={localModelId}
                     localCatalogStatus={localCatalogStatus}

@@ -77,11 +77,20 @@ export interface GitCommit {
   subject: string;
 }
 
-export type ChatProvider = 'acp' | 'codex' | 'local';
+export type ChatProvider = 'acp' | 'codex' | 'external' | 'local';
 
 export interface LocalCatalogModel {
   id: string;
   name: string;
+}
+
+export interface ExternalCatalogModel {
+  id: string;
+  name: string;
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  apiFormat: 'openai-compatible' | 'anthropic-messages';
 }
 
 export interface AgentSession {
@@ -93,6 +102,7 @@ export interface AgentSession {
   title: string;
   mode: ChatProvider | 'headless';
   local_model_id?: string | null;
+  external_model_id?: string | null;
   codexProfileId?: string | null;
   status: 'idle' | 'running' | 'stopped';
   created_at: number;
