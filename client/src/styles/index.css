@@ -1043,7 +1043,8 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 
 /* API Client (/rest) */
 .rest-workbench { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-.rest-sidebar { width: 256px; flex-shrink: 0; border-right: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+.rest-sidebar { width: var(--rest-sidebar-width, 268px); flex-shrink: 0; border-right: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+.rest-sidebar-splitter { background: transparent; }
 .rest-sidebar-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); }
 .rest-sidebar-tools { display: flex; align-items: center; gap: 5px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
 .rest-sidebar-tools input { flex: 1; min-width: 0; min-height: 30px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12px; }
@@ -1124,4 +1125,5 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 @media (max-width: 720px) {
   .rest-workbench { flex-direction: column; }
   .rest-sidebar { width: 100%; max-height: 30dvh; border-right: 0; border-bottom: 1px solid var(--border); }
+  .rest-sidebar-splitter { display: none; }
 }

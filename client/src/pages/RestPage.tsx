@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   Check,
   ChevronDown,
@@ -22,6 +22,7 @@ import {
 import { applyParamsToUrl } from '../components/rest/curl';
 import { exportPostmanCollection, interpolateVariables, parsePostmanJson } from '../components/rest/postman';
 import { RestRequestEditor } from '../components/rest/RestRequestEditor';
+import { SidebarSplitter, clamp } from '../components/SidebarSplitter';
 import type {
   KeyValueItem,
   RestAuthConfig,
@@ -62,7 +63,22 @@ function makeBlankTab(): RestOpenTab {
   };
 }
 
+const minRestSidebarWidth = 200;
+const maxRestSidebarWidth = () => Math.max(280, Math.min(560, Math.floor(window.innerWidth * 0.45)));
+
 export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps) {
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const v = Number(localStorage.getItem('agy-rest-sidebar-width') ?? 268);
+    return clamp(Number.isFinite(v) ? Math.round(v) : 268, minRestSidebarWidth, 560);
+  });
+  const [sidebarWidthLimit, setSidebarWidthLimit] = useState(maxRestSidebarWidth);
+  useEffect(() => {
+    const onResize = () => setSidebarWidthLimit(maxRestSidebarWidth());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  useEffect(() => localStorage.setItem('agy-rest-sidebar-width', String(sidebarWidth)), [sidebarWidth]);
+
   const [collections, setCollections] = useState<RestCollection[]>([]);
   const [requests, setRequests] = useState<RestRequest[]>([]);
   const [history, setHistory] = useState<RestHistoryItem[]>([]);
@@ -537,7 +553,11 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       </header>
 
       <main className="rest-workbench">
-        <aside className="rest-sidebar">
+        <aside
+          id="rest-sidebar"
+          className="rest-sidebar"
+          style={{ '--rest-sidebar-width': `${clamp(sidebarWidth, minRestSidebarWidth, sidebarWidthLimit)}px` } as CSSProperties}
+        >
           <div className="rest-sidebar-modes">
             <button
               type="button"
@@ -689,6 +709,17 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
             )}
           </div>
         </aside>
+        <SidebarSplitter
+          axis="x"
+          className="rest-sidebar-splitter"
+          controls="rest-sidebar"
+          label="Resize API sidebar"
+          min={minRestSidebarWidth}
+          max={sidebarWidthLimit}
+          step={16}
+          value={clamp(sidebarWidth, minRestSidebarWidth, sidebarWidthLimit)}
+          onChange={setSidebarWidth}
+        />
 
         <div className="rest-main">
           {tabs.map((tab) => (
