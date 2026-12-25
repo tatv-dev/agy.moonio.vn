@@ -1904,7 +1904,7 @@ export function RestPage({
                             : "Set as active environment"
                         }
                       >
-                        <Check size={12} />
+                        <Check size={14} />
                         <span>
                           {activeEnvId === activeEnvTab.envId
                             ? "Active"
@@ -1923,7 +1923,7 @@ export function RestPage({
                         title="Duplicate environment"
                         aria-label="Duplicate environment"
                       >
-                        <Copy size={13} />
+                        <Copy size={14} />
                       </button>
                       <button
                         type="button"
@@ -1937,7 +1937,7 @@ export function RestPage({
                         title="Export Postman JSON"
                         aria-label="Export environment"
                       >
-                        <Download size={13} />
+                        <Download size={14} />
                       </button>
                       <button
                         type="button"
@@ -1948,7 +1948,7 @@ export function RestPage({
                         title="Delete environment"
                         aria-label="Delete environment"
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={14} />
                       </button>
                     </>
                   )}
@@ -1958,7 +1958,7 @@ export function RestPage({
                     disabled={!activeEnvTab.name.trim() || activeEnvTab.saving}
                     onClick={() => void saveEnvTab(activeEnvTab.tabId)}
                   >
-                    <Save size={12} />
+                    <Save size={14} />
                     <span>{activeEnvTab.envId ? "Save" : "Create"}</span>
                   </button>
                 </div>

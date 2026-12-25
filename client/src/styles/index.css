@@ -1386,15 +1386,18 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
   flex: 1;
   min-width: 0;
   max-width: 380px;
-  height: 32px;
+  height: 30px;
   padding: 4px 10px;
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--bg);
   color: var(--text);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
 }
+.rest-env-tab-bar .rest-env-actions { gap: 6px; }
+.rest-env-tab-bar .rest-env-actions .ui-button { height: 30px; min-height: 30px; padding: 0 10px; border-radius: 7px; font-size: 12px; gap: 5px; }
+.rest-env-tab-bar .rest-env-actions .ssh-icon-btn { width: 30px; min-width: 30px; padding: 0; }
 .rest-env-tab-subbar {
   display: flex;
   align-items: center;
@@ -1462,6 +1465,15 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .rest-ai-pane[hidden] { display: none; }
 .rest-ai-pane .chat-header { padding: 6px 8px; }
 .rest-ai-pane .chat-canvas, .rest-ai-pane .chat-footer { padding-inline: 10px; }
+.rest-ai-pane .chat-mark { width: 38px; height: 38px; border-radius: 10px; }
+.rest-ai-pane .chat-mark svg { width: 20px; height: 20px; }
+.rest-ai-pane .chat-welcome { gap: 8px; }
+.rest-ai-pane .chat-welcome h1 { font-size: 18px; line-height: 1.25; margin: 0; }
+.rest-ai-pane .chat-welcome p { font-size: 12.5px; line-height: 1.45; margin: 0; }
+.rest-ai-pane .chat-suggestions { gap: 6px; width: 100%; }
+.rest-ai-pane .chat-suggestions button { font-size: 12px; line-height: 1.35; padding: 7px 10px; }
+.rest-ai-pane .chat-canvas { font-size: 13px; }
+.rest-ai-pane .chat-composer textarea { font-size: 13px; }
 .rest-ai-history-drawer { position: absolute; inset: 0; z-index: 15; display: flex; flex-direction: column; background: var(--surface); }
 .rest-ai-path { padding: 5px 8px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
 .rest-script-editor { display: flex; flex-direction: column; height: 48%; min-height: 160px; border-top: 1px solid var(--border); background: var(--bg); flex-shrink: 0; }
