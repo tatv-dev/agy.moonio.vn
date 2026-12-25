@@ -1260,7 +1260,7 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
   background: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
 }
 .rest-active-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex: none; }
-.rest-kv-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.rest-kv-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
 .rest-kv-bar-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .rest-kv-tool-btn {
   display: inline-flex;
@@ -1284,6 +1284,7 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }
 .rest-kv-card {
+  margin: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -1343,7 +1344,7 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .rest-quick-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .rest-quick-chip { min-height: 22px; padding: 1px 7px; font-size: 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; }
 .rest-quick-chip:hover { color: var(--text); border-color: var(--accent); background: var(--hover); }
-.rest-bulk-textarea { width: 100%; min-height: 110px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; resize: vertical; }
+.rest-bulk-textarea { width: calc(100% - 24px); margin: 10px 12px; min-height: 110px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; resize: vertical; }
 .rest-res-header {
   display: flex;
   align-items: center;
@@ -1491,7 +1492,7 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .rest-log-item[data-level="error"] { color: var(--danger); }
 .rest-pane-body { flex: 1; min-height: 0; overflow: auto; }
 .rest-badge-count { color: var(--accent); font-weight: 700; }
-.rest-kv-wrap { padding: 8px 10px; display: grid; gap: 8px; }
+.rest-kv-wrap { padding: 0; display: flex; flex-direction: column; }
 .rest-kv-table input[type="text"] { width: 100%; padding: 4px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--text); font-family: var(--font-mono); font-size: 12px; }
 .rest-kv-add { display: flex; justify-content: flex-start; }
 .rest-auth-box { padding: 12px; display: grid; gap: 10px; max-width: 520px; }
