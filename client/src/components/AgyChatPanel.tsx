@@ -114,7 +114,7 @@ function formatTokenCount(n: number): string {
   return `${(n / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`;
 }
 
-export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexProfiles, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange, onOpenFile, onOpenDiff }: {
+export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexProfiles, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange, onOpenFile, onOpenDiff, welcomeTitle, welcomeSubtitle, welcomeSuggestions }: {
   project: Project;
   onOpenProjects: () => void;
   canViewQuota: boolean;
@@ -139,6 +139,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   onAgyCatalogChange?: (models: AgyModelsState) => void;
   onOpenFile?: (path: string, location?: SearchLocation) => void;
   onOpenDiff?: (path: string, original: string, modified: string, context?: string) => void;
+  welcomeTitle?: string;
+  welcomeSubtitle?: string;
+  welcomeSuggestions?: string[];
 }) {
   const [quotaRevision, setQuotaRevision] = useState(0);
   const [sessions, setSessions] = useState<AgentSession[]>([]);
@@ -1310,7 +1313,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         {pageLoading ? 'Loading older messages…' : <>{pageError} <button type="button" className="ui-button" onClick={() => void loadOlderMessages()}>Retry</button></>}
       </span></div>}
       <div className={`chat-canvas${isEmpty ? ' chat-canvas-empty' : ''}`}>
-        {isEmpty && <div className="chat-welcome"><div className="chat-mark"><Bot size={26} /></div><h1>What are we building?</h1><p>Ask about your code, review changes, or plan your next step in <strong>{project.name}</strong>.</p><div className="chat-suggestions">{suggestions.map(text => <button type="button" key={text} onClick={() => { setPrompt(text); input.current?.focus(); }}>{text}</button>)}</div></div>}
+        {isEmpty && <div className="chat-welcome"><div className="chat-mark"><Bot size={26} /></div><h1>{welcomeTitle ?? 'What are we building?'}</h1><p>{welcomeSubtitle ?? <>Ask about your code, review changes, or plan your next step in <strong>{project.name}</strong>.</>}</p><div className="chat-suggestions">{(welcomeSuggestions ?? suggestions).map(text => <button type="button" key={text} onClick={() => { setPrompt(text); input.current?.focus(); }}>{text}</button>)}</div></div>}
         {groupedMessages.map(entry => entry.kind === 'tools'
           ? <ToolCallGroup key={entry.key} items={entry.items} projectRoot={project.root_path} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />
           : <Message key={entry.message.id} message={entry.message} providerName={providerLabel(selectedProvider)} projectId={project.id} projectRoot={project.root_path} onPreviewFile={handlePreviewFile} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />)}

@@ -434,17 +434,26 @@ export function RestPage({
     try {
       const cleanVars = target.variables.filter((v) => v.key.trim().length > 0);
       if (target.envId) {
-        await api(`/api/rest/environments/${encodeURIComponent(target.envId)}`, {
-          method: "PUT",
-          body: JSON.stringify({ name: target.name.trim(), variables: cleanVars }),
-        });
+        await api(
+          `/api/rest/environments/${encodeURIComponent(target.envId)}`,
+          {
+            method: "PUT",
+            body: JSON.stringify({
+              name: target.name.trim(),
+              variables: cleanVars,
+            }),
+          },
+        );
         updateEnvTab(tabId, { saving: false, dirty: false });
       } else {
         const res = await api<{ environment: RestEnvironment }>(
           "/api/rest/environments",
           {
             method: "POST",
-            body: JSON.stringify({ name: target.name.trim(), variables: cleanVars }),
+            body: JSON.stringify({
+              name: target.name.trim(),
+              variables: cleanVars,
+            }),
           },
         );
         setActiveEnvId(res.environment.id);
@@ -1008,7 +1017,9 @@ export function RestPage({
     });
     if (activeEnvId === id) setActiveEnvId("");
     setEnvTabs((prev) => {
-      const closedActive = prev.some((t) => t.envId === id && t.tabId === activeTabId);
+      const closedActive = prev.some(
+        (t) => t.envId === id && t.tabId === activeTabId,
+      );
       const next = prev.filter((t) => t.envId !== id);
       if (closedActive) {
         setActiveTabId(next[0]?.tabId ?? tabs[0]?.tabId ?? "");
@@ -1886,7 +1897,10 @@ export function RestPage({
             />
           ))}
           {activeEnvTab && (
-            <section className="rest-env-tab-editor" aria-label={`Environment ${activeEnvTab.name || "New"}`}>
+            <section
+              className="rest-env-tab-editor"
+              aria-label={`Environment ${activeEnvTab.name || "New"}`}
+            >
               <header className="rest-env-tab-bar">
                 <div className="rest-env-tab-title">
                   <Layers size={16} aria-hidden="true" />
@@ -1923,7 +1937,9 @@ export function RestPage({
                       >
                         <Check size={12} />
                         <span>
-                          {activeEnvId === activeEnvTab.envId ? "Active" : "Set Active"}
+                          {activeEnvId === activeEnvTab.envId
+                            ? "Active"
+                            : "Set Active"}
                         </span>
                       </button>
                       <button
@@ -1957,7 +1973,9 @@ export function RestPage({
                       <button
                         type="button"
                         className="ui-button settings-danger ssh-icon-btn"
-                        onClick={() => void deleteEnvironment(activeEnvTab.envId!)}
+                        onClick={() =>
+                          void deleteEnvironment(activeEnvTab.envId!)
+                        }
                         title="Delete environment"
                         aria-label="Delete environment"
                       >
@@ -1990,7 +2008,12 @@ export function RestPage({
                   }
                 />
                 <span className="rest-env-tab-count">
-                  {activeEnvTab.variables.filter((v) => v.enabled && v.key.trim()).length} active / {activeEnvTab.variables.length} total
+                  {
+                    activeEnvTab.variables.filter(
+                      (v) => v.enabled && v.key.trim(),
+                    ).length
+                  }{" "}
+                  active / {activeEnvTab.variables.length} total
                 </span>
                 <button
                   type="button"
@@ -2035,7 +2058,9 @@ export function RestPage({
                         onChange={(e) =>
                           updateEnvTab(activeEnvTab.tabId, {
                             variables: activeEnvTab.variables.map((it, i) =>
-                              i === idx ? { ...it, enabled: e.target.checked } : it,
+                              i === idx
+                                ? { ...it, enabled: e.target.checked }
+                                : it,
                             ),
                           })
                         }
@@ -2099,8 +2124,8 @@ export function RestPage({
 
               <footer className="rest-env-tab-footer">
                 <small>
-                  Use <code>&#123;&#123;variable&#125;&#125;</code> in URL, params,
-                  headers, auth, body, or Pre/Post scripts.
+                  Use <code>&#123;&#123;variable&#125;&#125;</code> in URL,
+                  params, headers, auth, body, or Pre/Post scripts.
                 </small>
               </footer>
             </section>
@@ -2170,7 +2195,11 @@ export function RestPage({
                     className="ssh-conn-btn"
                     data-active={aiTab === "environments"}
                     onClick={() => {
-                      if (!editingEnvId && !envName && environments.length > 0) {
+                      if (
+                        !editingEnvId &&
+                        !envName &&
+                        environments.length > 0
+                      ) {
                         openEnvPanel(
                           environments.find((e) => e.id === activeEnvId) ??
                             environments[0],
@@ -2181,7 +2210,7 @@ export function RestPage({
                     }}
                   >
                     <Layers size={13} />
-                    <span>Envs</span>
+                    <span>Environments</span>
                   </button>
                 </div>
                 <button
@@ -2406,150 +2435,174 @@ export function RestPage({
                   </footer>
                 </div>
 
-                {canChat && (aiLoading ? (
-                  <p className="db-sidebar-empty" hidden={aiTab === "environments"}>
-                    Loading AI workspace…
-                  </p>
-                ) : aiError ? (
-                  <div className="rest-empty-state" hidden={aiTab === "environments"}>
-                    <p className="chat-error" role="alert">
-                      {aiError}
-                    </p>
-                    <button
-                      type="button"
-                      className="ui-button settings-secondary"
-                      onClick={() => void loadAiWorkspace()}
+                {canChat &&
+                  (aiLoading ? (
+                    <p
+                      className="db-sidebar-empty"
+                      hidden={aiTab === "environments"}
                     >
-                      Retry
-                    </button>
-                  </div>
-                ) : aiProject ? (
-                  <>
-                    <div className="rest-ai-pane" hidden={aiTab !== "chat"}>
-                      <AgyChatPanel
-                        key={aiProject.id}
-                        project={aiProject}
-                        requestConfirm={setConfirmAction}
-                        onOpenProjects={() => setAiTab("files")}
-                        codexProfiles={codexProfiles}
-                        canViewQuota={user.role === "admin"}
-                        isAdmin={user.role === "admin"}
-                        currentUserId={user.id}
-                        quotaUsage={aiQuotaUsage}
-                        onQuotaUsage={setAiQuotaUsage}
-                        initialSessionId={aiSessionId}
-                        onSessionChange={(id) => setAiSessionId(id ?? "")}
-                        historyOpen={aiHistoryOpen}
-                        historyTarget={aiHistoryTarget}
-                        onToggleHistory={() => setAiHistoryOpen((v) => !v)}
-                        onCloseHistory={() => setAiHistoryOpen(false)}
-                        onFilesChanged={() => setAiFilesRevision((v) => v + 1)}
-                        defaultModel={user.defaultModel ?? null}
-                        onOpenFile={(filePath) => {
-                          setAiTab("files");
-                          void openScriptFile(filePath);
-                        }}
-                      />
-                      {aiHistoryOpen && (
-                        <div
-                          id="conversation-history"
-                          className="rest-ai-history-drawer"
-                          aria-label="Conversation history"
-                          ref={setAiHistoryTarget}
+                      Loading AI workspace…
+                    </p>
+                  ) : aiError ? (
+                    <div
+                      className="rest-empty-state"
+                      hidden={aiTab === "environments"}
+                    >
+                      <p className="chat-error" role="alert">
+                        {aiError}
+                      </p>
+                      <button
+                        type="button"
+                        className="ui-button settings-secondary"
+                        onClick={() => void loadAiWorkspace()}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : aiProject ? (
+                    <>
+                      <div className="rest-ai-pane" hidden={aiTab !== "chat"}>
+                        <AgyChatPanel
+                          key={aiProject.id}
+                          project={aiProject}
+                          requestConfirm={setConfirmAction}
+                          onOpenProjects={() => setAiTab("files")}
+                          welcomeTitle="API Test Script Assistant"
+                          welcomeSubtitle="Write Pre-request, Post-response, and automated HTTP/REST API test scripts inside API Test Scripts."
+                          welcomeSuggestions={[
+                            "Write a post-response test script to assert status 200 and response fields",
+                            "Create a pre-request auth script that saves the token to {{token}}",
+                            "Generate a Node/JS script to test a CRUD API flow",
+                          ]}
+                          codexProfiles={codexProfiles}
+                          canViewQuota={user.role === "admin"}
+                          isAdmin={user.role === "admin"}
+                          currentUserId={user.id}
+                          quotaUsage={aiQuotaUsage}
+                          onQuotaUsage={setAiQuotaUsage}
+                          initialSessionId={aiSessionId}
+                          onSessionChange={(id) => setAiSessionId(id ?? "")}
+                          historyOpen={aiHistoryOpen}
+                          historyTarget={aiHistoryTarget}
+                          onToggleHistory={() => setAiHistoryOpen((v) => !v)}
+                          onCloseHistory={() => setAiHistoryOpen(false)}
+                          onFilesChanged={() =>
+                            setAiFilesRevision((v) => v + 1)
+                          }
+                          defaultModel={user.defaultModel ?? null}
+                          onOpenFile={(filePath) => {
+                            setAiTab("files");
+                            void openScriptFile(filePath);
+                          }}
                         />
-                      )}
-                    </div>
-
-                    <div className="rest-ai-pane" hidden={aiTab !== "files"}>
-                      <div className="rest-ai-path" title={aiProject.root_path}>
-                        Folder: <code>{aiProject.root_path}</code>
-                      </div>
-                      <ProjectSidebar
-                        activeProject={aiProject}
-                        onOpenFile={(filePath) => void openScriptFile(filePath)}
-                        activeFilePath={scriptFile?.path ?? null}
-                        refreshTrigger={aiFilesRevision}
-                        gitStatus={null}
-                        onFilesChanged={() => setAiFilesRevision((v) => v + 1)}
-                        requestConfirm={setConfirmAction}
-                      />
-                      {scriptFile && (
-                        <div className="rest-script-editor">
-                          <div className="rest-script-editor-bar">
-                            <strong title={scriptFile.path}>
-                              {scriptFile.path}
-                              {scriptFile.content !== scriptFile.savedContent
-                                ? " *"
-                                : ""}
-                            </strong>
-                            <div className="rest-script-editor-actions">
-                              {activeTab && (
-                                <>
-                                  <button
-                                    type="button"
-                                    className="ui-button settings-secondary settings-compact-btn"
-                                    title="Apply to active request Pre-script"
-                                    onClick={() =>
-                                      updateTab(activeTab.tabId, {
-                                        preScript: scriptFile.content,
-                                      })
-                                    }
-                                  >
-                                    → Pre
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="ui-button settings-secondary settings-compact-btn"
-                                    title="Apply to active request Post-script"
-                                    onClick={() =>
-                                      updateTab(activeTab.tabId, {
-                                        postScript: scriptFile.content,
-                                      })
-                                    }
-                                  >
-                                    → Post
-                                  </button>
-                                </>
-                              )}
-                              <button
-                                type="button"
-                                className="ui-button settings-save settings-compact-btn"
-                                disabled={
-                                  scriptFile.saving ||
-                                  scriptFile.content === scriptFile.savedContent
-                                }
-                                title="Save script file"
-                                onClick={() => void saveScriptFile()}
-                              >
-                                <Save size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                className="ui-button settings-secondary settings-compact-btn"
-                                title="Close script editor"
-                                onClick={() => setScriptFile(null)}
-                              >
-                                <X size={12} />
-                              </button>
-                            </div>
-                          </div>
-                          <textarea
-                            className="rest-body-textarea"
-                            value={scriptFile.content}
-                            onChange={(e) =>
-                              setScriptFile((prev) =>
-                                prev
-                                  ? { ...prev, content: e.target.value }
-                                  : prev,
-                              )
-                            }
-                            spellCheck={false}
+                        {aiHistoryOpen && (
+                          <div
+                            id="conversation-history"
+                            className="rest-ai-history-drawer"
+                            aria-label="Conversation history"
+                            ref={setAiHistoryTarget}
                           />
+                        )}
+                      </div>
+
+                      <div className="rest-ai-pane" hidden={aiTab !== "files"}>
+                        <div
+                          className="rest-ai-path"
+                          title={aiProject.root_path}
+                        >
+                          Folder: <code>{aiProject.root_path}</code>
                         </div>
-                      )}
-                    </div>
-                  </>
-                ) : null)}
+                        <ProjectSidebar
+                          activeProject={aiProject}
+                          onOpenFile={(filePath) =>
+                            void openScriptFile(filePath)
+                          }
+                          activeFilePath={scriptFile?.path ?? null}
+                          refreshTrigger={aiFilesRevision}
+                          gitStatus={null}
+                          onFilesChanged={() =>
+                            setAiFilesRevision((v) => v + 1)
+                          }
+                          requestConfirm={setConfirmAction}
+                        />
+                        {scriptFile && (
+                          <div className="rest-script-editor">
+                            <div className="rest-script-editor-bar">
+                              <strong title={scriptFile.path}>
+                                {scriptFile.path}
+                                {scriptFile.content !== scriptFile.savedContent
+                                  ? " *"
+                                  : ""}
+                              </strong>
+                              <div className="rest-script-editor-actions">
+                                {activeTab && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="ui-button settings-secondary settings-compact-btn"
+                                      title="Apply to active request Pre-script"
+                                      onClick={() =>
+                                        updateTab(activeTab.tabId, {
+                                          preScript: scriptFile.content,
+                                        })
+                                      }
+                                    >
+                                      → Pre
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="ui-button settings-secondary settings-compact-btn"
+                                      title="Apply to active request Post-script"
+                                      onClick={() =>
+                                        updateTab(activeTab.tabId, {
+                                          postScript: scriptFile.content,
+                                        })
+                                      }
+                                    >
+                                      → Post
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  className="ui-button settings-save settings-compact-btn"
+                                  disabled={
+                                    scriptFile.saving ||
+                                    scriptFile.content ===
+                                      scriptFile.savedContent
+                                  }
+                                  title="Save script file"
+                                  onClick={() => void saveScriptFile()}
+                                >
+                                  <Save size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ui-button settings-secondary settings-compact-btn"
+                                  title="Close script editor"
+                                  onClick={() => setScriptFile(null)}
+                                >
+                                  <X size={12} />
+                                </button>
+                              </div>
+                            </div>
+                            <textarea
+                              className="rest-body-textarea"
+                              value={scriptFile.content}
+                              onChange={(e) =>
+                                setScriptFile((prev) =>
+                                  prev
+                                    ? { ...prev, content: e.target.value }
+                                    : prev,
+                                )
+                              }
+                              spellCheck={false}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  ) : null)}
               </div>
             </aside>
           </>
