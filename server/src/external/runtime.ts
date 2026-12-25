@@ -169,6 +169,7 @@ type HistoryMsg =
 export class ExternalSessionRuntime extends EventEmitter {
   readonly sessionId: string;
   readonly projectRoot: string;
+  readonly mode = 'external' as const;
   private modelCompositeId: string | null;
   private status: 'idle' | 'running' | 'stopped' = 'idle';
   private turnActive = false;
