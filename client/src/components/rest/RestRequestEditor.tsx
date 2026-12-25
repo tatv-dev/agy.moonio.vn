@@ -1,23 +1,37 @@
-import { useState, type ClipboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ClipboardEvent, type ReactNode } from 'react';
 import {
   Check,
   ChevronDown,
+  Clock,
   Code2,
+  Cookie,
   Copy,
   Download,
+  Eraser,
+  Eye,
+  FileCode2,
+  FileJson,
+  HardDrive,
+  KeyRound,
+  List,
+  ListFilter,
+  Maximize2,
+  Minimize2,
   Plus,
   Save,
   Search,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Terminal,
   Trash2,
   WrapText,
   X,
 } from 'lucide-react';
+import { SidebarSplitter, clamp } from '../SidebarSplitter';
+import { CODE_LANGUAGES, CODE_LANGUAGE_LABELS, generateCodeSnippet, type CodeLanguage } from './codegen';
 import {
   applyParamsToUrl,
-  buildCurlCommand,
   extractParamsFromUrl,
   isCurlCommand,
   parseCurlCommand,
@@ -76,89 +90,193 @@ function JsonHighlightedView({ text }: { text: string }) {
   return <>{nodes}</>;
 }
 
+function serializeBulkKv(items: KeyValueItem[]): string {
+  return items
+    .filter((item) => item.key.trim() || item.value.trim())
+    .map((item) => `${item.enabled ? '' : '# '}${item.key}: ${item.value}`)
+    .join('\n');
+}
+
+function parseBulkKv(text: string): KeyValueItem[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const enabled = !line.startsWith('#');
+      const clean = enabled ? line : line.slice(1).trim();
+      const colon = clean.indexOf(':');
+      if (colon >= 0) {
+        return { key: clean.slice(0, colon).trim(), value: clean.slice(colon + 1).trim(), enabled };
+      }
+      const eq = clean.indexOf('=');
+      if (eq >= 0) {
+        return { key: clean.slice(0, eq).trim(), value: clean.slice(eq + 1).trim(), enabled };
+      }
+      return { key: clean, value: '', enabled };
+    });
+}
+
+function decodeFormPart(s: string): string {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, ' '));
+  } catch {
+    return s;
+  }
+}
+
+function parseUrlEncoded(text: string): KeyValueItem[] {
+  if (!text.trim()) return [];
+  return text.split('&').map((part) => {
+    const eq = part.indexOf('=');
+    if (eq < 0) return { key: decodeFormPart(part), value: '', enabled: true };
+    return {
+      key: decodeFormPart(part.slice(0, eq)),
+      value: decodeFormPart(part.slice(eq + 1)),
+      enabled: true,
+    };
+  });
+}
+
+function serializeUrlEncoded(items: KeyValueItem[]): string {
+  return items
+    .filter((item) => item.enabled && (item.key.length > 0 || item.value.length > 0))
+    .map((item) => `${encodeURIComponent(item.key)}=${encodeURIComponent(item.value)}`)
+    .join('&');
+}
+
 function KeyValueTable({
   items,
   keyPlaceholder,
   valuePlaceholder,
   onChange,
+  bulkEditable = false,
+  headerActions,
 }: {
   items: KeyValueItem[];
   keyPlaceholder: string;
   valuePlaceholder: string;
   onChange: (next: KeyValueItem[]) => void;
+  bulkEditable?: boolean;
+  headerActions?: ReactNode;
 }) {
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkText, setBulkText] = useState('');
+
   function updateRow(idx: number, patch: Partial<KeyValueItem>) {
     onChange(items.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
   }
 
+  function toggleBulk() {
+    if (!bulkMode) {
+      setBulkText(serializeBulkKv(items));
+      setBulkMode(true);
+    } else {
+      onChange(parseBulkKv(bulkText));
+      setBulkMode(false);
+    }
+  }
+
   return (
     <div className="rest-kv-wrap">
-      {items.length > 0 && (
-        <div className="settings-table-wrap">
-          <table className="settings-table rest-kv-table">
-            <thead>
-              <tr>
-                <th style={{ width: 34 }} />
-                <th>Key</th>
-                <th>Value</th>
-                <th style={{ width: 38 }} />
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((row, idx) => (
-                <tr key={idx}>
-                  <td className="settings-cell-center">
-                    <input
-                      type="checkbox"
-                      checked={row.enabled}
-                      onChange={(e) => updateRow(idx, { enabled: e.target.checked })}
-                      aria-label="Enable row"
-                    />
-                  </td>
-                  <td>
-                    <input
-                      type="text"
-                      value={row.key}
-                      placeholder={keyPlaceholder}
-                      onChange={(e) => updateRow(idx, { key: e.target.value })}
-                    />
-                  </td>
-                  <td>
-                    <input
-                      type="text"
-                      value={row.value}
-                      placeholder={valuePlaceholder}
-                      onChange={(e) => updateRow(idx, { value: e.target.value })}
-                    />
-                  </td>
-                  <td className="settings-cell-center">
-                    <button
-                      type="button"
-                      className="ui-button settings-danger ssh-icon-btn"
-                      onClick={() => onChange(items.filter((_, i) => i !== idx))}
-                      title="Remove row"
-                      aria-label="Remove row"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {(bulkEditable || headerActions) && (
+        <div className="rest-kv-bar">
+          <div className="rest-quick-chips">{headerActions}</div>
+          {bulkEditable && (
+            <button
+              type="button"
+              className="ui-button settings-secondary settings-compact-btn"
+              onClick={toggleBulk}
+            >
+              {bulkMode ? <List size={12} /> : <FileCode2 size={12} />}
+              {bulkMode ? 'Key-Value' : 'Bulk Edit'}
+            </button>
+          )}
         </div>
       )}
-      <div className="rest-kv-add">
-        <button
-          type="button"
-          className="ui-button settings-secondary ssh-icon-btn"
-          onClick={() => onChange([...items, { key: '', value: '', enabled: true }])}
-          title="Add row"
-          aria-label="Add row"
-        >
-          <Plus size={14} />
-        </button>
-      </div>
+
+      {bulkMode ? (
+        <textarea
+          className="rest-bulk-textarea"
+          value={bulkText}
+          onChange={(e) => {
+            setBulkText(e.target.value);
+            onChange(parseBulkKv(e.target.value));
+          }}
+          placeholder={`${keyPlaceholder}: ${valuePlaceholder}\n# disabled_key: value`}
+          spellCheck={false}
+        />
+      ) : (
+        <>
+          {items.length > 0 && (
+            <div className="settings-table-wrap">
+              <table className="settings-table rest-kv-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 34 }} />
+                    <th>Key</th>
+                    <th>Value</th>
+                    <th style={{ width: 38 }} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((row, idx) => (
+                    <tr key={idx}>
+                      <td className="settings-cell-center">
+                        <input
+                          type="checkbox"
+                          checked={row.enabled}
+                          onChange={(e) => updateRow(idx, { enabled: e.target.checked })}
+                          aria-label="Enable row"
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          value={row.key}
+                          placeholder={keyPlaceholder}
+                          onChange={(e) => updateRow(idx, { key: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          value={row.value}
+                          placeholder={valuePlaceholder}
+                          onChange={(e) => updateRow(idx, { value: e.target.value })}
+                        />
+                      </td>
+                      <td className="settings-cell-center">
+                        <button
+                          type="button"
+                          className="ui-button settings-danger ssh-icon-btn"
+                          onClick={() => onChange(items.filter((_, i) => i !== idx))}
+                          title="Remove row"
+                          aria-label="Remove row"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="rest-kv-add">
+            <button
+              type="button"
+              className="ui-button settings-secondary settings-compact-btn"
+              onClick={() => onChange([...items, { key: '', value: '', enabled: true }])}
+              title="Add row"
+              aria-label="Add row"
+            >
+              <Plus size={13} />
+              <span>Add row</span>
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -193,19 +311,56 @@ function SearchHighlightedView({ text, query }: { text: string; query: string })
 }
 
 export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: RestRequestEditorProps) {
+  const splitRef = useRef<HTMLDivElement>(null);
+  const savedShareRef = useRef(46);
+  const [reqShare, setReqShare] = useState(() => {
+    const v = Number(localStorage.getItem('agy-rest-split') ?? 46);
+    return clamp(Number.isFinite(v) ? Math.round(v) : 46, 18, 82);
+  });
+  useEffect(() => {
+    localStorage.setItem('agy-rest-split', String(reqShare));
+  }, [reqShare]);
+
   const [reqSection, setReqSection] = useState<'params' | 'auth' | 'headers' | 'body'>('params');
   const [resSection, setResSection] = useState<'body' | 'headers' | 'cookies'>('body');
-  const [prettyJson, setPrettyJson] = useState(true);
+  const [resViewMode, setResViewMode] = useState<'pretty' | 'raw' | 'preview'>('pretty');
+  const [urlEncodedRaw, setUrlEncodedRaw] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
   const [resSearchOpen, setResSearchOpen] = useState(false);
   const [resSearch, setResSearch] = useState('');
   const [copiedRes, setCopiedRes] = useState(false);
-  const [copiedCurl, setCopiedCurl] = useState(false);
   const [curlNotice, setCurlNotice] = useState('');
 
   const [curlModalOpen, setCurlModalOpen] = useState(false);
   const [curlText, setCurlText] = useState('');
   const [curlError, setCurlError] = useState('');
+
+  const [codeModalOpen, setCodeModalOpen] = useState(false);
+  const [codeLang, setCodeLang] = useState<CodeLanguage>('curl');
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const resMaximized = reqShare <= 20;
+  function toggleResMaximize() {
+    if (resMaximized) {
+      setReqShare(clamp(savedShareRef.current || 46, 22, 82));
+    } else {
+      savedShareRef.current = reqShare;
+      setReqShare(18);
+    }
+  }
+
+  function addPresetHeader(key: string, value: string) {
+    const exists = tab.headers.some((h) => h.key.trim().toLowerCase() === key.toLowerCase());
+    if (exists) {
+      onChange({
+        headers: tab.headers.map((h) =>
+          h.key.trim().toLowerCase() === key.toLowerCase() ? { ...h, value, enabled: true } : h,
+        ),
+      });
+    } else {
+      onChange({ headers: [...tab.headers, { key, value, enabled: true }] });
+    }
+  }
 
   function applyImportedCurl(raw: string) {
     const parsed = parseCurlCommand(raw);
@@ -258,7 +413,7 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
 
   function renderResponseBody(): { text: string; isFormattedJson: boolean } {
     if (!tab.response) return { text: '', isFormattedJson: false };
-    if (prettyJson && tab.response.isJson) {
+    if (resViewMode === 'pretty' && tab.response.isJson) {
       try {
         return { text: JSON.stringify(JSON.parse(tab.response.body), null, 2), isFormattedJson: true };
       } catch {
@@ -358,25 +513,22 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
         <button
           type="button"
           className="ui-button settings-secondary ssh-icon-btn"
-          onClick={() => {
-            void navigator.clipboard.writeText(buildCurlCommand(tab));
-            setCopiedCurl(true);
-            setTimeout(() => setCopiedCurl(false), 1200);
-          }}
-          title="Copy as cURL"
-          aria-label="Copy as cURL"
+          onClick={() => setCodeModalOpen(true)}
+          title="Generate code snippet"
+          aria-label="Generate code snippet"
         >
-          {copiedCurl ? <Check size={14} /> : <Code2 size={14} />}
+          <Code2 size={14} />
         </button>
 
         <button
           type="submit"
-          className="ui-button settings-secondary ssh-icon-btn"
+          className="ui-button work-primary rest-send-btn"
           disabled={tab.sending || !tab.url.trim()}
           title="Send request (Ctrl+Enter)"
           aria-label="Send request"
         >
-          <Send size={15} className={tab.sending ? 'ssh-spin' : ''} />
+          <Send size={14} className={tab.sending ? 'ssh-spin' : ''} />
+          <span>{tab.sending ? 'Sending…' : 'Send'}</span>
         </button>
 
         <button
@@ -390,17 +542,25 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
         </button>
       </form>
 
-      <div className="rest-split">
-        <section className="rest-pane">
+      <div ref={splitRef} className="rest-split" style={{ '--rest-req-share': `${reqShare}%` } as CSSProperties}>
+        <section id={`rest-req-${tab.tabId}`} className="rest-pane">
           <div className="ssh-subtabs">
             <div className="ssh-subtabs-list" role="tablist">
-              {(['params', 'auth', 'headers', 'body'] as const).map((sec) => {
+              {([
+                { id: 'params', label: 'Params', Icon: SlidersHorizontal },
+                { id: 'auth', label: 'Auth', Icon: KeyRound },
+                { id: 'headers', label: 'Headers', Icon: ListFilter },
+                { id: 'body', label: 'Body', Icon: FileJson },
+              ] as const).map(({ id: sec, label, Icon }) => {
                 const count =
                   sec === 'params'
                     ? tab.params.filter((p) => p.enabled && p.key.trim()).length
                     : sec === 'headers'
                       ? tab.headers.filter((h) => h.enabled && h.key.trim()).length
                       : 0;
+                const hasDot =
+                  (sec === 'auth' && tab.auth.type !== 'none') ||
+                  (sec === 'body' && tab.bodyType !== 'none' && tab.bodyContent.trim().length > 0);
                 return (
                   <div key={sec} className="ssh-subtab" data-active={reqSection === sec}>
                     <button
@@ -410,8 +570,10 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                       className="ssh-subtab-btn"
                       onClick={() => setReqSection(sec)}
                     >
-                      <span>{sec.charAt(0).toUpperCase() + sec.slice(1)}</span>
+                      <Icon size={13} aria-hidden="true" />
+                      <span>{label}</span>
                       {count > 0 && <small className="rest-badge-count">{count}</small>}
+                      {hasDot && <span className="rest-active-dot" aria-hidden="true" />}
                     </button>
                   </div>
                 );
@@ -421,12 +583,23 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
             {reqSection === 'body' && tab.bodyType === 'json' && (
               <button
                 type="button"
-                className="ui-button settings-secondary ssh-icon-btn"
+                className="ui-button settings-secondary settings-compact-btn"
                 onClick={formatRequestBodyJson}
-                title="Format JSON"
-                aria-label="Format JSON"
+                title="Beautify JSON"
+                aria-label="Beautify JSON"
               >
-                <Sparkles size={13} />
+                <Sparkles size={12} />
+                <span>Beautify</span>
+              </button>
+            )}
+            {reqSection === 'body' && tab.bodyType === 'urlencoded' && (
+              <button
+                type="button"
+                className="ui-button settings-secondary settings-compact-btn"
+                onClick={() => setUrlEncodedRaw((v) => !v)}
+              >
+                {urlEncodedRaw ? <List size={12} /> : <FileCode2 size={12} />}
+                <span>{urlEncodedRaw ? 'Key-Value' : 'Raw'}</span>
               </button>
             )}
           </div>
@@ -437,6 +610,7 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                 items={tab.params}
                 keyPlaceholder="param"
                 valuePlaceholder="value"
+                bulkEditable
                 onChange={handleParamsChange}
               />
             )}
@@ -446,6 +620,20 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                 items={tab.headers}
                 keyPlaceholder="Header-Name"
                 valuePlaceholder="value"
+                bulkEditable
+                headerActions={
+                  <>
+                    <button type="button" className="rest-quick-chip" onClick={() => addPresetHeader('Accept', 'application/json')}>
+                      + Accept: JSON
+                    </button>
+                    <button type="button" className="rest-quick-chip" onClick={() => addPresetHeader('Content-Type', 'application/json')}>
+                      + Content-Type: JSON
+                    </button>
+                    <button type="button" className="rest-quick-chip" onClick={() => addPresetHeader('Cache-Control', 'no-cache')}>
+                      + No-Cache
+                    </button>
+                  </>
+                }
                 onChange={(headers) => onChange({ headers })}
               />
             )}
@@ -474,6 +662,14 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                     <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
                   </span>
                 </label>
+
+                {tab.auth.type === 'none' && (
+                  <div className="rest-empty-state">
+                    <span className="rest-empty-icon"><KeyRound size={18} /></span>
+                    <strong>No authorization configured</strong>
+                    <small>Select Bearer Token, Basic Auth, or API Key above.</small>
+                  </div>
+                )}
 
                 {tab.auth.type === 'bearer' && (
                   <label className="ssh-field">
@@ -603,7 +799,22 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                     </label>
                   ))}
                 </div>
-                {tab.bodyType !== 'none' ? (
+                {tab.bodyType === 'none' ? (
+                  <div className="rest-empty-state">
+                    <span className="rest-empty-icon"><FileJson size={18} /></span>
+                    <strong>This request does not have a body</strong>
+                    <small>Choose JSON, RAW, or x-www-form-urlencoded above to send a payload.</small>
+                  </div>
+                ) : tab.bodyType === 'urlencoded' && !urlEncodedRaw ? (
+                  <div className="rest-pane-body">
+                    <KeyValueTable
+                      items={parseUrlEncoded(tab.bodyContent)}
+                      keyPlaceholder="field"
+                      valuePlaceholder="value"
+                      onChange={(rows) => onChange({ bodyContent: serializeUrlEncoded(rows) })}
+                    />
+                  </div>
+                ) : (
                   <textarea
                     className="rest-body-textarea"
                     value={tab.bodyContent}
@@ -617,30 +828,44 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                     }
                     spellCheck={false}
                   />
-                ) : (
-                  <div className="ssh-empty">This request does not have a body.</div>
                 )}
               </div>
             )}
           </div>
         </section>
 
+        <SidebarSplitter
+          axis="y"
+          className="rest-split-bar"
+          controls={`rest-req-${tab.tabId}`}
+          label="Resize request and response panes"
+          min={18}
+          max={82}
+          step={4}
+          value={reqShare}
+          scale={() => 100 / Math.max(1, (splitRef.current?.clientHeight ?? 0) - 7)}
+          onChange={setReqShare}
+        />
+
         <section className="rest-pane rest-response-pane">
           <div className="ssh-subtabs">
             <div className="ssh-subtabs-list" role="tablist">
               <div className="ssh-subtab" data-active={resSection === 'body'}>
                 <button type="button" role="tab" aria-selected={resSection === 'body'} className="ssh-subtab-btn" onClick={() => setResSection('body')}>
-                  Response Body
+                  <FileCode2 size={13} aria-hidden="true" />
+                  <span>Response Body</span>
                 </button>
               </div>
               <div className="ssh-subtab" data-active={resSection === 'headers'}>
                 <button type="button" role="tab" aria-selected={resSection === 'headers'} className="ssh-subtab-btn" onClick={() => setResSection('headers')}>
-                  Headers {tab.response ? `(${tab.response.headers.length})` : ''}
+                  <List size={13} aria-hidden="true" />
+                  <span>Headers {tab.response ? `(${tab.response.headers.length})` : ''}</span>
                 </button>
               </div>
               <div className="ssh-subtab" data-active={resSection === 'cookies'}>
                 <button type="button" role="tab" aria-selected={resSection === 'cookies'} className="ssh-subtab-btn" onClick={() => setResSection('cookies')}>
-                  Cookies {resCookies.length > 0 ? `(${resCookies.length})` : ''}
+                  <Cookie size={13} aria-hidden="true" />
+                  <span>Cookies {resCookies.length > 0 ? `(${resCookies.length})` : ''}</span>
                 </button>
               </div>
             </div>
@@ -651,47 +876,56 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                   <span className="settings-status" data-tone={statusTone}>
                     {tab.response.status} {tab.response.statusText}
                   </span>
-                  <span className="settings-status">{tab.response.durationMs} ms</span>
-                  <span className="settings-status">{formatBytes(tab.response.sizeBytes)}</span>
+                  <span className="settings-status rest-status-meta">
+                    <Clock size={11} aria-hidden="true" />
+                    {tab.response.durationMs} ms
+                  </span>
+                  <span className="settings-status rest-status-meta">
+                    <HardDrive size={11} aria-hidden="true" />
+                    {formatBytes(tab.response.sizeBytes)}
+                  </span>
                   {tab.response.truncated && <span className="settings-status" data-tone="warning">Truncated 5 MB</span>}
                   {resSection === 'body' && (
-                    <button
-                      type="button"
-                      className="ui-button settings-secondary ssh-icon-btn"
-                      aria-pressed={resSearchOpen}
-                      onClick={() => {
-                        setResSearchOpen((v) => !v);
-                        if (resSearchOpen) setResSearch('');
-                      }}
-                      title="Search response"
-                      aria-label="Search response"
-                    >
-                      <Search size={13} />
-                    </button>
+                    <div className="rest-res-modes" role="group" aria-label="Response view mode">
+                      <button type="button" aria-pressed={resViewMode === 'pretty'} onClick={() => setResViewMode('pretty')}>
+                        <Sparkles size={11} aria-hidden="true" />
+                        Pretty
+                      </button>
+                      <button type="button" aria-pressed={resViewMode === 'raw'} onClick={() => setResViewMode('raw')}>
+                        Raw
+                      </button>
+                      <button type="button" aria-pressed={resViewMode === 'preview'} onClick={() => setResViewMode('preview')}>
+                        <Eye size={11} aria-hidden="true" />
+                        Preview
+                      </button>
+                    </div>
                   )}
-                  {tab.response.isJson && resSection === 'body' && (
-                    <button
-                      type="button"
-                      className="ui-button settings-secondary ssh-icon-btn"
-                      aria-pressed={prettyJson}
-                      onClick={() => setPrettyJson((v) => !v)}
-                      title={prettyJson ? 'Raw' : 'Pretty JSON'}
-                      aria-label={prettyJson ? 'Raw' : 'Pretty JSON'}
-                    >
-                      <Sparkles size={13} />
-                    </button>
-                  )}
-                  {resSection === 'body' && (
-                    <button
-                      type="button"
-                      className="ui-button settings-secondary ssh-icon-btn"
-                      aria-pressed={wordWrap}
-                      onClick={() => setWordWrap((v) => !v)}
-                      title="Toggle word wrap"
-                      aria-label="Toggle word wrap"
-                    >
-                      <WrapText size={13} />
-                    </button>
+                  {resSection === 'body' && resViewMode !== 'preview' && (
+                    <>
+                      <button
+                        type="button"
+                        className="ui-button settings-secondary ssh-icon-btn"
+                        aria-pressed={resSearchOpen}
+                        onClick={() => {
+                          setResSearchOpen((v) => !v);
+                          if (resSearchOpen) setResSearch('');
+                        }}
+                        title="Search response"
+                        aria-label="Search response"
+                      >
+                        <Search size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="ui-button settings-secondary ssh-icon-btn"
+                        aria-pressed={wordWrap}
+                        onClick={() => setWordWrap((v) => !v)}
+                        title="Toggle word wrap"
+                        aria-label="Toggle word wrap"
+                      >
+                        <WrapText size={13} />
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -715,14 +949,32 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                   >
                     {copiedRes ? <Check size={13} /> : <Copy size={13} />}
                   </button>
+                  <button
+                    type="button"
+                    className="ui-button settings-secondary ssh-icon-btn"
+                    onClick={() => onChange({ response: null, error: '' })}
+                    title="Clear response"
+                    aria-label="Clear response"
+                  >
+                    <Eraser size={13} />
+                  </button>
                 </>
               )}
+              <button
+                type="button"
+                className="ui-button settings-secondary ssh-icon-btn"
+                onClick={toggleResMaximize}
+                title={resMaximized ? 'Restore pane size' : 'Maximize response pane'}
+                aria-label={resMaximized ? 'Restore pane size' : 'Maximize response pane'}
+              >
+                {resMaximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              </button>
             </div>
           </div>
 
           {tab.error && <p className="chat-error ssh-sftp-error" role="alert">{tab.error}</p>}
 
-          {resSearchOpen && resSection === 'body' && tab.response && (
+          {resSearchOpen && resSection === 'body' && resViewMode !== 'preview' && tab.response && (
             <div className="rest-res-search">
               <Search size={13} aria-hidden="true" />
               <input
@@ -746,19 +998,36 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
 
           <div className="rest-pane-body">
             {tab.sending ? (
-              <div className="ssh-empty">Sending request…</div>
+              <div className="rest-empty-state">
+                <span className="rest-empty-icon"><Send size={18} className="ssh-spin" /></span>
+                <strong>Sending request…</strong>
+                <small>Waiting for server response</small>
+              </div>
             ) : !tab.response ? (
-              <div className="ssh-empty">Enter a URL (or paste a cURL command) and click Send.</div>
+              <div className="rest-empty-state">
+                <span className="rest-empty-icon"><Send size={18} /></span>
+                <strong>Ready to send</strong>
+                <small>Enter a URL or paste a cURL command, then click Send (Ctrl+Enter).</small>
+              </div>
             ) : resSection === 'body' ? (
-              <pre className="rest-response-pre" data-wrap={wordWrap}>
-                {resSearch.trim() ? (
-                  <SearchHighlightedView text={renderedRes.text} query={resSearch.trim()} />
-                ) : renderedRes.isFormattedJson ? (
-                  <JsonHighlightedView text={renderedRes.text} />
-                ) : (
-                  renderedRes.text
-                )}
-              </pre>
+              resViewMode === 'preview' ? (
+                <iframe
+                  sandbox=""
+                  title="Response preview"
+                  className="rest-preview-frame"
+                  srcDoc={tab.response.body}
+                />
+              ) : (
+                <pre className="rest-response-pre" data-wrap={wordWrap}>
+                  {resSearch.trim() ? (
+                    <SearchHighlightedView text={renderedRes.text} query={resSearch.trim()} />
+                  ) : renderedRes.isFormattedJson ? (
+                    <JsonHighlightedView text={renderedRes.text} />
+                  ) : (
+                    renderedRes.text
+                  )}
+                </pre>
+              )
             ) : resSection === 'headers' ? (
               <div className="settings-table-wrap">
                 <table className="settings-table">
@@ -774,7 +1043,11 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                 </table>
               </div>
             ) : resCookies.length === 0 ? (
-              <div className="ssh-empty">No Set-Cookie headers in this response.</div>
+              <div className="rest-empty-state">
+                <span className="rest-empty-icon"><Cookie size={18} /></span>
+                <strong>No cookies returned</strong>
+                <small>This response did not include any Set-Cookie headers.</small>
+              </div>
             ) : (
               <div className="settings-table-wrap">
                 <table className="settings-table">
@@ -837,6 +1110,49 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                   aria-label="Import cURL"
                 >
                   <Check size={16} />
+                </button>
+              </footer>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {codeModalOpen && (
+        <div className="ssh-modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setCodeModalOpen(false); }}>
+          <div className="ssh-modal" role="dialog" aria-modal="true" aria-label="Generate code snippet">
+            <header className="ssh-modal-header">
+              <strong>Code Snippet</strong>
+              <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setCodeModalOpen(false)} aria-label="Close">
+                <X size={15} />
+              </button>
+            </header>
+            <div className="ssh-modal-body">
+              <div className="rest-env-chips">
+                {CODE_LANGUAGES.map((lang) => (
+                  <button
+                    key={lang}
+                    type="button"
+                    className="ssh-conn-btn"
+                    data-active={codeLang === lang}
+                    onClick={() => setCodeLang(lang)}
+                  >
+                    {CODE_LANGUAGE_LABELS[lang]}
+                  </button>
+                ))}
+              </div>
+              <pre className="rest-code-pre">{generateCodeSnippet(tab, codeLang)}</pre>
+              <footer className="ssh-modal-footer">
+                <button
+                  type="button"
+                  className="ui-button popup-btn popup-btn-confirm"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(generateCodeSnippet(tab, codeLang));
+                    setCopiedCode(true);
+                    setTimeout(() => setCopiedCode(false), 1200);
+                  }}
+                >
+                  {copiedCode ? <Check size={15} /> : <Copy size={15} />}
+                  <span>{copiedCode ? 'Copied' : 'Copy snippet'}</span>
                 </button>
               </footer>
             </div>

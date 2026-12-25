@@ -1090,9 +1090,27 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .rest-method-select[data-method="DELETE"] .settings-select { color: var(--danger); }
 .rest-url-input { flex: 1; min-width: 0; min-height: 32px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-family: var(--font-mono); font-size: 12.5px; }
 .rest-toast { white-space: nowrap; flex: none; }
-.rest-split { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(200px, 46%) minmax(200px, 1fr); }
+.rest-split { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(110px, var(--rest-req-share, 46%)) 7px minmax(110px, 1fr); }
+.rest-split-bar { background: var(--surface); }
 .rest-pane { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.rest-response-pane { border-top: 1px solid var(--border); }
+.rest-response-pane { border-top: 0; }
+.rest-send-btn { min-height: 32px; padding: 0 12px; gap: 6px; font-size: 12.5px; border-radius: 6px; flex: none; }
+.rest-active-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex: none; }
+.rest-kv-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.rest-quick-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.rest-quick-chip { min-height: 22px; padding: 1px 7px; font-size: 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; }
+.rest-quick-chip:hover { color: var(--text); border-color: var(--accent); background: var(--hover); }
+.rest-bulk-textarea { width: 100%; min-height: 110px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; resize: vertical; }
+.rest-res-modes { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg); }
+.rest-res-modes button { border: 0; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; padding: 3px 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
+.rest-res-modes button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.rest-preview-frame { width: 100%; height: 100%; min-height: 180px; border: 0; background: #fff; }
+.rest-empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 100%; min-height: 120px; padding: 20px; text-align: center; color: var(--muted); font-size: 12.5px; }
+.rest-empty-icon { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--border); color: var(--muted); margin-bottom: 2px; }
+.rest-empty-state strong { color: var(--text); font-size: 13px; font-weight: 600; }
+.rest-empty-state small { color: var(--muted); font-size: 11.5px; }
+.rest-code-pre { margin: 0; padding: 10px 12px; max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rest-status-meta { display: inline-flex; align-items: center; gap: 4px; }
 .rest-pane-body { flex: 1; min-height: 0; overflow: auto; }
 .rest-badge-count { color: var(--accent); font-weight: 700; }
 .rest-kv-wrap { padding: 8px 10px; display: grid; gap: 8px; }
