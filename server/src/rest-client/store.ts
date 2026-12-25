@@ -17,6 +17,7 @@ export type RestBodyType = 'none' | 'json' | 'raw' | 'urlencoded';
 
 export type RestCollectionDTO = {
   id: string;
+  parentId: string | null;
   name: string;
   colorToken: string;
   createdAt: number;
@@ -81,6 +82,7 @@ export type RestEnvironmentDTO = {
 
 type CollectionRow = {
   id: string;
+  parent_id: string | null;
   name: string;
   color_token: string;
   created_at: number;
@@ -132,6 +134,7 @@ function safeJson<T>(raw: string, fallback: T): T {
 function toCollectionDTO(row: CollectionRow): RestCollectionDTO {
   return {
     id: row.id,
+    parentId: row.parent_id ?? null,
     name: row.name,
     colorToken: row.color_token,
     createdAt: row.created_at,
@@ -212,12 +215,17 @@ export function listRestWorkspace(userId: string): {
   return { collections, requests, history, environments };
 }
 
-export function createRestCollection(userId: string, name: string, colorToken: string): RestCollectionDTO {
+export function createRestCollection(
+  userId: string,
+  name: string,
+  colorToken: string,
+  parentId: string | null = null,
+): RestCollectionDTO {
   const id = crypto.randomUUID();
   const now = Date.now();
   getDb()
-    .prepare('INSERT INTO rest_collections (id, user_id, name, color_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, userId, name, colorToken, now, now);
+    .prepare('INSERT INTO rest_collections (id, user_id, parent_id, name, color_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, userId, parentId || null, name, colorToken, now, now);
   const row = getDb().prepare('SELECT * FROM rest_collections WHERE id = ?').get(id) as CollectionRow;
   return toCollectionDTO(row);
 }
@@ -236,9 +244,42 @@ export function updateRestCollection(
   return toCollectionDTO(row);
 }
 
+function collectDescendantCollectionIds(userId: string, rootIds: string[]): string[] {
+  const rows = getDb()
+    .prepare('SELECT id, parent_id FROM rest_collections WHERE user_id = ?')
+    .all(userId) as Array<{ id: string; parent_id: string | null }>;
+  const existingIds = new Set(rows.map((r) => r.id));
+  const children = new Map<string, string[]>();
+  for (const row of rows) {
+    if (!row.parent_id) continue;
+    const list = children.get(row.parent_id) ?? [];
+    list.push(row.id);
+    children.set(row.parent_id, list);
+  }
+  const seen = new Set<string>();
+  const stack = rootIds.filter((id) => existingIds.has(id));
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    for (const childId of children.get(cur) ?? []) {
+      if (!seen.has(childId)) stack.push(childId);
+    }
+  }
+  return [...seen];
+}
+
 export function deleteRestCollection(userId: string, id: string): boolean {
-  const info = getDb().prepare('DELETE FROM rest_collections WHERE id = ? AND user_id = ?').run(id, userId);
-  return info.changes > 0;
+  const allIds = collectDescendantCollectionIds(userId, [id]);
+  if (allIds.length === 0) return false;
+  const db = getDb();
+  const delCol = db.prepare('DELETE FROM rest_collections WHERE id = ? AND user_id = ?');
+  db.transaction(() => {
+    for (const colId of allIds) {
+      delCol.run(colId, userId);
+    }
+  })();
+  return true;
 }
 
 export function createRestRequest(userId: string, input: RestRequestInput): RestRequestDTO {
@@ -374,17 +415,24 @@ export function clearRestHistory(userId: string): void {
   getDb().prepare('DELETE FROM rest_history WHERE user_id = ?').run(userId);
 }
 
+export type ImportedRestFolder = {
+  name: string;
+  requests: Array<Omit<RestRequestInput, 'collectionId'>>;
+  folders?: ImportedRestFolder[];
+};
+
 export function importRestCollection(
   userId: string,
   name: string,
   colorToken: string,
   requests: Array<Omit<RestRequestInput, 'collectionId'>>,
-): { collection: RestCollectionDTO; importedCount: number } {
+  folders: ImportedRestFolder[] = [],
+): { collection: RestCollectionDTO; importedCount: number; folderCount: number } {
   const db = getDb();
   const colId = crypto.randomUUID();
   const now = Date.now();
   const insertCol = db.prepare(
-    'INSERT INTO rest_collections (id, user_id, name, color_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    'INSERT INTO rest_collections (id, user_id, parent_id, name, color_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
   );
   const insertReq = db.prepare(
     `INSERT INTO rest_requests (
@@ -392,13 +440,19 @@ export function importRestCollection(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
-  db.transaction(() => {
-    insertCol.run(colId, userId, name, colorToken, now, now);
-    for (const req of requests) {
+  let importedCount = 0;
+  let folderCount = 0;
+
+  const insertFolderTree = (
+    parentId: string,
+    folderReqs: Array<Omit<RestRequestInput, 'collectionId'>>,
+    subFolders: ImportedRestFolder[],
+  ) => {
+    for (const req of folderReqs) {
       insertReq.run(
         crypto.randomUUID(),
         userId,
-        colId,
+        parentId,
         req.name,
         req.method,
         req.url,
@@ -410,11 +464,56 @@ export function importRestCollection(
         now,
         now,
       );
+      importedCount += 1;
     }
+    for (const sub of subFolders) {
+      const subId = crypto.randomUUID();
+      insertCol.run(subId, userId, parentId, sub.name, colorToken, now, now);
+      folderCount += 1;
+      insertFolderTree(subId, sub.requests, sub.folders ?? []);
+    }
+  };
+
+  db.transaction(() => {
+    insertCol.run(colId, userId, null, name, colorToken, now, now);
+    insertFolderTree(colId, requests, folders);
   })();
 
   const row = db.prepare('SELECT * FROM rest_collections WHERE id = ?').get(colId) as CollectionRow;
-  return { collection: toCollectionDTO(row), importedCount: requests.length };
+  return { collection: toCollectionDTO(row), importedCount, folderCount };
+}
+
+export function bulkDeleteRest(
+  userId: string,
+  opts: { collectionIds: string[]; requestIds: string[]; historyIds: string[] },
+): { deletedCollections: number; deletedRequests: number; deletedHistory: number } {
+  const db = getDb();
+  const expandedCols = collectDescendantCollectionIds(userId, opts.collectionIds);
+  let deletedCollections = 0;
+  let deletedRequests = 0;
+  let deletedHistory = 0;
+
+  const delReqById = db.prepare('DELETE FROM rest_requests WHERE id = ? AND user_id = ?');
+  const delReqByCol = db.prepare('DELETE FROM rest_requests WHERE collection_id = ? AND user_id = ?');
+  const delColById = db.prepare('DELETE FROM rest_collections WHERE id = ? AND user_id = ?');
+  const delHistById = db.prepare('DELETE FROM rest_history WHERE id = ? AND user_id = ?');
+
+  db.transaction(() => {
+    for (const colId of expandedCols) {
+      deletedRequests += delReqByCol.run(colId, userId).changes;
+    }
+    for (const reqId of opts.requestIds) {
+      deletedRequests += delReqById.run(reqId, userId).changes;
+    }
+    for (const colId of expandedCols) {
+      deletedCollections += delColById.run(colId, userId).changes;
+    }
+    for (const histId of opts.historyIds) {
+      deletedHistory += delHistById.run(histId, userId).changes;
+    }
+  })();
+
+  return { deletedCollections, deletedRequests, deletedHistory };
 }
 
 export function createRestEnvironment(

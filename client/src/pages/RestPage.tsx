@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   Check,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -87,6 +88,11 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   const [sidebarMode, setSidebarMode] = useState<'collections' | 'history'>('collections');
   const [filterText, setFilterText] = useState('');
   const [collapsedCols, setCollapsedCols] = useState<Record<string, boolean>>({});
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedColIds, setSelectedColIds] = useState<Set<string>>(() => new Set());
+  const [selectedReqIds, setSelectedReqIds] = useState<Set<string>>(() => new Set());
+  const [selectedHistIds, setSelectedHistIds] = useState<Set<string>>(() => new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   const [tabs, setTabs] = useState<RestOpenTab[]>(() => [makeBlankTab()]);
   const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].tabId);
@@ -322,13 +328,16 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     await loadWorkspace();
   }
 
-  async function createCollection() {
-    const name = window.prompt('Collection name:');
+  async function createCollection(parentId: string | null = null) {
+    const name = window.prompt(parentId ? 'Subfolder name:' : 'Collection name:');
     if (!name?.trim()) return;
     await api('/api/rest/collections', {
       method: 'POST',
-      body: JSON.stringify({ name: name.trim(), colorToken: 'c7' }),
+      body: JSON.stringify({ name: name.trim(), colorToken: 'c7', parentId }),
     });
+    if (parentId) {
+      setCollapsedCols((prev) => ({ ...prev, [parentId]: false }));
+    }
     await loadWorkspace();
   }
 
@@ -404,6 +413,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
             name: parsed.name,
             colorToken: 'c7',
             requests: parsed.requests,
+            folders: parsed.folders,
           }),
         });
         if (parsed.variables.length > 0) {
@@ -425,8 +435,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   }
 
   function handleExportCollection(col: RestCollection) {
-    const colReqs = requests.filter((r) => r.collectionId === col.id);
-    const json = exportPostmanCollection(col, colReqs);
+    const json = exportPostmanCollection(col, requests, collections);
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -482,7 +491,280 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   const filteredHistory = history.filter(
     (h) => !term || h.url.toLowerCase().includes(term) || h.method.toLowerCase().includes(term),
   );
-  const uncategorized = filteredRequests.filter((r) => !r.collectionId || !collections.some((c) => c.id === r.collectionId));
+
+  const colIdSet = new Set(collections.map((c) => c.id));
+  const childrenByParent = new Map<string, RestCollection[]>();
+  for (const col of collections) {
+    const pid = col.parentId && colIdSet.has(col.parentId) ? col.parentId : '';
+    const list = childrenByParent.get(pid) ?? [];
+    list.push(col);
+    childrenByParent.set(pid, list);
+  }
+
+  function getDescendantCollectionIds(rootId: string): string[] {
+    const out: string[] = [];
+    const stack = [rootId];
+    const seen = new Set<string>();
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      out.push(cur);
+      for (const child of childrenByParent.get(cur) ?? []) {
+        stack.push(child.id);
+      }
+    }
+    return out;
+  }
+
+  function collectionMatchesFilter(col: RestCollection): boolean {
+    if (!term) return true;
+    if (col.name.toLowerCase().includes(term)) return true;
+    if (filteredRequests.some((r) => r.collectionId === col.id)) return true;
+    return (childrenByParent.get(col.id) ?? []).some((child) => collectionMatchesFilter(child));
+  }
+
+  const rootCollections = (childrenByParent.get('') ?? []).filter(collectionMatchesFilter);
+  const uncategorized = filteredRequests.filter((r) => !r.collectionId || !colIdSet.has(r.collectionId));
+
+  const flatCollectionOptions: Array<{ id: string; label: string }> = [];
+  const collectOptions = (parentId: string, prefix: string) => {
+    for (const col of childrenByParent.get(parentId) ?? []) {
+      const label = prefix ? `${prefix} / ${col.name}` : col.name;
+      flatCollectionOptions.push({ id: col.id, label });
+      collectOptions(col.id, label);
+    }
+  };
+  collectOptions('', '');
+
+  function clearSelection() {
+    setSelectedColIds(new Set());
+    setSelectedReqIds(new Set());
+    setSelectedHistIds(new Set());
+  }
+
+  function toggleCollectionSelected(colId: string) {
+    const descCols = getDescendantCollectionIds(colId);
+    const descColSet = new Set(descCols);
+    const descReqIds = requests.filter((r) => r.collectionId && descColSet.has(r.collectionId)).map((r) => r.id);
+    const nextChecked = !selectedColIds.has(colId);
+    setSelectedColIds((prev) => {
+      const next = new Set(prev);
+      for (const id of descCols) {
+        if (nextChecked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+    setSelectedReqIds((prev) => {
+      const next = new Set(prev);
+      for (const id of descReqIds) {
+        if (nextChecked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  function toggleRequestSelected(reqId: string) {
+    setSelectedReqIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(reqId)) next.delete(reqId);
+      else next.add(reqId);
+      return next;
+    });
+  }
+
+  function toggleHistorySelected(histId: string) {
+    setSelectedHistIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(histId)) next.delete(histId);
+      else next.add(histId);
+      return next;
+    });
+  }
+
+  const visibleColIds = collections.filter(collectionMatchesFilter).map((c) => c.id);
+  const visibleReqIds = filteredRequests.map((r) => r.id);
+  const visibleHistIds = filteredHistory.map((h) => h.id);
+
+  const totalSelectable =
+    sidebarMode === 'collections'
+      ? visibleColIds.length + visibleReqIds.length
+      : visibleHistIds.length;
+  const selectedCount =
+    sidebarMode === 'collections'
+      ? selectedColIds.size + selectedReqIds.size
+      : selectedHistIds.size;
+  const allSelected =
+    totalSelectable > 0 &&
+    (sidebarMode === 'collections'
+      ? visibleColIds.every((id) => selectedColIds.has(id)) && visibleReqIds.every((id) => selectedReqIds.has(id))
+      : visibleHistIds.every((id) => selectedHistIds.has(id)));
+
+  function toggleSelectAll() {
+    if (sidebarMode === 'collections') {
+      if (allSelected) {
+        setSelectedColIds(new Set());
+        setSelectedReqIds(new Set());
+      } else {
+        setSelectedColIds(new Set(visibleColIds));
+        setSelectedReqIds(new Set(visibleReqIds));
+      }
+    } else {
+      if (allSelected) {
+        setSelectedHistIds(new Set());
+      } else {
+        setSelectedHistIds(new Set(visibleHistIds));
+      }
+    }
+  }
+
+  async function handleBulkDelete() {
+    if (bulkDeleting || selectedCount === 0) return;
+    const msg =
+      sidebarMode === 'collections'
+        ? `Delete ${selectedColIds.size} folder(s) and ${selectedReqIds.size} request(s)?`
+        : `Delete ${selectedHistIds.size} history item(s)?`;
+    if (!window.confirm(msg)) return;
+    setBulkDeleting(true);
+    try {
+      await api('/api/rest/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify(
+          sidebarMode === 'collections'
+            ? { collectionIds: [...selectedColIds], requestIds: [...selectedReqIds], historyIds: [] }
+            : { collectionIds: [], requestIds: [], historyIds: [...selectedHistIds] },
+        ),
+      });
+      clearSelection();
+      setSelectMode(false);
+      await loadWorkspace();
+    } finally {
+      setBulkDeleting(false);
+    }
+  }
+
+  function renderRequestRow(r: RestRequest) {
+    const checked = selectedReqIds.has(r.id);
+    return (
+      <div key={r.id} className="rest-req-row" data-active={!selectMode && activeTab?.savedId === r.id}>
+        {selectMode && (
+          <input
+            type="checkbox"
+            className="rest-check"
+            checked={checked}
+            onChange={() => toggleRequestSelected(r.id)}
+            aria-label={`Select ${r.name}`}
+          />
+        )}
+        <button
+          type="button"
+          className="rest-req-btn"
+          onClick={() => (selectMode ? toggleRequestSelected(r.id) : openSavedRequest(r))}
+          title={r.url}
+        >
+          <span className="rest-method-pill" data-method={r.method}>{r.method}</span>
+          <span className="rest-req-name">{r.name}</span>
+        </button>
+        {!selectMode && (
+          <>
+            <button type="button" className="ssh-subtab-close" onClick={() => void renameRequest(r)} title="Rename">
+              <Pencil size={11} />
+            </button>
+            <button type="button" className="ssh-subtab-close" onClick={() => void duplicateRequest(r)} title="Duplicate">
+              <Copy size={11} />
+            </button>
+            <button type="button" className="ssh-subtab-close" onClick={() => void deleteRequest(r)} title="Delete">
+              <Trash2 size={11} />
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  function renderCollectionNode(col: RestCollection) {
+    const childCols = (childrenByParent.get(col.id) ?? []).filter(collectionMatchesFilter);
+    const directReqs = term
+      ? (col.name.toLowerCase().includes(term)
+          ? requests.filter((r) => r.collectionId === col.id)
+          : filteredRequests.filter((r) => r.collectionId === col.id))
+      : requests.filter((r) => r.collectionId === col.id);
+    const collapsed = Boolean(collapsedCols[col.id]);
+    const checked = selectedColIds.has(col.id);
+
+    return (
+      <div key={col.id} className="rest-col-group">
+        <div className="rest-col-header">
+          {selectMode && (
+            <input
+              type="checkbox"
+              className="rest-check"
+              checked={checked}
+              onChange={() => toggleCollectionSelected(col.id)}
+              aria-label={`Select folder ${col.name}`}
+            />
+          )}
+          <button
+            type="button"
+            className="rest-col-toggle"
+            onClick={() => setCollapsedCols((prev) => ({ ...prev, [col.id]: !collapsed }))}
+          >
+            {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+            <Folder size={13} />
+            <span>{col.name}</span>
+          </button>
+          {!selectMode && (
+            <>
+              <button
+                type="button"
+                className="ssh-subtab-close"
+                onClick={() => void createCollection(col.id)}
+                title="New subfolder"
+                aria-label={`New subfolder in ${col.name}`}
+              >
+                <FolderPlus size={11} />
+              </button>
+              <button
+                type="button"
+                className="ssh-subtab-close"
+                onClick={() => handleExportCollection(col)}
+                title="Export Postman JSON"
+                aria-label={`Export ${col.name}`}
+              >
+                <Download size={11} />
+              </button>
+              <button
+                type="button"
+                className="ssh-subtab-close"
+                onClick={() => void renameCollection(col)}
+                title="Rename folder"
+                aria-label={`Rename ${col.name}`}
+              >
+                <Pencil size={11} />
+              </button>
+              <button
+                type="button"
+                className="ssh-subtab-close"
+                onClick={() => void deleteCollection(col)}
+                title="Delete folder"
+                aria-label={`Delete ${col.name}`}
+              >
+                <Trash2 size={11} />
+              </button>
+            </>
+          )}
+        </div>
+        {!collapsed && (childCols.length > 0 || directReqs.length > 0) && (
+          <div className="rest-col-items">
+            {childCols.map((sub) => renderCollectionNode(sub))}
+            {directReqs.map((r) => renderRequestRow(r))}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="ssh-app">
@@ -563,7 +845,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
               type="button"
               className="ssh-conn-btn"
               data-active={sidebarMode === 'collections'}
-              onClick={() => setSidebarMode('collections')}
+              onClick={() => { setSidebarMode('collections'); clearSelection(); }}
             >
               <Folder size={13} /> Collections
             </button>
@@ -571,7 +853,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
               type="button"
               className="ssh-conn-btn"
               data-active={sidebarMode === 'history'}
-              onClick={() => setSidebarMode('history')}
+              onClick={() => { setSidebarMode('history'); clearSelection(); }}
             >
               <Clock size={13} /> History
             </button>
@@ -584,6 +866,19 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
             />
+            <button
+              type="button"
+              className="ui-button settings-secondary ssh-icon-btn"
+              aria-pressed={selectMode}
+              onClick={() => {
+                setSelectMode((v) => !v);
+                clearSelection();
+              }}
+              title={selectMode ? 'Exit selection' : 'Select multiple to delete'}
+              aria-label={selectMode ? 'Exit selection' : 'Select multiple to delete'}
+            >
+              <CheckSquare size={14} />
+            </button>
             {sidebarMode === 'collections' ? (
               <>
                 <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => { setImportError(''); setImportJson(''); setImportOpen(true); }} title="Import Postman JSON" aria-label="Import Postman JSON">
@@ -597,115 +892,73 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                 </button>
               </>
             ) : (
-              <button type="button" className="ui-button settings-danger ssh-icon-btn" onClick={() => void clearAllHistory()} title="Clear history" aria-label="Clear history">
+              <button type="button" className="ui-button settings-danger ssh-icon-btn" onClick={() => void clearAllHistory()} title="Clear all history" aria-label="Clear all history">
                 <Trash2 size={14} />
               </button>
             )}
           </div>
 
+          {selectMode && (
+            <div className="rest-bulk-bar">
+              <label className="rest-select-all">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={toggleSelectAll}
+                />
+                <span>All ({selectedCount}/{totalSelectable})</span>
+              </label>
+              <button
+                type="button"
+                className="ui-button settings-danger settings-compact-btn"
+                disabled={selectedCount === 0 || bulkDeleting}
+                onClick={() => void handleBulkDelete()}
+              >
+                <Trash2 size={12} />
+                <span>Delete ({selectedCount})</span>
+              </button>
+            </div>
+          )}
+
           <div className="rest-sidebar-list">
             {sidebarMode === 'collections' ? (
               <>
-                {collections.map((col) => {
-                  const colReqs = filteredRequests.filter((r) => r.collectionId === col.id);
-                  const collapsed = Boolean(collapsedCols[col.id]);
-                  return (
-                    <div key={col.id} className="rest-col-group">
-                      <div className="rest-col-header">
-                        <button
-                          type="button"
-                          className="rest-col-toggle"
-                          onClick={() => setCollapsedCols((prev) => ({ ...prev, [col.id]: !collapsed }))}
-                        >
-                          {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                          <Folder size={13} />
-                          <span>{col.name}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="ssh-subtab-close"
-                          onClick={() => handleExportCollection(col)}
-                          title="Export Postman JSON"
-                          aria-label={`Export ${col.name}`}
-                        >
-                          <Download size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="ssh-subtab-close"
-                          onClick={() => void renameCollection(col)}
-                          title="Rename collection"
-                          aria-label={`Rename ${col.name}`}
-                        >
-                          <Pencil size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="ssh-subtab-close"
-                          onClick={() => void deleteCollection(col)}
-                          title="Delete collection"
-                          aria-label={`Delete ${col.name}`}
-                        >
-                          <Trash2 size={11} />
-                        </button>
-                      </div>
-                      {!collapsed && (
-                        <div className="rest-col-items">
-                          {colReqs.map((r) => (
-                            <div key={r.id} className="rest-req-row" data-active={activeTab?.savedId === r.id}>
-                              <button type="button" className="rest-req-btn" onClick={() => openSavedRequest(r)} title={r.url}>
-                                <span className="rest-method-pill" data-method={r.method}>{r.method}</span>
-                                <span className="rest-req-name">{r.name}</span>
-                              </button>
-                              <button type="button" className="ssh-subtab-close" onClick={() => void renameRequest(r)} title="Rename">
-                                <Pencil size={11} />
-                              </button>
-                              <button type="button" className="ssh-subtab-close" onClick={() => void duplicateRequest(r)} title="Duplicate">
-                                <Copy size={11} />
-                              </button>
-                              <button type="button" className="ssh-subtab-close" onClick={() => void deleteRequest(r)} title="Delete">
-                                <Trash2 size={11} />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {uncategorized.map((r) => (
-                  <div key={r.id} className="rest-req-row" data-active={activeTab?.savedId === r.id}>
-                    <button type="button" className="rest-req-btn" onClick={() => openSavedRequest(r)} title={r.url}>
-                      <span className="rest-method-pill" data-method={r.method}>{r.method}</span>
-                      <span className="rest-req-name">{r.name}</span>
-                    </button>
-                    <button type="button" className="ssh-subtab-close" onClick={() => void renameRequest(r)} title="Rename">
-                      <Pencil size={11} />
-                    </button>
-                    <button type="button" className="ssh-subtab-close" onClick={() => void duplicateRequest(r)} title="Duplicate">
-                      <Copy size={11} />
-                    </button>
-                    <button type="button" className="ssh-subtab-close" onClick={() => void deleteRequest(r)} title="Delete">
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                ))}
-
-                {collections.length === 0 && filteredRequests.length === 0 && (
+                {rootCollections.map((col) => renderCollectionNode(col))}
+                {uncategorized.map((r) => renderRequestRow(r))}
+                {rootCollections.length === 0 && uncategorized.length === 0 && (
                   <p className="db-sidebar-empty">No saved requests yet.</p>
                 )}
               </>
             ) : filteredHistory.length === 0 ? (
               <p className="db-sidebar-empty">No history yet.</p>
             ) : (
-              filteredHistory.map((h) => (
-                <button key={h.id} type="button" className="rest-hist-item" onClick={() => openHistoryItem(h)} title={h.url}>
-                  <span className="rest-method-pill" data-method={h.method}>{h.method}</span>
-                  <span className="rest-req-name">{h.url}</span>
-                  {h.status != null && <small>{h.status}</small>}
-                </button>
-              ))
+              filteredHistory.map((h) => {
+                const checked = selectedHistIds.has(h.id);
+                return (
+                  <button
+                    key={h.id}
+                    type="button"
+                    className="rest-hist-item"
+                    data-selected={selectMode && checked ? 'true' : undefined}
+                    onClick={() => (selectMode ? toggleHistorySelected(h.id) : openHistoryItem(h))}
+                    title={h.url}
+                  >
+                    {selectMode && (
+                      <input
+                        type="checkbox"
+                        className="rest-check"
+                        checked={checked}
+                        readOnly
+                        tabIndex={-1}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="rest-method-pill" data-method={h.method}>{h.method}</span>
+                    <span className="rest-req-name">{h.url}</span>
+                    {h.status != null && <small>{h.status}</small>}
+                  </button>
+                );
+              })
             )}
           </div>
         </aside>
@@ -760,8 +1013,8 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                 <span className="settings-select-wrap">
                   <select className="settings-select" value={saveColId} onChange={(e) => setSaveColId(e.target.value)}>
                     <option value="">Uncategorized</option>
-                    {collections.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
+                    {flatCollectionOptions.map((c) => (
+                      <option key={c.id} value={c.id}>{c.label}</option>
                     ))}
                   </select>
                   <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />

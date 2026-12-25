@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth } from '../auth/session.js';
 import {
   addRestHistory,
+  bulkDeleteRest,
   clearRestHistory,
   createRestCollection,
   createRestEnvironment,
@@ -16,6 +17,7 @@ import {
   updateRestCollection,
   updateRestEnvironment,
   updateRestRequest,
+  type ImportedRestFolder,
 } from './store.js';
 
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
@@ -77,10 +79,13 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
       .object({
         name: z.string().trim().min(1, 'Collection name is required').max(120),
         colorToken: z.enum(['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']).default('c7'),
+        parentId: z.string().max(64).nullable().optional().default(null),
       })
       .safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid collection' });
-    return { collection: createRestCollection(req.authUser!.id, parsed.data.name, parsed.data.colorToken) };
+    return {
+      collection: createRestCollection(req.authUser!.id, parsed.data.name, parsed.data.colorToken, parsed.data.parentId),
+    };
   });
 
   app.put('/api/rest/collections/:id', { preHandler: requireAuth }, async (req, reply) => {
@@ -143,6 +148,19 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     return { ok: true };
   });
 
+  app.post('/api/rest/bulk-delete', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const parsed = z
+      .object({
+        collectionIds: z.array(z.string().max(64)).max(500).default([]),
+        requestIds: z.array(z.string().max(64)).max(1000).default([]),
+        historyIds: z.array(z.string().max(64)).max(500).default([]),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid bulk delete payload' });
+    return bulkDeleteRest(req.authUser!.id, parsed.data);
+  });
+
   app.post('/api/rest/collections/import', {
     preHandler: requireAuth,
     bodyLimit: 10 * 1024 * 1024,
@@ -158,17 +176,31 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
       bodyType: z.enum(['none', 'json', 'raw', 'urlencoded']).default('none'),
       bodyContent: z.string().max(2_000_000).default(''),
     });
+    const ImportFolderSchema: z.ZodType<ImportedRestFolder> = z.lazy(() =>
+      z.object({
+        name: z.string().trim().min(1).max(120),
+        requests: z.array(ImportRequestItemSchema).max(500).default([]),
+        folders: z.array(ImportFolderSchema).max(200).optional().default([]),
+      }),
+    );
     const parsed = z
       .object({
         name: z.string().trim().min(1, 'Collection name is required').max(120),
         colorToken: z.enum(['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']).default('c7'),
         requests: z.array(ImportRequestItemSchema).max(500).default([]),
+        folders: z.array(ImportFolderSchema).max(200).default([]),
       })
       .safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid import payload' });
     }
-    return importRestCollection(req.authUser!.id, parsed.data.name, parsed.data.colorToken, parsed.data.requests);
+    return importRestCollection(
+      req.authUser!.id,
+      parsed.data.name,
+      parsed.data.colorToken,
+      parsed.data.requests,
+      parsed.data.folders,
+    );
   });
 
   app.post('/api/rest/environments', { preHandler: requireAuth }, async (req, reply) => {

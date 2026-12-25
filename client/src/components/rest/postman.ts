@@ -21,11 +21,18 @@ export type ImportedRestRequest = {
   bodyContent: string;
 };
 
+export type ImportedRestFolder = {
+  name: string;
+  requests: ImportedRestRequest[];
+  folders: ImportedRestFolder[];
+};
+
 export type PostmanImportResult =
   | {
       kind: 'collection';
       name: string;
       requests: ImportedRestRequest[];
+      folders: ImportedRestFolder[];
       variables: KeyValueItem[];
     }
   | {
@@ -218,9 +225,15 @@ export function parsePostmanJson(rawText: string): PostmanImportResult {
   const info = obj.info && typeof obj.info === 'object' ? (obj.info as Record<string, unknown>) : {};
   const colName = typeof info.name === 'string' && info.name.trim() ? info.name.trim() : 'Imported Collection';
   const rootAuth = parsePostmanAuth(obj.auth) ?? { type: 'none' };
-  const requests: ImportedRestRequest[] = [];
+  const rootRequests: ImportedRestRequest[] = [];
+  const rootFolders: ImportedRestFolder[] = [];
 
-  const visit = (items: unknown[], prefix: string, inheritedAuth: RestAuthConfig) => {
+  const visit = (
+    items: unknown[],
+    targetRequests: ImportedRestRequest[],
+    targetFolders: ImportedRestFolder[],
+    inheritedAuth: RestAuthConfig,
+  ) => {
     for (const rawItem of items) {
       if (!rawItem || typeof rawItem !== 'object') continue;
       const item = rawItem as Record<string, unknown>;
@@ -228,7 +241,13 @@ export function parsePostmanJson(rawText: string): PostmanImportResult {
       const itemAuth = parsePostmanAuth(item.auth) ?? inheritedAuth;
 
       if (Array.isArray(item.item)) {
-        visit(item.item, prefix ? `${prefix} / ${itemName}` : itemName, itemAuth);
+        const subFolder: ImportedRestFolder = {
+          name: itemName.slice(0, 118),
+          requests: [],
+          folders: [],
+        };
+        targetFolders.push(subFolder);
+        visit(item.item, subFolder.requests, subFolder.folders, itemAuth);
         continue;
       }
 
@@ -250,8 +269,8 @@ export function parsePostmanJson(rawText: string): PostmanImportResult {
       const reqAuth = parsePostmanAuth(req.auth) ?? itemAuth;
       const { bodyType, bodyContent } = parsePostmanBody(req.body, headers);
 
-      requests.push({
-        name: (prefix ? `${prefix} / ${itemName}` : itemName).slice(0, 155),
+      targetRequests.push({
+        name: itemName.slice(0, 155),
         method,
         url,
         params,
@@ -263,78 +282,99 @@ export function parsePostmanJson(rawText: string): PostmanImportResult {
     }
   };
 
-  visit(obj.item, '', rootAuth);
+  visit(obj.item, rootRequests, rootFolders, rootAuth);
 
   return {
     kind: 'collection',
     name: colName.slice(0, 118),
-    requests,
+    requests: rootRequests,
+    folders: rootFolders,
     variables: parseVariablesArray(obj.variable),
   };
 }
 
-export function exportPostmanCollection(collection: RestCollection, requests: RestRequest[]): string {
+function serializePostmanRequest(r: RestRequest) {
+  return {
+    name: r.name,
+    request: {
+      method: r.method,
+      header: r.headers.map((h) => ({ key: h.key, value: h.value, disabled: !h.enabled })),
+      url: {
+        raw: applyParamsToUrl(r.url, r.params),
+        query: r.params.map((p) => ({ key: p.key, value: p.value, disabled: !p.enabled })),
+      },
+      ...(r.auth.type === 'bearer'
+        ? { auth: { type: 'bearer', bearer: [{ key: 'token', value: r.auth.token, type: 'string' }] } }
+        : r.auth.type === 'basic'
+          ? {
+              auth: {
+                type: 'basic',
+                basic: [
+                  { key: 'username', value: r.auth.username, type: 'string' },
+                  { key: 'password', value: r.auth.password, type: 'string' },
+                ],
+              },
+            }
+          : r.auth.type === 'apikey'
+            ? {
+                auth: {
+                  type: 'apikey',
+                  apikey: [
+                    { key: 'key', value: r.auth.key, type: 'string' },
+                    { key: 'value', value: r.auth.value, type: 'string' },
+                    { key: 'in', value: r.auth.addTo, type: 'string' },
+                  ],
+                },
+              }
+            : {}),
+      ...(r.bodyType === 'json'
+        ? { body: { mode: 'raw', raw: r.bodyContent, options: { raw: { language: 'json' } } } }
+        : r.bodyType === 'raw'
+          ? { body: { mode: 'raw', raw: r.bodyContent } }
+          : r.bodyType === 'urlencoded'
+            ? {
+                body: {
+                  mode: 'urlencoded',
+                  urlencoded: r.bodyContent
+                    .split('&')
+                    .filter(Boolean)
+                    .map((pair) => {
+                      const eq = pair.indexOf('=');
+                      return {
+                        key: decodeURIComponent(eq >= 0 ? pair.slice(0, eq) : pair),
+                        value: decodeURIComponent(eq >= 0 ? pair.slice(eq + 1) : ''),
+                      };
+                    }),
+                },
+              }
+            : {}),
+    },
+  };
+}
+
+export function exportPostmanCollection(
+  collection: RestCollection,
+  requests: RestRequest[],
+  allCollections: RestCollection[] = [],
+): string {
+  const buildFolderItems = (parentId: string): unknown[] => {
+    const childCols = allCollections.filter((c) => c.parentId === parentId);
+    const childReqs = requests.filter((r) => r.collectionId === parentId);
+    return [
+      ...childCols.map((sub) => ({
+        name: sub.name,
+        item: buildFolderItems(sub.id),
+      })),
+      ...childReqs.map(serializePostmanRequest),
+    ];
+  };
+
   const payload = {
     info: {
       name: collection.name,
       schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
     },
-    item: requests.map((r) => ({
-      name: r.name,
-      request: {
-        method: r.method,
-        header: r.headers.map((h) => ({ key: h.key, value: h.value, disabled: !h.enabled })),
-        url: {
-          raw: applyParamsToUrl(r.url, r.params),
-          query: r.params.map((p) => ({ key: p.key, value: p.value, disabled: !p.enabled })),
-        },
-        ...(r.auth.type === 'bearer'
-          ? { auth: { type: 'bearer', bearer: [{ key: 'token', value: r.auth.token, type: 'string' }] } }
-          : r.auth.type === 'basic'
-            ? {
-                auth: {
-                  type: 'basic',
-                  basic: [
-                    { key: 'username', value: r.auth.username, type: 'string' },
-                    { key: 'password', value: r.auth.password, type: 'string' },
-                  ],
-                },
-              }
-            : r.auth.type === 'apikey'
-              ? {
-                  auth: {
-                    type: 'apikey',
-                    apikey: [
-                      { key: 'key', value: r.auth.key, type: 'string' },
-                      { key: 'value', value: r.auth.value, type: 'string' },
-                      { key: 'in', value: r.auth.addTo, type: 'string' },
-                    ],
-                  },
-                }
-              : {}),
-        ...(r.bodyType === 'json'
-          ? { body: { mode: 'raw', raw: r.bodyContent, options: { raw: { language: 'json' } } } }
-          : r.bodyType === 'raw'
-            ? { body: { mode: 'raw', raw: r.bodyContent } }
-            : r.bodyType === 'urlencoded'
-              ? {
-                  body: {
-                    mode: 'urlencoded',
-                    urlencoded: r.bodyContent
-                      .split('&')
-                      .filter(Boolean)
-                      .map((pair) => {
-                        const eq = pair.indexOf('=');
-                        return {
-                          key: decodeURIComponent(eq >= 0 ? pair.slice(0, eq) : pair),
-                          value: decodeURIComponent(eq >= 0 ? pair.slice(eq + 1) : ''),
-                        };
-                      }),
-                  },
-                }
-              : {}),
-      },
-    })),
+    item: buildFolderItems(collection.id),
   };
   return JSON.stringify(payload, null, 2);
 }

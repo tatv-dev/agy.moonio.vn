@@ -16,6 +16,7 @@ export type RestBodyType = 'none' | 'json' | 'raw' | 'urlencoded';
 
 export type RestCollection = {
   id: string;
+  parentId?: string | null;
   name: string;
   colorToken: string;
   createdAt: number;

@@ -255,6 +255,7 @@ function runMigrations(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS rest_collections (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
+      parent_id TEXT,
       name TEXT NOT NULL,
       color_token TEXT NOT NULL DEFAULT 'c7',
       created_at INTEGER NOT NULL,
@@ -394,6 +395,11 @@ function runMigrations(db: Database.Database): void {
   }
   if (!userCols.some((c) => c.name === 'default_model_json')) {
     db.exec('ALTER TABLE users ADD COLUMN default_model_json TEXT');
+  }
+
+  const restColCols = db.prepare('PRAGMA table_info(rest_collections)').all() as Array<{ name: string }>;
+  if (!restColCols.some((c) => c.name === 'parent_id')) {
+    db.exec('ALTER TABLE rest_collections ADD COLUMN parent_id TEXT');
   }
 }
 
