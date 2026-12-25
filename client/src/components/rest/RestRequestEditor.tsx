@@ -183,21 +183,34 @@ function KeyValueTable({
 
   return (
     <div className="rest-kv-wrap">
-      {(bulkEditable || headerActions) && (
-        <div className="rest-kv-bar">
-          <div className="rest-quick-chips">{headerActions}</div>
+      <div className="rest-kv-bar">
+        <div className="rest-quick-chips">{headerActions}</div>
+        <div className="rest-kv-bar-actions">
+          {!bulkMode && (
+            <button
+              type="button"
+              className="rest-kv-tool-btn"
+              onClick={() => onChange([...items, { key: '', value: '', enabled: true }])}
+              title="Add row"
+              aria-label="Add row"
+            >
+              <Plus size={12} />
+              <span>Add</span>
+            </button>
+          )}
           {bulkEditable && (
             <button
               type="button"
-              className="ui-button settings-secondary settings-compact-btn"
+              className="rest-kv-tool-btn"
+              data-active={bulkMode || undefined}
               onClick={toggleBulk}
             >
               {bulkMode ? <List size={12} /> : <FileCode2 size={12} />}
-              {bulkMode ? 'Key-Value' : 'Bulk Edit'}
+              <span>{bulkMode ? 'Key-Value' : 'Bulk Edit'}</span>
             </button>
           )}
         </div>
-      )}
+      </div>
 
       {bulkMode ? (
         <textarea
@@ -211,75 +224,62 @@ function KeyValueTable({
           spellCheck={false}
         />
       ) : (
-        <>
-          {items.length > 0 && (
-            <div className="settings-table-wrap">
-              <table className="settings-table rest-kv-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: 34 }} />
-                    <th>Key</th>
-                    <th>Value</th>
-                    <th style={{ width: 38 }} />
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((row, idx) => (
-                    <tr key={idx}>
-                      <td className="settings-cell-center">
-                        <input
-                          type="checkbox"
-                          checked={row.enabled}
-                          onChange={(e) => updateRow(idx, { enabled: e.target.checked })}
-                          aria-label="Enable row"
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          value={row.key}
-                          placeholder={keyPlaceholder}
-                          onChange={(e) => updateRow(idx, { key: e.target.value })}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          value={row.value}
-                          placeholder={valuePlaceholder}
-                          onChange={(e) => updateRow(idx, { value: e.target.value })}
-                        />
-                      </td>
-                      <td className="settings-cell-center">
-                        <button
-                          type="button"
-                          className="ui-button settings-danger ssh-icon-btn"
-                          onClick={() => onChange(items.filter((_, i) => i !== idx))}
-                          title="Remove row"
-                          aria-label="Remove row"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <div className="rest-kv-add">
+        <div className="rest-kv-card">
+          <div className="rest-kv-head">
+            <span />
+            <span>Key</span>
+            <span>Value</span>
+            <span />
+          </div>
+          {items.length === 0 ? (
             <button
               type="button"
-              className="ui-button settings-secondary settings-compact-btn"
-              onClick={() => onChange([...items, { key: '', value: '', enabled: true }])}
-              title="Add row"
-              aria-label="Add row"
+              className="rest-kv-empty"
+              onClick={() => onChange([{ key: '', value: '', enabled: true }])}
             >
-              <Plus size={13} />
-              <span>Add row</span>
+              <Plus size={12} aria-hidden="true" />
+              <span>No items yet — click to add a row</span>
             </button>
-          </div>
-        </>
+          ) : (
+            items.map((row, idx) => (
+              <div key={idx} className="rest-kv-row">
+                <input
+                  type="checkbox"
+                  checked={row.enabled}
+                  onChange={(e) => updateRow(idx, { enabled: e.target.checked })}
+                  aria-label="Enable row"
+                />
+                <input
+                  type="text"
+                  value={row.key}
+                  placeholder={keyPlaceholder}
+                  onChange={(e) => updateRow(idx, { key: e.target.value })}
+                />
+                <input
+                  type="text"
+                  value={row.value}
+                  placeholder={valuePlaceholder}
+                  onChange={(e) => updateRow(idx, { value: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && idx === items.length - 1) {
+                      e.preventDefault();
+                      onChange([...items, { key: '', value: '', enabled: true }]);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="rest-res-icon-btn"
+                  onClick={() => onChange(items.filter((_, i) => i !== idx))}
+                  title="Remove row"
+                  aria-label="Remove row"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
       )}
     </div>
   );
@@ -527,18 +527,18 @@ export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChan
 
         <button
           type="submit"
-          className="ui-button work-primary rest-send-btn"
+          className="ui-button work-primary ssh-icon-btn rest-send-btn"
           disabled={tab.sending || !tab.url.trim()}
-          title="Send request (Ctrl+Enter)"
+          title={tab.sending ? 'Sending…' : 'Send request (Ctrl+Enter)'}
           aria-label="Send request"
         >
-          <Send size={14} className={tab.sending ? 'ssh-spin' : ''} />
-          <span>{tab.sending ? 'Sending…' : 'Send'}</span>
+          <Send size={15} className={tab.sending ? 'ssh-spin' : ''} />
         </button>
 
         <button
           type="button"
-          className="ui-button settings-save ssh-icon-btn"
+          className="ui-button settings-secondary ssh-icon-btn rest-save-btn"
+          data-dirty={tab.dirty || undefined}
           onClick={onSave}
           title={tab.savedId ? 'Save request (Ctrl+S)' : 'Save to collection (Ctrl+S)'}
           aria-label="Save request"
