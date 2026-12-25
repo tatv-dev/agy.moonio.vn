@@ -1495,7 +1495,8 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .rest-kv-wrap { padding: 0; display: flex; flex-direction: column; }
 .rest-kv-table input[type="text"] { width: 100%; padding: 4px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--text); font-family: var(--font-mono); font-size: 12px; }
 .rest-kv-add { display: flex; justify-content: flex-start; }
-.rest-auth-box { padding: 12px; display: grid; gap: 10px; max-width: 520px; }
+.rest-auth-box { width: 100%; height: 100%; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.rest-auth-box .rest-empty-state { flex: 1; }
 .rest-body-box { height: 100%; display: flex; flex-direction: column; }
 .rest-body-types { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .rest-body-textarea { flex: 1; min-height: 120px; width: 100%; padding: 10px 12px; border: 0; background: var(--bg); color: var(--text); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.55; resize: none; outline: none; }
