@@ -420,6 +420,7 @@ button.chat-tool-loc:hover { border-color: var(--accent); background: var(--hove
 .settings-status { width: fit-content; padding: 2px 7px; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; font-weight: 600; }
 .settings-status[data-tone="positive"] { color: var(--success); }
 .settings-status[data-tone="warning"] { color: var(--warning); }
+.settings-compact-btn { min-height: 24px; padding: 2px 8px; font-size: 11.5px; border-radius: 6px; gap: 5px; }
 .settings-profile { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .settings-profile div { min-width: 0; }
 .settings-profile dt, .settings-card .settings-audit-count, .settings-audit-meta { color: var(--muted); font-size: 11px; }

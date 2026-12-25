@@ -67,7 +67,7 @@ function splitRunAs(raw: string): { user: string; group: string } {
   return { user, group };
 }
 
-export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]; onOpenAccounts: () => void }) {
+export function ServerSettings({ roots }: { roots: AllowedRoot[]; onOpenAccounts?: () => void }) {
   const [status, setStatus] = useState<RuntimeStatus>();
   const [caches, setCaches] = useState<CacheStatus>();
   const [checking, setChecking] = useState(true);
@@ -337,7 +337,7 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
                 {runtime.cli === 'available' && (
                   <button
                     type="button"
-                    className="ui-button settings-secondary"
+                    className="ui-button settings-secondary settings-compact-btn"
                     disabled={!!updatingId || checking}
                     onClick={() => void runCliUpdate(runtime.id)}
                   >
@@ -372,7 +372,6 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
         })}</ul>
         <p>Last checked: {new Date(status.checkedAt).toLocaleString()}</p>
       </>}
-      <div className="settings-actions"><button type="button" className="ui-button settings-secondary" onClick={onOpenAccounts}>Manage provider accounts</button></div>
     </section>
 
     <section className="settings-card" aria-labelledby="cli-identity-heading">
