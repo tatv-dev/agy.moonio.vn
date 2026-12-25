@@ -708,6 +708,8 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .composer-sheet-backdrop { display: none; }
 .composer-reasoning-popup, .composer-submodel-popup, .composer-usage-popup { flex: none; max-height: min(440px, calc(100dvh - 32px)); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--model-control-border); border-radius: 12px; background: var(--surface); box-shadow: 0 10px 28px rgb(0 0 0 / .28); }
 .composer-reasoning-popup, .composer-submodel-popup { width: 240px; padding: 6px; display: grid; gap: 3px; font-size: 13px; }
+.composer-submodel-popup { width: 272px; }
+.composer-submodel-popup .composer-model-row { height: auto; }
 .composer-reasoning-popup .composer-option { width: 100%; }
 .composer-usage-popup { width: 310px; }
 @media (max-width: 720px) {

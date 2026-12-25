@@ -27,6 +27,8 @@ type LevelChoice = {
 type SubModelChoice = {
   key: string;
   name: string;
+  displayName?: string;
+  description?: string;
   defaultModelId: string;
   activeSubLabel?: string;
   isCurrent: boolean;
@@ -174,7 +176,7 @@ export function buildAgyModelRows(agyModels: AgyModelsState | undefined, selecte
           defaultModelId: option.id,
           activeSubLabel: activeR,
           selected: isSelected,
-          levels: sessionLevelChoices(option.id, isSelected),
+          levels: isSelected ? sessionLevelChoices(option.id, true) : undefined,
         });
       }
     }
@@ -215,16 +217,13 @@ export function buildAgyModelRows(agyModels: AgyModelsState | undefined, selecte
       }
       const single = entries[0];
       const isSelected = single.option.id === currentId;
-      const activeR = isSelected
-        ? sessionReasoning?.options.find((r) => r.id === sessionReasoning.currentId)?.name
-        : undefined;
       return {
         key: `orch-sub-${single.option.id}`,
         name: single.level ? `${subName} (${single.level})` : subName,
+        displayName: single.option.name,
+        description: single.option.description || 'Auto reasoning',
         defaultModelId: single.option.id,
-        activeSubLabel: activeR,
         isCurrent: isSelected,
-        levels: sessionLevelChoices(single.option.id, isSelected),
       };
     });
 
@@ -540,10 +539,17 @@ export function UnifiedModelMenu({
                 aria-pressed={sub.isCurrent}
                 onClick={() => select(activeRow.provider, sub.defaultModelId)}
               >
-                <span className="composer-model-text">
-                  <strong>{sub.name}</strong>
-                  {sub.activeSubLabel && <small className="composer-model-sub">{sub.activeSubLabel}</small>}
-                </span>
+                {sub.description && !sub.levels?.length ? (
+                  <span>
+                    <strong>{sub.displayName ?? sub.name}</strong>
+                    <small>{sub.description}</small>
+                  </span>
+                ) : (
+                  <span className="composer-model-text">
+                    <strong>{sub.displayName ?? sub.name}</strong>
+                    {sub.activeSubLabel && <small className="composer-model-sub">{sub.activeSubLabel}</small>}
+                  </span>
+                )}
                 {sub.isCurrent && <Check size={15} aria-hidden="true" />}
               </button>
               {!!sub.levels?.length && (
