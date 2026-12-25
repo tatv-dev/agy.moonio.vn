@@ -669,7 +669,7 @@ export function WorkspaceSettings({ user, roots, projects = [], projectId, codex
         {admin && <><AgyAccount projects={projects} onRoutingChanged={onAgyRoutingChanged} /><CodexAccount onChange={onCodexChange} /></>}
       </>}
       {active.id === 'users' && (admin ? <UsersSettings currentUser={user} projects={projects} /> : <PasswordDisclosure user={user} />)}
-      {active.id === 'skills' && <SkillsSettings onChanged={onSkillsChanged} />}
+      {active.id === 'skills' && <SkillsSettings projectId={projectId} isAdmin={admin} onChanged={onSkillsChanged} />}
       {active.id === 'server' && admin && <ServerSettings roots={roots} onOpenAccounts={() => setTab('accounts')} />}
       {active.id === 'audit' && admin && <AuditSettings />}
     </div>

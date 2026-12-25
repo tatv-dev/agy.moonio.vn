@@ -9,7 +9,7 @@ import { api, buildWsUrl } from '../lib/api';
 import { type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
 import { FilePreviewModal } from './FilePreviewModal';
-import { type WorkspaceSkill } from './SkillsSettings';
+import { SKILL_SOURCE_LABELS, type WorkspaceSkill } from './SkillsSettings';
 import { UnifiedModelMenu, type AgyModelsState, type ChatCodexProfile, type CodexCatalogModel } from './UnifiedModelMenu';
 import type { RequestConfirm } from './WorkspaceConfirm';
 import type { AgentMessage, AgentSession, ChatProvider as Provider, DefaultModelPref, LocalCatalogModel, PermissionRequest, Project } from '../lib/types';
@@ -1270,7 +1270,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                     <code>{skillTrigger.char}{skill.slug}</code>
                     <span className="composer-skill-name">{skill.name}</span>
                     {skill.description && <small className="composer-skill-desc">{skill.description}</small>}
-                    {skill.source === 'project' && <span className="composer-skill-badge">{skill.source}</span>}
+                    <span className="composer-skill-badge" data-source={skill.source}>{SKILL_SOURCE_LABELS[skill.source]}</span>
                   </button>
                 ))}
               </div>

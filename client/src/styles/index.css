@@ -764,13 +764,32 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .file-preview-code { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; line-height: 1.55; }
 .file-preview-empty { display: grid; justify-items: start; gap: 10px; color: var(--muted); }
 .settings-form textarea { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-weight: normal; resize: vertical; }
+.skills-filters { display: flex; flex-wrap: wrap; gap: 5px; }
+.skills-filter-pill { min-height: 28px; padding: 3px 9px; border-color: var(--border); background: var(--surface); font-size: 12px; gap: 5px; }
+.skills-filter-pill[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); }
+.skills-filter-pill > span:last-child { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.skill-source-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
+.skill-source-dot[data-source="workspace"], .skill-source-badge[data-source="workspace"], .composer-skill-badge[data-source="workspace"] { --skill-color: var(--muted); }
+.skill-source-dot[data-source="project"], .skill-source-badge[data-source="project"], .composer-skill-badge[data-source="project"] { --skill-color: var(--warning); }
+.skill-source-dot[data-source="gemini"], .skill-source-badge[data-source="gemini"], .composer-skill-badge[data-source="gemini"] { --skill-color: var(--accent); }
+.skill-source-dot[data-source="codex"], .skill-source-badge[data-source="codex"], .composer-skill-badge[data-source="codex"] { --skill-color: var(--success); }
+.skill-source-dot[data-source] { background: var(--skill-color); }
+.skill-source-badge { flex: none; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border: 1px solid color-mix(in srgb, var(--skill-color) 42%, var(--border)); border-radius: 999px; color: var(--skill-color); background: color-mix(in srgb, var(--skill-color) 10%, transparent); }
+.skills-sync-bar { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.skills-sync-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.skills-sync-row .settings-select-wrap { flex: 1 1 120px; min-width: 110px; }
+.skills-sync-row .settings-select { min-width: 0; font-size: 12px; }
+.skills-sync-arrow { flex: none; color: var(--muted); }
+.skills-sync-path { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .skills-list { display: grid; gap: 6px; margin-top: 6px; }
-.skills-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-.skills-item-info { display: grid; gap: 2px; min-width: 0; }
-.skills-item-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.skills-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.skills-item-info { display: grid; gap: 4px; min-width: 0; flex: 1; }
+.skills-item-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .skills-item-title code { color: var(--accent); font-size: 12px; flex: none; }
 .skills-item-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .skills-item-info small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skills-item-sync { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.skills-sync-chip { min-height: 22px; padding: 1px 6px; font-size: 11px; border-color: var(--border); background: var(--bg); gap: 3px; }
 .skills-item-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .skills-item-actions .ui-button { min-height: 28px; padding: 3px 6px; border-color: var(--border); }
 .composer-skill-menu { margin-bottom: 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); overflow: hidden; }
