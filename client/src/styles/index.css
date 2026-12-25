@@ -847,7 +847,7 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .ssh-subtab-close { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
 .ssh-subtab-close:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .ssh-subtabs-add { display: flex; align-items: center; gap: 5px; flex: none; }
-.ssh-subtabs-add .ui-button { min-height: 26px; padding: 2px 8px; font-size: 12px; }
+.ssh-subtabs-add .ui-button { inline-size: auto; min-inline-size: 28px; min-height: 28px; padding: 4px 8px; gap: 4px; font-size: 12px; }
 .ssh-detail-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ssh-terminal { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 .ssh-terminal[hidden] { display: none; }
