@@ -18,6 +18,12 @@ import { listUserAllowedPaths, listUserProjectIds, setUserAllowedPaths, setUserP
 import { PathAccessError } from '../projects/fs-safe.js';
 import { agyProfileExists } from '../antigravity/agy-profiles.js';
 
+const ToolPermissionsSchema = z.object({
+  rest: z.boolean().default(false),
+  db: z.boolean().default(false),
+  ssh: z.boolean().default(false),
+});
+
 const CreateUserSchema = z.object({
   username: z.string().trim().min(2).max(64).regex(/^[a-zA-Z0-9._-]+$/, 'Username may only contain letters, numbers, ".", "_", and "-"'),
   password: z.string().min(8).max(256),
@@ -25,6 +31,7 @@ const CreateUserSchema = z.object({
   projectIds: z.array(z.string().trim().min(1).max(128)).max(200).optional().default([]),
   allowedPaths: z.array(z.string().trim().min(1).max(1024)).max(200).optional().default([]),
   agyProfileId: z.string().trim().min(1).max(64).nullable().optional().default(null),
+  permissions: ToolPermissionsSchema.optional().default({ rest: false, db: false, ssh: false }),
 });
 
 const UpdateUserSchema = z.object({
@@ -34,6 +41,7 @@ const UpdateUserSchema = z.object({
   projectIds: z.array(z.string().trim().min(1).max(128)).max(200).optional(),
   allowedPaths: z.array(z.string().trim().min(1).max(1024)).max(200).optional(),
   agyProfileId: z.string().trim().min(1).max(64).nullable().optional(),
+  permissions: ToolPermissionsSchema.optional(),
 });
 
 const LoginSchema = z.object({
@@ -87,6 +95,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             id: user.id,
             username: user.username,
             role: user.role,
+            permissions: user.permissions,
             defaultModel: readUserDefaultModel(user.id),
           }
         : null,
@@ -116,7 +125,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
       const user = db
         .prepare(
-          'SELECT id, username, password_hash, role, is_active, failed_attempts, locked_until FROM users WHERE username = ?',
+          'SELECT id, username, password_hash, role, is_active, allow_rest, allow_db, allow_ssh, failed_attempts, locked_until FROM users WHERE username = ?',
         )
         .get(username) as
         | {
@@ -125,6 +134,9 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             password_hash: string;
             role: 'admin' | 'viewer';
             is_active: number;
+            allow_rest: number;
+            allow_db: number;
+            allow_ssh: number;
             failed_attempts: number;
             locked_until: number | null;
           }
@@ -185,6 +197,14 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
           id: user.id,
           username: user.username,
           role: user.role,
+          permissions:
+            user.role === 'admin'
+              ? { rest: true, db: true, ssh: true }
+              : {
+                  rest: user.allow_rest === 1,
+                  db: user.allow_db === 1,
+                  ssh: user.allow_ssh === 1,
+                },
           defaultModel: readUserDefaultModel(user.id),
         },
       };
@@ -273,13 +293,16 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     const rows = db
       .prepare(
-        'SELECT id, username, role, is_active, agy_profile_id, created_at, updated_at FROM users ORDER BY created_at ASC',
+        'SELECT id, username, role, is_active, allow_rest, allow_db, allow_ssh, agy_profile_id, created_at, updated_at FROM users ORDER BY created_at ASC',
       )
       .all() as Array<{
         id: string;
         username: string;
         role: 'admin' | 'viewer';
         is_active: number;
+        allow_rest: number;
+        allow_db: number;
+        allow_ssh: number;
         agy_profile_id: string | null;
         created_at: number;
         updated_at: number;
@@ -295,6 +318,14 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         role: u.role,
         isActive: u.is_active === 1,
         agyProfileId: u.agy_profile_id,
+        permissions:
+          u.role === 'admin'
+            ? { rest: true, db: true, ssh: true }
+            : {
+                rest: u.allow_rest === 1,
+                db: u.allow_db === 1,
+                ssh: u.allow_ssh === 1,
+              },
         projectIds: u.role === 'admin' ? [] : listUserProjectIds(u.id),
         allowedPaths: u.role === 'admin' ? [] : listUserAllowedPaths(u.id),
         createdAt: u.created_at,
@@ -309,7 +340,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       const msg = parsed.error.issues[0]?.message || 'Invalid user payload';
       return reply.code(400).send({ error: msg });
     }
-    const { username, password, role, projectIds, allowedPaths, agyProfileId } = parsed.data;
+    const { username, password, role, projectIds, allowedPaths, agyProfileId, permissions } = parsed.data;
     if (agyProfileId && !agyProfileExists(agyProfileId)) {
       return reply.code(400).send({ error: 'Selected AGY profile does not exist' });
     }
@@ -322,12 +353,24 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const id = crypto.randomUUID();
     const now = Date.now();
     const passwordHash = hashPassword(password);
+    const effectivePerms = role === 'admin' ? { rest: true, db: true, ssh: true } : permissions;
     let assigned: string[] = [];
     let assignedPaths: string[] = [];
     try {
       db.prepare(
-        'INSERT INTO users (id, username, password_hash, role, is_active, agy_profile_id, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, 0, NULL, ?, ?)',
-      ).run(id, username, passwordHash, role, agyProfileId ?? null, now, now);
+        'INSERT INTO users (id, username, password_hash, role, is_active, allow_rest, allow_db, allow_ssh, agy_profile_id, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 0, NULL, ?, ?)',
+      ).run(
+        id,
+        username,
+        passwordHash,
+        role,
+        effectivePerms.rest ? 1 : 0,
+        effectivePerms.db ? 1 : 0,
+        effectivePerms.ssh ? 1 : 0,
+        agyProfileId ?? null,
+        now,
+        now,
+      );
       if (role !== 'admin') {
         assigned = setUserProjectIds(id, projectIds);
         assignedPaths = setUserAllowedPaths(id, allowedPaths);
@@ -348,6 +391,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         role,
         isActive: true,
         agyProfileId: agyProfileId ?? null,
+        permissions: effectivePerms,
         projectIds: assigned,
         allowedPaths: assignedPaths,
         createdAt: now,
@@ -366,8 +410,20 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
     const db = getDb();
     const target = db
-      .prepare('SELECT id, username, role, is_active, agy_profile_id, created_at FROM users WHERE id = ?')
-      .get(id) as { id: string; username: string; role: 'admin' | 'viewer'; is_active: number; agy_profile_id: string | null; created_at: number } | undefined;
+      .prepare('SELECT id, username, role, is_active, allow_rest, allow_db, allow_ssh, agy_profile_id, created_at FROM users WHERE id = ?')
+      .get(id) as
+      | {
+          id: string;
+          username: string;
+          role: 'admin' | 'viewer';
+          is_active: number;
+          allow_rest: number;
+          allow_db: number;
+          allow_ssh: number;
+          agy_profile_id: string | null;
+          created_at: number;
+        }
+      | undefined;
     if (!target) return reply.code(404).send({ error: 'User not found' });
 
     const isSelf = req.authUser!.id === id;
@@ -380,6 +436,14 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     }
     const nextActive = parsed.data.isActive !== undefined ? parsed.data.isActive : target.is_active === 1;
     const nextAgyProfileId = parsed.data.agyProfileId !== undefined ? parsed.data.agyProfileId : target.agy_profile_id;
+    const nextPerms =
+      nextRole === 'admin'
+        ? { rest: true, db: true, ssh: true }
+        : parsed.data.permissions ?? {
+            rest: target.allow_rest === 1,
+            db: target.allow_db === 1,
+            ssh: target.allow_ssh === 1,
+          };
     if (nextAgyProfileId && !agyProfileExists(nextAgyProfileId)) {
       return reply.code(400).send({ error: 'Selected AGY profile does not exist' });
     }
@@ -390,12 +454,12 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const now = Date.now();
     if (parsed.data.password) {
       const newHash = hashPassword(parsed.data.password);
-      db.prepare('UPDATE users SET role = ?, is_active = ?, agy_profile_id = ?, password_hash = ?, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?')
-        .run(nextRole, nextActive ? 1 : 0, nextAgyProfileId ?? null, newHash, now, id);
+      db.prepare('UPDATE users SET role = ?, is_active = ?, allow_rest = ?, allow_db = ?, allow_ssh = ?, agy_profile_id = ?, password_hash = ?, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?')
+        .run(nextRole, nextActive ? 1 : 0, nextPerms.rest ? 1 : 0, nextPerms.db ? 1 : 0, nextPerms.ssh ? 1 : 0, nextAgyProfileId ?? null, newHash, now, id);
       if (!isSelf) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
     } else {
-      db.prepare('UPDATE users SET role = ?, is_active = ?, agy_profile_id = ?, updated_at = ? WHERE id = ?')
-        .run(nextRole, nextActive ? 1 : 0, nextAgyProfileId ?? null, now, id);
+      db.prepare('UPDATE users SET role = ?, is_active = ?, allow_rest = ?, allow_db = ?, allow_ssh = ?, agy_profile_id = ?, updated_at = ? WHERE id = ?')
+        .run(nextRole, nextActive ? 1 : 0, nextPerms.rest ? 1 : 0, nextPerms.db ? 1 : 0, nextPerms.ssh ? 1 : 0, nextAgyProfileId ?? null, now, id);
       if (!nextActive) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
     }
 
@@ -428,6 +492,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         role: nextRole,
         isActive: nextActive,
         agyProfileId: nextAgyProfileId ?? null,
+        permissions: nextPerms,
         projectIds: assigned,
         allowedPaths: assignedPaths,
         createdAt: target.created_at,

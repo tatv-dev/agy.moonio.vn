@@ -5,10 +5,17 @@ export interface DefaultModelPref {
   label?: string;
 }
 
+export interface ToolPermissions {
+  rest: boolean;
+  db: boolean;
+  ssh: boolean;
+}
+
 export interface AuthUser {
   id: string;
   username: string;
   role: 'admin' | 'viewer';
+  permissions?: ToolPermissions;
   defaultModel?: DefaultModelPref | null;
 }
 

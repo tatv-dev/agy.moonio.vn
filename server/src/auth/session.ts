@@ -6,11 +6,18 @@ import { config } from '../config.js';
 
 export const SESSION_COOKIE_NAME = 'agy_session';
 
+export interface ToolPermissions {
+  rest: boolean;
+  db: boolean;
+  ssh: boolean;
+}
+
 export interface AuthUser {
   id: string;
   username: string;
   role: 'admin' | 'viewer';
   sessionId: string;
+  permissions: ToolPermissions;
 }
 
 declare module 'fastify' {
@@ -47,7 +54,8 @@ export function authenticateSessionToken(rawToken: string | undefined): AuthUser
 
   const row = db
     .prepare(
-      `SELECT s.id as session_id, s.expires_at, u.id as user_id, u.username, u.role, u.is_active
+      `SELECT s.id as session_id, s.expires_at, u.id as user_id, u.username, u.role, u.is_active,
+              u.allow_rest, u.allow_db, u.allow_ssh
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`,
@@ -60,6 +68,9 @@ export function authenticateSessionToken(rawToken: string | undefined): AuthUser
         username: string;
         role: 'admin' | 'viewer';
         is_active: number;
+        allow_rest: number;
+        allow_db: number;
+        allow_ssh: number;
       }
     | undefined;
 
@@ -74,6 +85,14 @@ export function authenticateSessionToken(rawToken: string | undefined): AuthUser
     username: row.username,
     role: row.role,
     sessionId: row.session_id,
+    permissions:
+      row.role === 'admin'
+        ? { rest: true, db: true, ssh: true }
+        : {
+            rest: row.allow_rest === 1,
+            db: row.allow_db === 1,
+            ssh: row.allow_ssh === 1,
+          },
   };
 }
 
@@ -115,6 +134,21 @@ export async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Pr
     return;
   }
 }
+
+function requireToolPermission(tool: keyof ToolPermissions) {
+  return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    await requireAuth(req, reply);
+    if (reply.sent) return;
+    if (!req.authUser?.permissions[tool]) {
+      reply.code(403).send({ error: `Access denied: ${tool.toUpperCase()} permission is required` });
+      return;
+    }
+  };
+}
+
+export const requireRestAccess = requireToolPermission('rest');
+export const requireDbAccess = requireToolPermission('db');
+export const requireSshAccess = requireToolPermission('ssh');
 
 export async function requireCodexOwner(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   await requireAdmin(req, reply);

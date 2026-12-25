@@ -1,7 +1,7 @@
 import { posix as pathPosix } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { logAudit, requireAuth } from '../auth/session.js';
+import { logAudit, requireSshAccess } from '../auth/session.js';
 import { openSshConnection, sftpManager } from './connection.js';
 import {
   createSshServer,
@@ -49,12 +49,12 @@ const ServerPayloadSchema = z
   });
 
 export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/ssh/servers', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/ssh/servers', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     return { servers: listSshServers(req.authUser!.id) };
   });
 
-  app.post('/api/ssh/servers', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/ssh/servers', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const parsed = ServerPayloadSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -65,7 +65,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
     return { server };
   });
 
-  app.put('/api/ssh/servers/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.put('/api/ssh/servers/:id', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const parsed = ServerPayloadSchema.safeParse(req.body);
@@ -78,7 +78,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
     return { server };
   });
 
-  app.post('/api/ssh/servers/:id/duplicate', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/ssh/servers/:id/duplicate', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const server = duplicateSshServer(req.authUser!.id, id);
@@ -86,7 +86,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
     return { server };
   });
 
-  app.delete('/api/ssh/servers/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.delete('/api/ssh/servers/:id', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     if (!deleteSshServer(req.authUser!.id, id)) {
@@ -96,7 +96,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  app.post('/api/ssh/servers/:id/test', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/ssh/servers/:id/test', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const server = getSshServerWithSecrets(req.authUser!.id, id);
@@ -114,7 +114,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post('/api/ssh/servers/:id/sftp/open', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/ssh/servers/:id/sftp/open', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const server = getSshServerWithSecrets(req.authUser!.id, id);
@@ -128,14 +128,14 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post('/api/ssh/sftp/:sessionId/close', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/ssh/sftp/:sessionId/close', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     sftpManager.close(req.authUser!.id, sessionId);
     return { ok: true };
   });
 
-  app.get('/api/ssh/sftp/:sessionId/list', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/ssh/sftp/:sessionId/list', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const { path: dirPath = '/' } = req.query as { path?: string };
@@ -146,7 +146,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post('/api/ssh/sftp/:sessionId/mkdir', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/ssh/sftp/:sessionId/mkdir', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const parsed = z.object({ path: z.string().trim().min(1).max(2048) }).safeParse(req.body);
@@ -159,7 +159,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post('/api/ssh/sftp/:sessionId/rename', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/ssh/sftp/:sessionId/rename', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const parsed = z
@@ -177,7 +177,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post('/api/ssh/sftp/:sessionId/delete', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/ssh/sftp/:sessionId/delete', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const parsed = z
@@ -195,7 +195,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get('/api/ssh/sftp/:sessionId/read', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/ssh/sftp/:sessionId/read', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const { path: filePath = '' } = req.query as { path?: string };
@@ -209,7 +209,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.put('/api/ssh/sftp/:sessionId/write', {
-    preHandler: requireAuth,
+    preHandler: requireSshAccess,
     bodyLimit: 3 * 1024 * 1024,
   }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
@@ -229,7 +229,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get('/api/ssh/sftp/:sessionId/download', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/ssh/sftp/:sessionId/download', { preHandler: requireSshAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const { path: filePath = '' } = req.query as { path?: string };
@@ -246,7 +246,7 @@ export async function registerSshRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post('/api/ssh/sftp/:sessionId/upload', {
-    preHandler: requireAuth,
+    preHandler: requireSshAccess,
     bodyLimit: 36 * 1024 * 1024,
   }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');

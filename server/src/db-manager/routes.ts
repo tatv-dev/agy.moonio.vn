@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { logAudit, requireAuth } from '../auth/session.js';
+import { logAudit, requireDbAccess } from '../auth/session.js';
 import { dbSessionManager } from './connection.js';
 import {
   createDbConnection,
@@ -64,12 +64,12 @@ const ConnectionPayloadSchema = z
   });
 
 export async function registerDbManagerRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/db/connections', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/db/connections', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     return { connections: listDbConnections(req.authUser!.id) };
   });
 
-  app.post('/api/db/connections', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/db/connections', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const parsed = ConnectionPayloadSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -80,7 +80,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     return { connection };
   });
 
-  app.put('/api/db/connections/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.put('/api/db/connections/:id', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const parsed = ConnectionPayloadSchema.safeParse(req.body);
@@ -93,7 +93,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     return { connection };
   });
 
-  app.post('/api/db/connections/:id/duplicate', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/db/connections/:id/duplicate', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const connection = duplicateDbConnection(req.authUser!.id, id);
@@ -101,7 +101,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     return { connection };
   });
 
-  app.delete('/api/db/connections/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.delete('/api/db/connections/:id', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     if (!deleteDbConnection(req.authUser!.id, id)) {
@@ -111,7 +111,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     return { ok: true };
   });
 
-  app.post('/api/db/connections/:id/test', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/db/connections/:id/test', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const conn = getDbConnectionWithSecrets(req.authUser!.id, id);
@@ -123,7 +123,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     }
   });
 
-  app.post('/api/db/connections/:id/open', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/db/connections/:id/open', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const conn = getDbConnectionWithSecrets(req.authUser!.id, id);
@@ -137,14 +137,14 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     }
   });
 
-  app.post('/api/db/sessions/:sessionId/close', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/db/sessions/:sessionId/close', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     await dbSessionManager.close(req.authUser!.id, sessionId);
     return { ok: true };
   });
 
-  app.get('/api/db/sessions/:sessionId/databases', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/db/sessions/:sessionId/databases', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     try {
@@ -154,7 +154,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     }
   });
 
-  app.get('/api/db/sessions/:sessionId/tables', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/db/sessions/:sessionId/tables', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const { database = '' } = req.query as { database?: string };
@@ -166,7 +166,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     }
   });
 
-  app.get('/api/db/sessions/:sessionId/structure', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/db/sessions/:sessionId/structure', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const { database = '', table = '' } = req.query as { database?: string; table?: string };
@@ -178,7 +178,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     }
   });
 
-  app.get('/api/db/sessions/:sessionId/data', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/db/sessions/:sessionId/data', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const { database = '', table = '', page = '1', pageSize = '100', orderBy = '', orderDir = 'asc', where = '' } =
@@ -197,7 +197,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     }
   });
 
-  app.post('/api/db/sessions/:sessionId/rows/insert', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/db/sessions/:sessionId/rows/insert', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const parsed = z
@@ -216,7 +216,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     }
   });
 
-  app.post('/api/db/sessions/:sessionId/rows/update', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/db/sessions/:sessionId/rows/update', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const parsed = z
@@ -243,7 +243,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     }
   });
 
-  app.post('/api/db/sessions/:sessionId/rows/delete', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/db/sessions/:sessionId/rows/delete', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const parsed = z
@@ -268,7 +268,7 @@ export async function registerDbManagerRoutes(app: FastifyInstance): Promise<voi
     }
   });
 
-  app.post('/api/db/sessions/:sessionId/query', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/db/sessions/:sessionId/query', { preHandler: requireDbAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { sessionId } = req.params as { sessionId: string };
     const parsed = z

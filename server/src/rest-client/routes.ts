@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { requireAuth } from '../auth/session.js';
+import { requireRestAccess } from '../auth/session.js';
 import { getDb } from '../db/index.js';
 import { getAllowedRoots } from '../projects/fs-safe.js';
 import {
@@ -75,12 +75,12 @@ const SendSchema = z.object({
 });
 
 export async function registerRestClientRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/rest/workspace', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/rest/workspace', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     return listRestWorkspace(req.authUser!.id);
   });
 
-  app.get('/api/rest/ai-workspace', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/rest/ai-workspace', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const root = getAllowedRoots().find((r) => r.exists);
     if (!root) {
@@ -118,7 +118,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     return { project };
   });
 
-  app.post('/api/rest/collections', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/rest/collections', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const parsed = z
       .object({
@@ -133,7 +133,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     };
   });
 
-  app.put('/api/rest/collections/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.put('/api/rest/collections/:id', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const parsed = z
@@ -148,21 +148,21 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     return { collection };
   });
 
-  app.delete('/api/rest/collections/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.delete('/api/rest/collections/:id', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     if (!deleteRestCollection(req.authUser!.id, id)) return reply.code(404).send({ error: 'Collection not found' });
     return { ok: true };
   });
 
-  app.post('/api/rest/requests', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/rest/requests', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const parsed = RequestSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid request' });
     return { request: createRestRequest(req.authUser!.id, parsed.data) };
   });
 
-  app.put('/api/rest/requests/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.put('/api/rest/requests/:id', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const parsed = RequestSchema.safeParse(req.body);
@@ -172,7 +172,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     return { request };
   });
 
-  app.post('/api/rest/requests/:id/duplicate', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/rest/requests/:id/duplicate', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const request = duplicateRestRequest(req.authUser!.id, id);
@@ -180,20 +180,20 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     return { request };
   });
 
-  app.delete('/api/rest/requests/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.delete('/api/rest/requests/:id', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     if (!deleteRestRequest(req.authUser!.id, id)) return reply.code(404).send({ error: 'Request not found' });
     return { ok: true };
   });
 
-  app.delete('/api/rest/history', { preHandler: requireAuth }, async (req, reply) => {
+  app.delete('/api/rest/history', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     clearRestHistory(req.authUser!.id);
     return { ok: true };
   });
 
-  app.post('/api/rest/bulk-delete', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/rest/bulk-delete', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const parsed = z
       .object({
@@ -207,7 +207,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
   });
 
   app.post('/api/rest/collections/import', {
-    preHandler: requireAuth,
+    preHandler: requireRestAccess,
     bodyLimit: 10 * 1024 * 1024,
   }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
@@ -250,7 +250,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     );
   });
 
-  app.post('/api/rest/environments', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/rest/environments', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const parsed = z
       .object({
@@ -264,7 +264,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     return { environment: createRestEnvironment(req.authUser!.id, parsed.data.name, parsed.data.variables) };
   });
 
-  app.put('/api/rest/environments/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.put('/api/rest/environments/:id', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     const parsed = z
@@ -281,7 +281,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     return { environment };
   });
 
-  app.delete('/api/rest/environments/:id', { preHandler: requireAuth }, async (req, reply) => {
+  app.delete('/api/rest/environments/:id', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { id } = req.params as { id: string };
     if (!deleteRestEnvironment(req.authUser!.id, id)) {
@@ -291,7 +291,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
   });
 
   app.post('/api/rest/send', {
-    preHandler: requireAuth,
+    preHandler: requireRestAccess,
     bodyLimit: 3 * 1024 * 1024,
   }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');

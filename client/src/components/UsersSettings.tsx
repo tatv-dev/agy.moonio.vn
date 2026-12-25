@@ -1,8 +1,8 @@
 import { PasswordForm } from './SecuritySettings';
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import { Check, ChevronDown, Eye, EyeOff, KeyRound, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Check, ChevronDown, Database, Eye, EyeOff, KeyRound, Pencil, Plus, Send, Server, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import type { AuthUser, Project } from '../lib/types';
+import type { AuthUser, Project, ToolPermissions } from '../lib/types';
 
 interface ManagedUser {
   id: string;
@@ -10,6 +10,7 @@ interface ManagedUser {
   role: 'admin' | 'viewer';
   isActive: boolean;
   agyProfileId: string | null;
+  permissions: ToolPermissions;
   projectIds: string[];
   allowedPaths: string[];
   createdAt: number;
@@ -162,6 +163,54 @@ function AllowedPathsEditor({
   );
 }
 
+function ToolPermissionsEditor({
+  permissions,
+  onChange,
+  disabled,
+}: {
+  permissions: ToolPermissions;
+  onChange: (next: ToolPermissions) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <fieldset className="users-project-picker">
+      <legend>Tool access permissions</legend>
+      <div className="users-tool-perms">
+        <label className="users-tool-perm-check">
+          <input
+            type="checkbox"
+            checked={permissions.rest}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...permissions, rest: e.target.checked })}
+          />
+          <Send size={13} aria-hidden="true" />
+          <span>REST (API Client)</span>
+        </label>
+        <label className="users-tool-perm-check">
+          <input
+            type="checkbox"
+            checked={permissions.db}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...permissions, db: e.target.checked })}
+          />
+          <Database size={13} aria-hidden="true" />
+          <span>DB (Database Manager)</span>
+        </label>
+        <label className="users-tool-perm-check">
+          <input
+            type="checkbox"
+            checked={permissions.ssh}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...permissions, ssh: e.target.checked })}
+          />
+          <Server size={13} aria-hidden="true" />
+          <span>SSH (SSH &amp; SFTP)</span>
+        </label>
+      </div>
+    </fieldset>
+  );
+}
+
 export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser; projects: Project[] }) {
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [agyProfiles, setAgyProfiles] = useState<AgyProfileOption[]>([]);
@@ -177,6 +226,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'viewer' | 'admin'>('viewer');
   const [createAgyProfileId, setCreateAgyProfileId] = useState('');
+  const [createPermissions, setCreatePermissions] = useState<ToolPermissions>({ rest: false, db: false, ssh: false });
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [createPathDraft, setCreatePathDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -186,6 +236,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   const [editRole, setEditRole] = useState<'viewer' | 'admin'>('viewer');
   const [passwordId, setPasswordId] = useState<string | null>(null);
   const [editAgyProfileId, setEditAgyProfileId] = useState('');
+  const [editPermissions, setEditPermissions] = useState<ToolPermissions>({ rest: false, db: false, ssh: false });
   const [editPaths, setEditPaths] = useState<string[]>([]);
   const [editPathDraft, setEditPathDraft] = useState('');
 
@@ -231,6 +282,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
           password,
           role,
           agyProfileId: createAgyProfileId || null,
+          permissions: role === 'admin' ? { rest: true, db: true, ssh: true } : createPermissions,
           allowedPaths: finalPaths,
         }),
       });
@@ -239,6 +291,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
       setPassword('');
       setRole('viewer');
       setCreateAgyProfileId('');
+      setCreatePermissions({ rest: false, db: false, ssh: false });
       setSelectedPaths([]);
       setCreatePathDraft('');
       setCreating(false);
@@ -258,6 +311,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
     setEditRole(u.role);
     setPasswordId(null);
     setEditAgyProfileId(u.agyProfileId ?? '');
+    setEditPermissions(u.permissions ?? { rest: false, db: false, ssh: false });
     const legacyPaths = u.projectIds
       .map((pid) => projectMap.get(pid)?.root_path)
       .filter((p): p is string => Boolean(p));
@@ -280,6 +334,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
         body: JSON.stringify({
           role: editRole,
           agyProfileId: editAgyProfileId || null,
+          permissions: editRole === 'admin' ? { rest: true, db: true, ssh: true } : editPermissions,
           projectIds: [],
           allowedPaths: finalPaths,
         }),
@@ -398,14 +453,21 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
             </label>
 
             {role === 'viewer' && (
-              <AllowedPathsEditor
-                paths={selectedPaths}
-                draft={createPathDraft}
-                onDraftChange={setCreatePathDraft}
-                onChange={setSelectedPaths}
-                suggestions={pathSuggestions}
-                disabled={busy}
-              />
+              <>
+                <ToolPermissionsEditor
+                  permissions={createPermissions}
+                  onChange={setCreatePermissions}
+                  disabled={busy}
+                />
+                <AllowedPathsEditor
+                  paths={selectedPaths}
+                  draft={createPathDraft}
+                  onDraftChange={setCreatePathDraft}
+                  onChange={setSelectedPaths}
+                  suggestions={pathSuggestions}
+                  disabled={busy}
+                />
+              </>
             )}
 
             <div className="settings-actions">
@@ -444,6 +506,9 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                           <span className="settings-status" title={agyProfiles.find(p => p.id === u.agyProfileId)?.name ?? 'Workspace default'}>AGY</span>
                           {((u.role === 'admin' && u.username === codexOwner) || codexUserIds.includes(u.id)) && <span className="settings-status">Codex</span>}
                           <span className="settings-status">Local</span>
+                          {(u.role === 'admin' || u.permissions?.rest) && <span className="settings-status">REST</span>}
+                          {(u.role === 'admin' || u.permissions?.db) && <span className="settings-status">DB</span>}
+                          {(u.role === 'admin' || u.permissions?.ssh) && <span className="settings-status">SSH</span>}
                         </>}
                         {!u.isActive && <span className="settings-status" data-tone="warning">Disabled</span>}
                       </div>
@@ -528,14 +593,21 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                       </label>
 
                       {editRole === 'viewer' && (
-                        <AllowedPathsEditor
-                          paths={editPaths}
-                          draft={editPathDraft}
-                          onDraftChange={setEditPathDraft}
-                          onChange={setEditPaths}
-                          suggestions={pathSuggestions}
-                          disabled={busy}
-                        />
+                        <>
+                          <ToolPermissionsEditor
+                            permissions={editPermissions}
+                            onChange={setEditPermissions}
+                            disabled={busy}
+                          />
+                          <AllowedPathsEditor
+                            paths={editPaths}
+                            draft={editPathDraft}
+                            onDraftChange={setEditPathDraft}
+                            onChange={setEditPaths}
+                            suggestions={pathSuggestions}
+                            disabled={busy}
+                          />
+                        </>
                       )}
 
                       <div className="users-row-actions">

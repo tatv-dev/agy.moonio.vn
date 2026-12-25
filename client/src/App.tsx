@@ -83,8 +83,23 @@ export function App() {
     );
   }
 
+  const canSsh = user.role === 'admin' || Boolean(user.permissions?.ssh);
+  const canDb = user.role === 'admin' || Boolean(user.permissions?.db);
+  const canRest = user.role === 'admin' || Boolean(user.permissions?.rest);
+
   const isSshRoute = window.location.pathname === '/ssh' || window.location.pathname.startsWith('/ssh/');
   if (isSshRoute) {
+    if (!canSsh) {
+      return (
+        <div
+          className="h-screen flex flex-col items-center justify-center gap-3 text-sm"
+          style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
+        >
+          <p>You do not have permission to access SSH Manager.</p>
+          <a href="/" className="ui-button settings-secondary">Back to Workspace</a>
+        </div>
+      );
+    }
     return (
       <Suspense
         fallback={
@@ -108,6 +123,17 @@ export function App() {
 
   const isDbRoute = window.location.pathname === '/db' || window.location.pathname.startsWith('/db/');
   if (isDbRoute) {
+    if (!canDb) {
+      return (
+        <div
+          className="h-screen flex flex-col items-center justify-center gap-3 text-sm"
+          style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
+        >
+          <p>You do not have permission to access Database Manager.</p>
+          <a href="/" className="ui-button settings-secondary">Back to Workspace</a>
+        </div>
+      );
+    }
     return (
       <Suspense
         fallback={
@@ -131,6 +157,17 @@ export function App() {
 
   const isRestRoute = window.location.pathname === '/rest' || window.location.pathname.startsWith('/rest/');
   if (isRestRoute) {
+    if (!canRest) {
+      return (
+        <div
+          className="h-screen flex flex-col items-center justify-center gap-3 text-sm"
+          style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
+        >
+          <p>You do not have permission to access API Client.</p>
+          <a href="/" className="ui-button settings-secondary">Back to Workspace</a>
+        </div>
+      );
+    }
     return (
       <Suspense
         fallback={

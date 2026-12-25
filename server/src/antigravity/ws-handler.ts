@@ -91,6 +91,11 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
         handlePtySocket(ws, url, user, req.socket.remoteAddress || null);
       });
     } else if (url.pathname === '/ws/ssh') {
+      if (!user.permissions.ssh) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       sshWss.handleUpgrade(req, socket, head, (ws) => {
         void handleSshSocket(ws, url, user, req.socket.remoteAddress || null);
       });
