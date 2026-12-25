@@ -347,11 +347,11 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
   .work-actions { flex: none; }
   .ide-left, .ide-left[data-open="false"], .ide-workbench, .ide-chat, .ide-chat[data-open="false"], .ide-editor, .ide-editor[data-open="false"], .ide-bottom, .ide-bottom[data-open="false"], .ide-right, .ide-inspector-splitter, .ide-chat-splitter { display: none; }
   .workspace-app:is([data-mobile-view="explorer"], [data-mobile-view="git"]) .ide-left { display: flex; flex: 1; border-right: 0; }
-  .workspace-app:is([data-mobile-view="chat"], [data-mobile-view="editor"], [data-mobile-view="terminal"], [data-mobile-view="inspector"], [data-mobile-view="history"], [data-mobile-view="services"], [data-mobile-view="tasks"]) .ide-workbench { display: flex; }
+  .workspace-app:is([data-mobile-view="chat"], [data-mobile-view="editor"], [data-mobile-view="terminal"], [data-mobile-view="inspector"], [data-mobile-view="accounts"], [data-mobile-view="skills"], [data-mobile-view="history"], [data-mobile-view="services"], [data-mobile-view="tasks"]) .ide-workbench { display: flex; }
   .workspace-app[data-mobile-view="chat"] .ide-chat,
   .workspace-app[data-mobile-view="editor"] .ide-editor,
   .workspace-app[data-mobile-view="terminal"] .ide-bottom,
-  .workspace-app[data-mobile-view="inspector"] .ide-right,
+  .workspace-app:is([data-mobile-view="inspector"], [data-mobile-view="accounts"], [data-mobile-view="skills"]) .ide-right,
   .workspace-app[data-mobile-view="history"] .ide-history,
   .workspace-app[data-mobile-view="services"] .ide-services,
   .workspace-app[data-mobile-view="tasks"] .ide-tasks { display: flex; flex-direction: column; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; max-height: none; border: 0; }

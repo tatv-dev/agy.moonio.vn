@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Activity, Bot, ChevronDown, ChevronRight, Database, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeft, PanelRight, Send, Server, Settings, Sun, Terminal, X } from 'lucide-react';
+import { Activity, Bot, ChevronDown, ChevronRight, Database, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeft, PanelRight, Send, Server, Settings, Sparkles, Sun, Terminal, UserRound, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AllowedRoot, AuthUser, DefaultModelPref, GitStatusResult, OpenTab, Project, SearchLocation, SystemStatus } from '../lib/types';
 import type { AgyModelsState, ChatCodexProfile } from '../components/UnifiedModelMenu';
@@ -12,7 +12,8 @@ import { SidebarSplitter, clamp } from '../components/SidebarSplitter';
 import { AgyChatPanel } from '../components/AgyChatPanel';
 import type { AgyQuotaUsage } from '../components/AgyQuota';
 import type { CodexAccountState } from '../components/CodexAccount';
-import { WorkspaceSettings, type SettingsTab } from '../components/WorkspaceSettings';
+import { AccountsPanel, WorkspaceSettings, type SettingsTab } from '../components/WorkspaceSettings';
+import { SkillsSettings } from '../components/SkillsSettings';
 import { WorkspaceConfirm, type ConfirmAction } from '../components/WorkspaceConfirm';
 
 const EditorPanel = lazy(() => import('../components/EditorPanel').then(m => ({ default: m.EditorPanel })));
@@ -23,8 +24,8 @@ const compactViews = [
   { id: 'chat', label: 'Chat', Icon: Bot }, { id: 'editor', label: 'Editor', Icon: FileCode2 },
   { id: 'terminal', label: 'Terminal', Icon: Terminal },
 ] as const;
-type View = typeof compactViews[number]['id'] | 'inspector' | 'history' | 'services' | 'tasks';
-type RightPane = 'chat' | 'settings' | 'history' | 'services' | 'tasks' | null;
+type View = typeof compactViews[number]['id'] | 'inspector' | 'accounts' | 'skills' | 'history' | 'services' | 'tasks';
+type RightPane = 'chat' | 'settings' | 'accounts' | 'skills' | 'history' | 'services' | 'tasks' | null;
 type Diff = { path: string; original: string; modified: string; context?: string };
 const minSidebarWidth = 244;
 const maxSidebarWidth = () => Math.max(minSidebarWidth, Math.min(560, Math.floor(window.innerWidth * 0.43)));
@@ -86,7 +87,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [historyTarget, setHistoryTarget] = useState<HTMLElement | null>(null);
   const [compactView, setCompactView] = useState<View>('chat');
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('accounts');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('users');
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalProject, setTerminalProject] = useState<string | null>(null);
   const lastSessionByProject = useRef(new Map<string, string>());
@@ -105,6 +106,9 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const scope = useRef(projectId);
   const admin = user.role === 'admin';
   const inspector = right === 'settings';
+  const accountsOpen = right === 'accounts';
+  const skillsOpen = right === 'skills';
+  const resizableRightOpen = inspector || accountsOpen || skillsOpen;
   const historyOpen = right === 'history' && Boolean(activeProject);
   const servicesOpen = right === 'services' && Boolean(activeProject) && admin;
   const tasksOpen = right === 'tasks' && Boolean(activeProject) && admin;
@@ -307,8 +311,14 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
       else lastSessionByProject.current.delete(id);
     }
   }, []);
-  const handleOpenAccounts = useCallback(() => showSettings('accounts'), []);
-  const handleOpenSkills = useCallback(() => showSettings('skills'), []);
+  const handleOpenAccounts = useCallback(() => {
+    setRight('accounts');
+    setCompactView('accounts');
+  }, []);
+  const handleOpenSkills = useCallback(() => {
+    setRight('skills');
+    setCompactView('skills');
+  }, []);
   const centerRef = useRef(center);
   centerRef.current = center;
   const openProjects = useCallback(() => {
@@ -410,7 +420,17 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
 
   function closeInspector() {
     setRight(center === 'editor' ? 'chat' : null);
-    setCompactView(prev => prev === 'inspector' ? center : prev);
+    setCompactView(prev => prev === 'inspector' || prev === 'accounts' || prev === 'skills' ? center : prev);
+  }
+
+  function toggleAccounts() {
+    if (accountsOpen) closeInspector();
+    else { setRight('accounts'); setCompactView('accounts'); }
+  }
+
+  function toggleSkills() {
+    if (skillsOpen) closeInspector();
+    else { setRight('skills'); setCompactView('skills'); }
   }
 
   function navigate(view: typeof compactViews[number]['id']) {
@@ -517,13 +537,13 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
       <main
         className="ide-workbench"
         data-center={center}
-        data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen)}
-        data-inspector={inspector}
+        data-right={Boolean(resizableRightOpen || chatDocked || historyOpen || servicesOpen || tasksOpen)}
+        data-inspector={resizableRightOpen}
         data-chat-docked={chatDocked}
         data-history={historyOpen}
         data-terminal={terminalOpen}
         style={
-          inspector
+          resizableRightOpen
             ? ({ '--inspector-width': `${clamp(inspectorWidth, 360, inspectorWidthLimit)}px` } as CSSProperties)
             : chatDocked
               ? ({ '--chat-width': `${clamp(chatWidth, minChatWidth, chatWidthLimit)}px` } as CSSProperties)
@@ -563,12 +583,12 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
             <ProjectTasksPanel project={activeProject} onCountChange={setTaskCount} />
           </div>
         </aside>}
-        {inspector && <>
+        {resizableRightOpen && <>
           <SidebarSplitter
             axis="x"
             className="ide-inspector-splitter"
             controls="workspace-inspector"
-            label="Resize settings panel"
+            label={`Resize ${accountsOpen ? 'accounts' : skillsOpen ? 'skills' : 'settings'} panel`}
             min={360}
             max={inspectorWidthLimit}
             step={24}
@@ -576,10 +596,32 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
             value={clamp(inspectorWidth, 360, inspectorWidthLimit)}
             onChange={setInspectorWidth}
           />
-          <aside id="workspace-inspector" className="ide-right ide-inspector-pane" aria-label="Workspace inspector">
-            <header className="ide-pane-bar ide-inspector-bar"><strong>Settings</strong><button type="button" className="ui-button" aria-label="Close inspector" onClick={closeInspector}><X size={16} /></button></header>
+          <aside id="workspace-inspector" className="ide-right ide-inspector-pane" aria-label={accountsOpen ? 'Accounts' : skillsOpen ? 'Skills' : 'Workspace inspector'}>
+            <header className="ide-pane-bar ide-inspector-bar">
+              <strong>{accountsOpen ? 'Accounts' : skillsOpen ? 'Skills' : 'Settings'}</strong>
+              <button type="button" className="ui-button" aria-label={`Close ${accountsOpen ? 'accounts' : skillsOpen ? 'skills' : 'inspector'}`} onClick={closeInspector}><X size={16} /></button>
+            </header>
             <div className="ide-fill ide-inspector-content">
-              <WorkspaceSettings key={settingsTab} user={user} roots={roots} projects={projects} projectId={activeProjectId ?? undefined} codexProfileId={(codexProfiles?.find(p => p.isDefault && p.connected) ?? codexProfiles?.find(p => p.connected))?.id} codexConnected={codex?.connected ?? false} agyCatalog={agyCatalog} defaultModel={defaultModel} onDefaultModelChange={setDefaultModel} initialTab={settingsTab} onCodexChange={setCodex} onSkillsChanged={() => setSkillsRevision(v => v + 1)} onAgyRoutingChanged={handleAgyRoutingChanged} />
+              {accountsOpen ? (
+                <AccountsPanel
+                  isAdmin={admin}
+                  projects={projects}
+                  projectId={activeProjectId ?? undefined}
+                  codexProfileId={(codexProfiles?.find(p => p.isDefault && p.connected) ?? codexProfiles?.find(p => p.connected))?.id}
+                  codexConnected={codex?.connected ?? false}
+                  agyCatalog={agyCatalog}
+                  defaultModel={defaultModel}
+                  onDefaultModelChange={setDefaultModel}
+                  onCodexChange={setCodex}
+                  onAgyRoutingChanged={handleAgyRoutingChanged}
+                />
+              ) : skillsOpen ? (
+                <div className="ide-settings-content settings-stack">
+                  <SkillsSettings projectId={activeProjectId ?? undefined} isAdmin={admin} onChanged={() => setSkillsRevision(v => v + 1)} />
+                </div>
+              ) : (
+                <WorkspaceSettings key={settingsTab} user={user} roots={roots} projects={projects} initialTab={settingsTab} onOpenAccounts={handleOpenAccounts} />
+              )}
             </div>
           </aside>
         </>}
@@ -612,6 +654,8 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
       <span><FolderOpen size={12} /> {activeProject?.name ?? 'No open project'}</span>
       {tabs.some(tab => tab.content !== tab.savedContent) && <span className="ide-unsaved">Unsaved changes</span>}
       <div className="ide-status-actions">
+        <button className="ui-button" type="button" aria-pressed={accountsOpen} title="Manage accounts and default model" onClick={toggleAccounts}><UserRound size={13} /> Accounts</button>
+        <button className="ui-button" type="button" aria-pressed={skillsOpen} title="Manage and sync skills" onClick={toggleSkills}><Sparkles size={13} /> Skills</button>
         {admin && <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={tasksOpen} title="View background tasks for this project" onClick={toggleTasks}><Activity size={13} /> Tasks{taskCount !== null ? ` (${taskCount})` : ''}</button>}
         {admin && <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={servicesOpen} title="Inspect Nginx, Supervisor, and Systemd configs for this project" onClick={toggleServices}><Server size={13} /> Services</button>}
         <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={terminalOpen} onClick={() => terminalOpen ? closeTerminal() : openTerminal()}><Terminal size={13} /> {terminalOpen ? 'Hide terminal' : 'Show terminal'}</button>

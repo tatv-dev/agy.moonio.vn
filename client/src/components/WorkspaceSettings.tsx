@@ -1,20 +1,17 @@
 import { ComposerPopover } from './ComposerPopover';
 import { DefaultProfileButton, ProfileQuotaLine } from './ProfileControls';
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Bot, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, UserRound, Users, X } from 'lucide-react';
+import { AlertTriangle, Bot, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
 import { ServerSettings } from './ServerSettings';
-import { SkillsSettings } from './SkillsSettings';
 import { UsersSettings } from './UsersSettings';
 import { UnifiedModelMenu, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
 import type { AllowedRoot, AuthUser, DefaultModelPref, Project } from '../lib/types';
 
 const sections = [
-  { id: 'accounts', label: 'Accounts', icon: UserRound, admin: false },
   { id: 'users', label: 'Users', icon: Users, admin: false },
-  { id: 'skills', label: 'Skills', icon: Sparkles, admin: false },
   { id: 'server', label: 'Server', icon: Server, admin: true },
   { id: 'audit', label: 'Audit', icon: ScrollText, admin: true },
 ] as const;
@@ -646,8 +643,27 @@ function DefaultModelCard({
   );
 }
 
-export function WorkspaceSettings({ user, roots, projects = [], projectId, codexProfileId, codexConnected = false, agyCatalog, defaultModel = null, onDefaultModelChange, initialTab = 'accounts', onCodexChange, onSkillsChanged, onAgyRoutingChanged }: {
-  user: AuthUser; roots: AllowedRoot[]; projects?: Project[]; projectId?: string; codexProfileId?: string; codexConnected?: boolean; agyCatalog?: AgyModelsState; defaultModel?: DefaultModelPref | null; onDefaultModelChange?: (next: DefaultModelPref | null) => void; initialTab?: SettingsTab; onCodexChange: (state: CodexAccountState) => void; onSkillsChanged?: () => void; onAgyRoutingChanged?: () => void;
+export function AccountsPanel({
+  isAdmin, projects = [], projectId, codexProfileId, codexConnected = false, agyCatalog, defaultModel = null, onDefaultModelChange, onCodexChange, onAgyRoutingChanged,
+}: {
+  isAdmin: boolean; projects?: Project[]; projectId?: string; codexProfileId?: string; codexConnected?: boolean; agyCatalog?: AgyModelsState; defaultModel?: DefaultModelPref | null; onDefaultModelChange?: (next: DefaultModelPref | null) => void; onCodexChange: (state: CodexAccountState) => void; onAgyRoutingChanged?: () => void;
+}) {
+  return (
+    <div className="ide-settings-content settings-stack">
+      <DefaultModelCard
+        projectId={projectId} codexProfileId={codexProfileId}
+        codexConnected={codexConnected}
+        agyCatalog={agyCatalog}
+        defaultModel={defaultModel}
+        onDefaultModelChange={(next) => onDefaultModelChange?.(next)}
+      />
+      {isAdmin && <><AgyAccount projects={projects} onRoutingChanged={onAgyRoutingChanged} /><CodexAccount onChange={onCodexChange} /></>}
+    </div>
+  );
+}
+
+export function WorkspaceSettings({ user, roots, projects = [], initialTab = 'users', onOpenAccounts }: {
+  user: AuthUser; roots: AllowedRoot[]; projects?: Project[]; initialTab?: SettingsTab; onOpenAccounts?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const admin = user.role === 'admin';
@@ -658,19 +674,8 @@ export function WorkspaceSettings({ user, roots, projects = [], projectId, codex
       {visible.map(({ id, label, icon: Icon }) => <button key={id} type="button" className="ui-button" aria-current={active.id === id ? 'page' : undefined} onClick={() => setTab(id)}><Icon size={15} /> {label}</button>)}
     </nav>
     <div className="ide-settings-content settings-stack" key={active.id}>
-      {active.id === 'accounts' && <>
-        <DefaultModelCard
-          projectId={projectId} codexProfileId={codexProfileId}
-          codexConnected={codexConnected}
-          agyCatalog={agyCatalog}
-          defaultModel={defaultModel}
-          onDefaultModelChange={(next) => onDefaultModelChange?.(next)}
-        />
-        {admin && <><AgyAccount projects={projects} onRoutingChanged={onAgyRoutingChanged} /><CodexAccount onChange={onCodexChange} /></>}
-      </>}
       {active.id === 'users' && (admin ? <UsersSettings currentUser={user} projects={projects} /> : <PasswordDisclosure user={user} />)}
-      {active.id === 'skills' && <SkillsSettings projectId={projectId} isAdmin={admin} onChanged={onSkillsChanged} />}
-      {active.id === 'server' && admin && <ServerSettings roots={roots} onOpenAccounts={() => setTab('accounts')} />}
+      {active.id === 'server' && admin && <ServerSettings roots={roots} onOpenAccounts={() => onOpenAccounts?.()} />}
       {active.id === 'audit' && admin && <AuditSettings />}
     </div>
   </div>;

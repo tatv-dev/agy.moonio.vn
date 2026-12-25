@@ -1254,7 +1254,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               )}
             </header>
             {matchingSkills.length === 0 ? (
-              <p className="composer-skill-empty">No matching skills. Create one in Settings → Skills.</p>
+              <p className="composer-skill-empty">No matching skills. Open Skills to create or sync one.</p>
             ) : (
               <div className="composer-skill-list">
                 {matchingSkills.map((skill, idx) => (
