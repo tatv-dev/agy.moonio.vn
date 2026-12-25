@@ -2,7 +2,7 @@ import os from 'node:os';
 import type { FastifyInstance } from 'fastify';
 import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
 import { diagnosticCache } from './diagnostic-cache.js';
-import { checkAgyRuntime, checkAgyVersion, checkCodexRuntime } from './runtime-status.js';
+import { checkAgyRuntime, checkAgyVersion, checkCliUpdate, checkCodexRuntime, updateCli } from './runtime-status.js';
 import {
   AGY_QUOTA_TTL_MS,
   fetchAgyProfileQuota,
@@ -32,7 +32,7 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
   const runtimeReadiness = diagnosticCache(async () => {
     const agy = await agyVersion.get();
     const service = getServiceIdentity();
-    const [agyStatus, codex] = await Promise.all([checkAgyRuntime(agy.cli), checkCodexRuntime()]);
+    const [agyStatus, codex] = await Promise.all([checkAgyRuntime(agy.cli, undefined, agy.version), checkCodexRuntime()]);
     return {
       checkedAt: agy.checkedAt < codex.checkedAt ? agy.checkedAt : codex.checkedAt,
       runtimes: [
@@ -67,6 +67,41 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
         ? { ...r, runAs: getCliRunAs('codex') || service.label, liveProcesses: liveCodex }
         : { ...r, runAs: getCliRunAs('agy') || service.label }),
     };
+  });
+
+  app.get('/api/system/runtime-updates', {
+    preHandler: requireAdmin,
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+  }, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const data = await runtimeReadiness.get();
+    const agyVer = data.runtimes.find(r => r.id === 'agy')?.version;
+    const codexVer = data.runtimes.find(r => r.id === 'codex')?.version;
+    const [agy, codex] = await Promise.all([
+      checkCliUpdate('agy', agyVer),
+      checkCliUpdate('codex', codexVer),
+    ]);
+    return { checkedAt: new Date().toISOString(), updates: { agy, codex } };
+  });
+
+  app.post('/api/system/runtime-update', {
+    preHandler: requireAdmin,
+    config: { rateLimit: { max: 4, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const id = (req.body as { id?: unknown } | undefined)?.id;
+    if (id !== 'agy' && id !== 'codex') {
+      return reply.code(400).send({ error: 'Invalid runtime ID. Expected "agy" or "codex".' });
+    }
+    const result = await updateCli(id);
+    if (id === 'codex' && result.ok) stopCodex();
+    agyVersion.clear();
+    runtimeReadiness.clear();
+    logAudit(req.authUser!.id, 'system.cli_update', `${id}:${result.previousVersion ?? 'unknown'}->${result.version ?? 'unknown'}:${result.ok ? 'ok' : 'failed'}`, req.ip);
+    if (!result.ok) {
+      return reply.code(502).send({ error: result.detail, ...result });
+    }
+    return result;
   });
 
   app.get('/api/system/cache', adminReads, async (_req, reply) => {

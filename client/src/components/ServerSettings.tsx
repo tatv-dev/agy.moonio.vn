@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, Database, FolderCheck, FolderLock, RefreshCw, Server, Trash2, Users, Wrench, X } from 'lucide-react';
+import { AlertTriangle, ArrowUpCircle, Check, ChevronDown, Database, FolderCheck, FolderLock, RefreshCw, Server, Trash2, Users, Wrench, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AllowedRoot } from '../lib/types';
 
-type RuntimeCheck = { runAs?: string; liveProcesses?: { profileId: string; pid: number; runAs: string }[]; id: 'agy' | 'codex'; cli: 'available' | 'unavailable' | 'unknown'; auth: 'signed_in' | 'signed_out' | 'unknown'; detail: string };
+type RuntimeCheck = { runAs?: string; liveProcesses?: { profileId: string; pid: number; runAs: string }[]; id: 'agy' | 'codex'; cli: 'available' | 'unavailable' | 'unknown'; auth: 'signed_in' | 'signed_out' | 'unknown'; version?: string; detail: string };
 type RuntimeStatus = { checkedAt: number | string; runtimes: RuntimeCheck[] };
+type CliUpdateInfo = { id: 'agy' | 'codex'; currentVersion: string | null; latestVersion: string | null; updateAvailable: boolean; error?: string };
+type RuntimeUpdatesResponse = { checkedAt: string; updates: { agy: CliUpdateInfo; codex: CliUpdateInfo } };
+type CliUpdateResult = { id: 'agy' | 'codex'; ok: boolean; previousVersion: string | null; version: string | null; detail: string };
 type CacheStatus = { caches: { id: string; label: string; location?: string; entries: number; bytes?: number }[] };
 
 function formatBytes(bytes?: number): string {
@@ -76,6 +79,11 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
   const [cacheCycle, setCacheCycle] = useState(0);
   const [confirming, setConfirming] = useState<string>();
   const [clearing, setClearing] = useState<string>();
+  const [updates, setUpdates] = useState<RuntimeUpdatesResponse['updates']>();
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updatingId, setUpdatingId] = useState<'agy' | 'codex'>();
+  const [updateNotice, setUpdateNotice] = useState('');
+  const [updateError, setUpdateError] = useState('');
 
   const [identities, setIdentities] = useState<CliIdentitiesResponse>();
   const [identitiesLoading, setIdentitiesLoading] = useState(true);
@@ -237,6 +245,44 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
     }
   }
 
+  async function checkUpdates() {
+    if (checkingUpdates || updatingId) return;
+    setCheckingUpdates(true);
+    setUpdateError('');
+    setUpdateNotice('');
+    try {
+      const res = await api<RuntimeUpdatesResponse>('/api/system/runtime-updates', { cache: 'no-store' });
+      setUpdates(res.updates);
+    } catch (err) {
+      setUpdateError(message(err, 'Could not check for CLI updates.'));
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }
+
+  async function runCliUpdate(id: 'agy' | 'codex') {
+    if (updatingId || checkingUpdates) return;
+    if (!window.confirm(`Update ${runtimeLabel[id]} to the latest version?`)) return;
+    setUpdatingId(id);
+    setUpdateError('');
+    setUpdateNotice('');
+    try {
+      const res = await api<CliUpdateResult>('/api/system/runtime-update', {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      });
+      setUpdateNotice(res.detail || `${runtimeLabel[id]} updated to ${res.version ?? 'latest'}.`);
+      setChecking(true);
+      setCycle(v => v + 1);
+      const latest = await api<RuntimeUpdatesResponse>('/api/system/runtime-updates', { cache: 'no-store' }).catch(() => null);
+      if (latest) setUpdates(latest.updates);
+    } catch (err) {
+      setUpdateError(message(err, `Could not update ${runtimeLabel[id]}.`));
+    } finally {
+      setUpdatingId(undefined);
+    }
+  }
+
   async function clear(id: string, label: string) {
     if (checking || loadingCache || clearing) return;
     setClearing(id); setCacheError(''); setNotice('');
@@ -253,15 +299,55 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
     <section className="settings-card" aria-labelledby="runtime-heading">
       <div className="settings-card-toolbar">
         <header className="settings-card-heading"><Server size={17} /><h3 id="runtime-heading">Provider readiness</h3></header>
-        <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label={status ? 'Refresh' : 'Check now'} title={status ? 'Refresh' : 'Check now'} disabled={checking || loadingCache || !!clearing} onClick={() => { setChecking(true); setCheckError(''); setCacheError(''); setConfirming(undefined); setNotice(''); setCycle(v => v + 1); }}><RefreshCw size={16} aria-hidden="true" /></button>
+        <div className="settings-actions">
+          <button
+            type="button"
+            className="ui-button settings-secondary"
+            disabled={checking || checkingUpdates || !!updatingId}
+            onClick={() => void checkUpdates()}
+          >
+            <ArrowUpCircle size={14} aria-hidden="true" />
+            {checkingUpdates ? 'Checking…' : 'Check updates'}
+          </button>
+          <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label={status ? 'Refresh' : 'Check now'} title={status ? 'Refresh' : 'Check now'} disabled={checking || loadingCache || !!clearing || !!updatingId} onClick={() => { setChecking(true); setCheckError(''); setCacheError(''); setUpdateError(''); setUpdateNotice(''); setConfirming(undefined); setNotice(''); setCycle(v => v + 1); }}><RefreshCw size={16} aria-hidden="true" /></button>
+        </div>
       </div>
       <p>Checks the CLI and sign-in separately using the server configuration. No conversation or model request is sent.</p>
       {checking && <p role="status">Checking server…</p>}
       {checkError && <p className="chat-error" role="alert">{checkError}{status && ' Showing the last successful check.'}</p>}
+      {updateError && <p className="chat-error" role="alert">{updateError}</p>}
+      {updateNotice && <p className="settings-positive" role="status">{updateNotice}</p>}
       {status && <>
-        <ul className="settings-audit-list">{status.runtimes.map(runtime => <li key={runtime.id}>
-          <div className="settings-card-toolbar"><strong>{runtimeLabel[runtime.id]}</strong><span className="settings-status" data-tone={runtime.cli === 'available' && runtime.auth === 'signed_in' ? 'positive' : 'warning'}>{runtime.cli === 'available' && runtime.auth === 'signed_in' ? 'CLI and sign-in OK' : 'Not confirmed ready'}</span></div>
-          <dl className="settings-profile"><div><dt>CLI</dt><dd>{cliLabel[runtime.cli]}</dd></div><div><dt>Sign-in</dt><dd>{authLabel[runtime.auth]}</dd></div></dl>
+        <ul className="settings-audit-list">{status.runtimes.map(runtime => {
+          const updateInfo = updates?.[runtime.id];
+          return <li key={runtime.id}>
+            <div className="settings-card-toolbar">
+              <strong>{runtimeLabel[runtime.id]}</strong>
+              <div className="settings-actions">
+                {updateInfo && (
+                  updateInfo.error ? (
+                    <span className="settings-status" data-tone="warning" title={updateInfo.error}>Update check failed</span>
+                  ) : updateInfo.updateAvailable && updateInfo.latestVersion ? (
+                    <span className="settings-status" data-tone="warning">Update available: v{updateInfo.latestVersion}</span>
+                  ) : updateInfo.latestVersion ? (
+                    <span className="settings-status" data-tone="positive">Up to date (v{updateInfo.latestVersion})</span>
+                  ) : null
+                )}
+                <span className="settings-status" data-tone={runtime.cli === 'available' && runtime.auth === 'signed_in' ? 'positive' : 'warning'}>{runtime.cli === 'available' && runtime.auth === 'signed_in' ? 'CLI and sign-in OK' : 'Not confirmed ready'}</span>
+                {runtime.cli === 'available' && (
+                  <button
+                    type="button"
+                    className="ui-button settings-secondary"
+                    disabled={!!updatingId || checking}
+                    onClick={() => void runCliUpdate(runtime.id)}
+                  >
+                    <ArrowUpCircle size={13} aria-hidden="true" />
+                    {updatingId === runtime.id ? 'Updating…' : 'Update'}
+                  </button>
+                )}
+              </div>
+            </div>
+            <dl className="settings-profile"><div><dt>CLI</dt><dd>{cliLabel[runtime.cli]}</dd></div><div><dt>Version</dt><dd><code>{runtime.version || '—'}</code></dd></div><div><dt>Sign-in</dt><dd>{authLabel[runtime.auth]}</dd></div></dl>
           {runtime.runAs && <p>Configured user/group: <code>{runtime.runAs}</code></p>}
           {runtime.id === 'codex' && runtime.liveProcesses !== undefined && (
             <p>
@@ -282,7 +368,8 @@ export function ServerSettings({ roots, onOpenAccounts }: { roots: AllowedRoot[]
             </p>
           )}
           <p>{runtime.detail}</p>
-        </li>)}</ul>
+        </li>;
+        })}</ul>
         <p>Last checked: {new Date(status.checkedAt).toLocaleString()}</p>
       </>}
       <div className="settings-actions"><button type="button" className="ui-button settings-secondary" onClick={onOpenAccounts}>Manage provider accounts</button></div>
