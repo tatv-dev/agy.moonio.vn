@@ -512,7 +512,6 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
       </nav>
       <div className="work-actions">
         {status && admin && !status.agy.available && <button type="button" className="ui-button cli-status" onClick={() => showSettings('server')} title="Server readiness"><span className="indicator" />AGY CLI unavailable</button>}
-        <button type="button" className="ui-button ide-desktop" aria-label="Toggle terminal dock" title="Toggle terminal dock" aria-pressed={terminalOpen} disabled={!activeProject} onClick={() => terminalOpen ? closeTerminal() : openTerminal()}><Terminal size={17} /></button>
         <a href="/ssh" target="_blank" rel="noopener noreferrer" className="ui-button" aria-label="Open SSH Manager in new tab" title="SSH Manager (new tab)"><Server size={17} /></a>
         <a href="/db" target="_blank" rel="noopener noreferrer" className="ui-button" aria-label="Open Database Manager in new tab" title="Database Manager (new tab)"><Database size={17} /></a>
         <a href="/rest" target="_blank" rel="noopener noreferrer" className="ui-button" aria-label="Open API Client in new tab" title="API Client (new tab)"><Send size={17} /></a>

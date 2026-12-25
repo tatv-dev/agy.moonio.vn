@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { Eraser, Play, Plus, RotateCw, Terminal, Trash2, X } from 'lucide-react';
+import { Eraser, Plus, RotateCw, Terminal, Trash2, X } from 'lucide-react';
 import { api, buildWsUrl } from '../lib/api';
 import type { Project } from '../lib/types';
 
@@ -340,16 +340,6 @@ export function TerminalDrawer({ project, theme, onClose }: TerminalDrawerProps)
           </button>
           <button
             type="button"
-            onClick={() => activeActions?.sendKey('agy\r')}
-            disabled={!activeId}
-            className="ui-button terminal-agy-btn"
-            title="Run agy interactive CLI"
-          >
-            <Play size={11} aria-hidden="true" />
-            <span>agy</span>
-          </button>
-          <button
-            type="button"
             onClick={() => activeActions?.clear()}
             disabled={!activeId}
             className="ui-button terminal-icon-btn"
@@ -395,7 +385,6 @@ export function TerminalDrawer({ project, theme, onClose }: TerminalDrawerProps)
           { label: 'Up', seq: '\x1b[A' },
           { label: 'Down', seq: '\x1b[B' },
           { label: 'Enter', seq: '\r' },
-          { label: 'agy', seq: 'agy\r' },
         ].map((k) => (
           <button
             key={k.label}
