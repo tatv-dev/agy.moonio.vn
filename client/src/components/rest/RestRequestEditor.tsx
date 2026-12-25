@@ -1175,7 +1175,10 @@ export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChan
                   sandbox=""
                   title="Response preview"
                   className="rest-preview-frame"
-                  srcDoc={tab.response.body}
+                  srcDoc={`<!doctype html><style>
+                    :root { color-scheme: light dark; }
+                    html, body { background-color: transparent !important; color: CanvasText; }
+                  </style>${tab.response.body}`}
                 />
               ) : (
                 <pre className="rest-response-pre" data-wrap={wordWrap}>
