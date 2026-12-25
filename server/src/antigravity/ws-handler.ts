@@ -20,6 +20,7 @@ import { localManager } from './local-runtime.js';
 import { externalManager } from '../external/runtime.js';
 import { getSshServerWithSecrets } from '../ssh/store.js';
 import { openSshConnection, sftpManager } from '../ssh/connection.js';
+import { isRestScriptsWorkspace } from '../rest-client/ai-policy.js';
 
 function checkWsOrigin(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
@@ -83,7 +84,7 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
 
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     if (url.pathname === '/ws/acp') {
-      if (!user.permissions.chat) {
+      if (!user.permissions.chat && !user.permissions.chatRest) {
         socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
         socket.destroy();
         return;
@@ -145,6 +146,11 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
   }
   if (!canUserAccessProject(user, projectRow.project_id)) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'Access denied: project is not assigned to this account' } }));
+    ws.close();
+    return;
+  }
+  if (!user.permissions.chat && !(user.permissions.chatRest && isRestScriptsWorkspace(projectRow.root_path))) {
+    ws.send(JSON.stringify({ type: 'error', payload: { message: 'Access denied: CHAT permission is required for this project' } }));
     ws.close();
     return;
   }

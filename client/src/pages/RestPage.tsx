@@ -121,7 +121,8 @@ export function RestPage({
   onToggleTheme,
   onLogout,
 }: RestPageProps) {
-  const canChat = user.role === "admin" || user.permissions?.chat !== false;
+  const canHomeAgy = user.role === "admin" || user.permissions?.chat !== false;
+  const canChatRest = user.role === "admin" || Boolean(user.permissions?.chatRest);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const v = Number(localStorage.getItem("agy-rest-sidebar-width") ?? 268);
     return clamp(
@@ -132,9 +133,9 @@ export function RestPage({
   });
   const [sidebarWidthLimit, setSidebarWidthLimit] =
     useState(maxRestSidebarWidth);
-  const [aiOpen, setAiOpen] = useState(() => canChat);
+  const [aiOpen, setAiOpen] = useState(() => canChatRest);
   const [aiTab, setAiTab] = useState<"chat" | "files" | "environments">(() =>
-    canChat ? "chat" : "environments",
+    canChatRest ? "chat" : "environments",
   );
   const [aiWidth, setAiWidth] = useState(() => {
     const v = Number(localStorage.getItem("agy-rest-ai-width") ?? 420);
@@ -211,7 +212,7 @@ export function RestPage({
 
   useEffect(() => {
     if (
-      canChat &&
+      canChatRest &&
       aiOpen &&
       (aiTab === "chat" || aiTab === "files") &&
       !aiProject &&
@@ -220,7 +221,7 @@ export function RestPage({
     ) {
       void loadAiWorkspace();
     }
-  }, [canChat, aiOpen, aiTab, aiProject, aiLoading, aiError, loadAiWorkspace]);
+  }, [canChatRest, aiOpen, aiTab, aiProject, aiLoading, aiError, loadAiWorkspace]);
 
   async function openScriptFile(filePath: string) {
     if (!aiProject) return;
@@ -1720,7 +1721,7 @@ export function RestPage({
           >
             <Layers size={15} />
           </button>
-          {canChat && (
+          {canChatRest && (
             <button
               type="button"
               className="ui-button settings-secondary"
@@ -1747,7 +1748,7 @@ export function RestPage({
               <span>AI</span>
             </button>
           )}
-          {canChat && (
+          {canHomeAgy && (
             <a
               href="/"
               className="ui-button settings-secondary ssh-icon-btn"
@@ -2486,7 +2487,7 @@ export function RestPage({
                   role="tablist"
                   aria-label="Right sidebar view"
                 >
-                  {canChat && (
+                  {canChatRest && (
                     <>
                       <button
                         type="button"
@@ -2677,7 +2678,7 @@ export function RestPage({
                   )}
                 </div>
 
-                {canChat &&
+                {canChatRest &&
                   (aiLoading ? (
                     <p
                       className="db-sidebar-empty"

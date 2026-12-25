@@ -148,8 +148,8 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
 
   app.get('/api/rest/ai-workspace', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    if (!req.authUser?.permissions.chat) {
-      return reply.code(403).send({ error: 'Access denied: CHAT permission is required for AI assistant' });
+    if (!req.authUser?.permissions.chatRest) {
+      return reply.code(403).send({ error: 'Access denied: CHAT_REST permission is required for REST AI assistant' });
     }
     const scriptsDir = config.restScriptsDir;
     try {

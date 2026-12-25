@@ -8,6 +8,7 @@ export const SESSION_COOKIE_NAME = 'agy_session';
 
 export interface ToolPermissions {
   chat: boolean;
+  chatRest: boolean;
   rest: boolean;
   db: boolean;
   ssh: boolean;
@@ -56,7 +57,7 @@ export function authenticateSessionToken(rawToken: string | undefined): AuthUser
   const row = db
     .prepare(
       `SELECT s.id as session_id, s.expires_at, u.id as user_id, u.username, u.role, u.is_active,
-              u.allow_chat, u.allow_rest, u.allow_db, u.allow_ssh
+              u.allow_chat, u.allow_chat_rest, u.allow_rest, u.allow_db, u.allow_ssh
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`,
@@ -70,6 +71,7 @@ export function authenticateSessionToken(rawToken: string | undefined): AuthUser
         role: 'admin' | 'viewer';
         is_active: number;
         allow_chat: number;
+        allow_chat_rest: number;
         allow_rest: number;
         allow_db: number;
         allow_ssh: number;
@@ -89,9 +91,10 @@ export function authenticateSessionToken(rawToken: string | undefined): AuthUser
     sessionId: row.session_id,
     permissions:
       row.role === 'admin'
-        ? { chat: true, rest: true, db: true, ssh: true }
+        ? { chat: true, chatRest: true, rest: true, db: true, ssh: true }
         : {
             chat: row.allow_chat !== 0,
+            chatRest: row.allow_chat_rest === 1,
             rest: row.allow_rest === 1,
             db: row.allow_db === 1,
             ssh: row.allow_ssh === 1,
@@ -150,9 +153,19 @@ function requireToolPermission(tool: keyof ToolPermissions) {
 }
 
 export const requireChatAccess = requireToolPermission('chat');
+export const requireChatRestAccess = requireToolPermission('chatRest');
 export const requireRestAccess = requireToolPermission('rest');
 export const requireDbAccess = requireToolPermission('db');
 export const requireSshAccess = requireToolPermission('ssh');
+
+export async function requireAnyChatAccess(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  await requireAuth(req, reply);
+  if (reply.sent) return;
+  if (!req.authUser?.permissions.chat && !req.authUser?.permissions.chatRest) {
+    reply.code(403).send({ error: 'Access denied: CHAT or CHAT_REST permission is required' });
+    return;
+  }
+}
 
 export async function requireCodexOwner(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   await requireAdmin(req, reply);

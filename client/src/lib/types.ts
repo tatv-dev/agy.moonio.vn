@@ -7,6 +7,7 @@ export interface DefaultModelPref {
 
 export interface ToolPermissions {
   chat: boolean;
+  chatRest: boolean;
   rest: boolean;
   db: boolean;
   ssh: boolean;

@@ -4,9 +4,10 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { logAudit, requireAdmin, requireChatAccess } from '../auth/session.js';
+import { logAudit, requireAdmin, requireAnyChatAccess, requireChatAccess, type AuthUser } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import { canUserAccessProject, listUserAllowedPaths, listUserProjectIds } from '../projects/access.js';
+import { isRestScriptsWorkspace } from '../rest-client/ai-policy.js';
 import { acpManager } from './acp-bridge.js';
 import { codexFor, deleteCodexSession, getCodexLiveStatus } from '../codex/provider.js';
 import { deriveSessionTitle, isDefaultSessionTitle } from './session-title.js';
@@ -42,10 +43,16 @@ function getLiveStatus(sessionId: string, mode: string) {
   return acpManager.getLiveStatus(sessionId);
 }
 
+function canUserUseProjectChat(user: AuthUser, rootPath: string | null | undefined): boolean {
+  if (user.role === 'admin' || user.permissions.chat) return true;
+  if (user.permissions.chatRest && rootPath && isRestScriptsWorkspace(rootPath)) return true;
+  return false;
+}
+
 export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/local/models', {
     onRequest: async (_req, reply) => { reply.header('Cache-Control', 'no-store'); },
-    preHandler: requireChatAccess,
+    preHandler: requireAnyChatAccess,
   }, async (_req, reply) => {
     try {
       return { models: await listLocalModels() };
@@ -54,21 +61,29 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get('/api/agy/models', { preHandler: requireChatAccess, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get('/api/agy/models', { preHandler: requireAnyChatAccess, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const query = z.object({ projectId: z.string().min(1).optional(), load: z.enum(['auto', 'refresh']).optional() }).safeParse(req.query);
     if (!query.success) return reply.code(400).send({ error: 'Invalid project ID' });
     const { projectId } = query.data;
-    if (projectId && !canUserAccessProject(req.authUser!, projectId)) return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
     const project = projectId ? getProjectById(projectId) : null;
     if (projectId && !project) return reply.code(404).send({ error: 'Project not found' });
+    if (projectId && !canUserAccessProject(req.authUser!, projectId)) return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    if (project && !canUserUseProjectChat(req.authUser!, project.root_path)) {
+      return reply.code(403).send({ error: 'Access denied: CHAT permission is required for this project' });
+    }
     const profileId = getProjectAgyProfileId(req.authUser!.id, projectId);
     const cached = acpManager.getCachedModels(profileId);
     const { load } = query.data;
     if (!load || (cached?.options.length && load !== 'refresh')) return { models: cached };
     const user = req.authUser!;
-    const root = project?.root_path ?? (user.role === 'admin' ? config.allowedRoots[0]
-      : listUserAllowedPaths(user.id)[0] ?? listUserProjectIds(user.id).map(getProjectById).find(Boolean)?.root_path);
+    const root = project?.root_path ?? (
+      !user.permissions.chat && user.permissions.chatRest
+        ? config.restScriptsDir
+        : user.role === 'admin'
+          ? config.allowedRoots[0]
+          : listUserAllowedPaths(user.id)[0] ?? listUserProjectIds(user.id).map(getProjectById).find(Boolean)?.root_path
+    );
     if (!root) return reply.code(409).send({ error: 'Open an assigned project to load Gemini models.' });
     try {
       const models = await acpManager.loadModels(profileId, root);
@@ -78,11 +93,14 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get('/api/projects/:id/sessions', { preHandler: requireChatAccess }, async (req, reply) => {
+  app.get('/api/projects/:id/sessions', { preHandler: requireAnyChatAccess }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const project = getProjectById(id);
     if (!project) return reply.code(404).send({ error: 'Project not found' });
     if (!canUserAccessProject(req.authUser!, id)) return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    if (!canUserUseProjectChat(req.authUser!, project.root_path)) {
+      return reply.code(403).send({ error: 'Access denied: CHAT permission is required for this project' });
+    }
 
     const db = getDb();
     const isAdmin = req.authUser!.role === 'admin';
@@ -164,11 +182,14 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { sessions };
   });
 
-  app.post('/api/projects/:id/sessions', { preHandler: requireChatAccess }, async (req, reply) => {
+  app.post('/api/projects/:id/sessions', { preHandler: requireAnyChatAccess }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const project = getProjectById(id);
     if (!project) return reply.code(404).send({ error: 'Project not found' });
     if (!canUserAccessProject(req.authUser!, id)) return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    if (!canUserUseProjectChat(req.authUser!, project.root_path)) {
+      return reply.code(403).send({ error: 'Access denied: CHAT permission is required for this project' });
+    }
 
     const parsed = CreateSessionSchema.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid session payload' });
@@ -212,7 +233,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { session };
   });
 
-  app.get('/api/sessions/:sessionId', { preHandler: requireChatAccess }, async (req, reply) => {
+  app.get('/api/sessions/:sessionId', { preHandler: requireAnyChatAccess }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
     const isAdmin = req.authUser!.role === 'admin';
@@ -228,10 +249,14 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     if (!canUserAccessProject(req.authUser!, session.project_id)) {
       return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
     }
+    const sessionProject = getProjectById(session.project_id);
+    if (!canUserUseProjectChat(req.authUser!, sessionProject?.root_path)) {
+      return reply.code(403).send({ error: 'Access denied: CHAT permission is required for this project' });
+    }
     return { session };
   });
 
-  app.post('/api/sessions/:sessionId/provider', { preHandler: requireChatAccess }, async (req, reply) => {
+  app.post('/api/sessions/:sessionId/provider', { preHandler: requireAnyChatAccess }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const parsed = SwitchProviderSchema.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid provider mode' });
@@ -244,6 +269,10 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     if (!existing) return reply.code(404).send({ error: 'Session not found' });
     if (!canUserAccessProject(req.authUser!, existing.project_id)) {
       return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    }
+    const existingProject = getProjectById(existing.project_id);
+    if (!canUserUseProjectChat(req.authUser!, existingProject?.root_path)) {
+      return reply.code(403).send({ error: 'Access denied: CHAT permission is required for this project' });
     }
 
     const busy = { error: 'Wait for the current turn to finish before switching providers or models.' };
@@ -333,7 +362,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { session };
   });
 
-  app.post('/api/sessions/:sessionId/fork', { preHandler: requireChatAccess }, async (req, reply) => {
+  app.post('/api/sessions/:sessionId/fork', { preHandler: requireAnyChatAccess }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
     const isAdmin = req.authUser!.role === 'admin';
@@ -346,6 +375,10 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     if (!source) return reply.code(404).send({ error: 'Session not found' });
     if (!canUserAccessProject(req.authUser!, source.project_id)) {
       return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    }
+    const sourceProject = getProjectById(source.project_id);
+    if (!canUserUseProjectChat(req.authUser!, sourceProject?.root_path)) {
+      return reply.code(403).send({ error: 'Access denied: CHAT permission is required for this project' });
     }
     if (getLiveStatus(sessionId, source.mode) === 'running') {
       return reply.code(409).send({ error: 'Wait for the current turn to finish before forking.' });
@@ -423,7 +456,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  app.get('/api/sessions/:sessionId/messages', { preHandler: requireChatAccess }, async (req, reply) => {
+  app.get('/api/sessions/:sessionId/messages', { preHandler: requireAnyChatAccess }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
     const isAdmin = req.authUser!.role === 'admin';
@@ -433,6 +466,10 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     if (!existing) return reply.code(404).send({ error: 'Session not found' });
     if (!canUserAccessProject(req.authUser!, existing.project_id)) {
       return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    }
+    const existingProject = getProjectById(existing.project_id);
+    if (!canUserUseProjectChat(req.authUser!, existingProject?.root_path)) {
+      return reply.code(403).send({ error: 'Access denied: CHAT permission is required for this project' });
     }
 
     const page = z.object({

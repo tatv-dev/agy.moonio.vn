@@ -20,6 +20,7 @@ import { agyProfileExists } from '../antigravity/agy-profiles.js';
 
 const ToolPermissionsSchema = z.object({
   chat: z.boolean().default(true),
+  chatRest: z.boolean().default(false),
   rest: z.boolean().default(false),
   db: z.boolean().default(false),
   ssh: z.boolean().default(false),
@@ -32,7 +33,7 @@ const CreateUserSchema = z.object({
   projectIds: z.array(z.string().trim().min(1).max(128)).max(200).optional().default([]),
   allowedPaths: z.array(z.string().trim().min(1).max(1024)).max(200).optional().default([]),
   agyProfileId: z.string().trim().min(1).max(64).nullable().optional().default(null),
-  permissions: ToolPermissionsSchema.optional().default({ chat: true, rest: false, db: false, ssh: false }),
+  permissions: ToolPermissionsSchema.optional().default({ chat: true, chatRest: false, rest: false, db: false, ssh: false }),
 });
 
 const UpdateUserSchema = z.object({
@@ -126,7 +127,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
       const user = db
         .prepare(
-          'SELECT id, username, password_hash, role, is_active, allow_chat, allow_rest, allow_db, allow_ssh, failed_attempts, locked_until FROM users WHERE username = ?',
+          'SELECT id, username, password_hash, role, is_active, allow_chat, allow_chat_rest, allow_rest, allow_db, allow_ssh, failed_attempts, locked_until FROM users WHERE username = ?',
         )
         .get(username) as
         | {
@@ -136,6 +137,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             role: 'admin' | 'viewer';
             is_active: number;
             allow_chat: number;
+            allow_chat_rest: number;
             allow_rest: number;
             allow_db: number;
             allow_ssh: number;
@@ -201,9 +203,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
           role: user.role,
           permissions:
             user.role === 'admin'
-              ? { chat: true, rest: true, db: true, ssh: true }
+              ? { chat: true, chatRest: true, rest: true, db: true, ssh: true }
               : {
                   chat: user.allow_chat !== 0,
+                  chatRest: user.allow_chat_rest === 1,
                   rest: user.allow_rest === 1,
                   db: user.allow_db === 1,
                   ssh: user.allow_ssh === 1,
@@ -296,7 +299,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     const rows = db
       .prepare(
-        'SELECT id, username, role, is_active, allow_chat, allow_rest, allow_db, allow_ssh, agy_profile_id, created_at, updated_at FROM users ORDER BY created_at ASC',
+        'SELECT id, username, role, is_active, allow_chat, allow_chat_rest, allow_rest, allow_db, allow_ssh, agy_profile_id, created_at, updated_at FROM users ORDER BY created_at ASC',
       )
       .all() as Array<{
         id: string;
@@ -304,6 +307,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         role: 'admin' | 'viewer';
         is_active: number;
         allow_chat: number;
+        allow_chat_rest: number;
         allow_rest: number;
         allow_db: number;
         allow_ssh: number;
@@ -324,9 +328,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         agyProfileId: u.agy_profile_id,
         permissions:
           u.role === 'admin'
-            ? { chat: true, rest: true, db: true, ssh: true }
+            ? { chat: true, chatRest: true, rest: true, db: true, ssh: true }
             : {
                 chat: u.allow_chat !== 0,
+                chatRest: u.allow_chat_rest === 1,
                 rest: u.allow_rest === 1,
                 db: u.allow_db === 1,
                 ssh: u.allow_ssh === 1,
@@ -358,18 +363,19 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const id = crypto.randomUUID();
     const now = Date.now();
     const passwordHash = hashPassword(password);
-    const effectivePerms = role === 'admin' ? { chat: true, rest: true, db: true, ssh: true } : permissions;
+    const effectivePerms = role === 'admin' ? { chat: true, chatRest: true, rest: true, db: true, ssh: true } : permissions;
     let assigned: string[] = [];
     let assignedPaths: string[] = [];
     try {
       db.prepare(
-        'INSERT INTO users (id, username, password_hash, role, is_active, allow_chat, allow_rest, allow_db, allow_ssh, agy_profile_id, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, NULL, ?, ?)',
+        'INSERT INTO users (id, username, password_hash, role, is_active, allow_chat, allow_chat_rest, allow_rest, allow_db, allow_ssh, agy_profile_id, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)',
       ).run(
         id,
         username,
         passwordHash,
         role,
         effectivePerms.chat ? 1 : 0,
+        effectivePerms.chatRest ? 1 : 0,
         effectivePerms.rest ? 1 : 0,
         effectivePerms.db ? 1 : 0,
         effectivePerms.ssh ? 1 : 0,
@@ -416,7 +422,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
     const db = getDb();
     const target = db
-      .prepare('SELECT id, username, role, is_active, allow_chat, allow_rest, allow_db, allow_ssh, agy_profile_id, created_at FROM users WHERE id = ?')
+      .prepare('SELECT id, username, role, is_active, allow_chat, allow_chat_rest, allow_rest, allow_db, allow_ssh, agy_profile_id, created_at FROM users WHERE id = ?')
       .get(id) as
       | {
           id: string;
@@ -424,6 +430,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
           role: 'admin' | 'viewer';
           is_active: number;
           allow_chat: number;
+          allow_chat_rest: number;
           allow_rest: number;
           allow_db: number;
           allow_ssh: number;
@@ -445,9 +452,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const nextAgyProfileId = parsed.data.agyProfileId !== undefined ? parsed.data.agyProfileId : target.agy_profile_id;
     const nextPerms =
       nextRole === 'admin'
-        ? { chat: true, rest: true, db: true, ssh: true }
+        ? { chat: true, chatRest: true, rest: true, db: true, ssh: true }
         : parsed.data.permissions ?? {
             chat: target.allow_chat !== 0,
+            chatRest: target.allow_chat_rest === 1,
             rest: target.allow_rest === 1,
             db: target.allow_db === 1,
             ssh: target.allow_ssh === 1,
@@ -462,12 +470,12 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const now = Date.now();
     if (parsed.data.password) {
       const newHash = hashPassword(parsed.data.password);
-      db.prepare('UPDATE users SET role = ?, is_active = ?, allow_chat = ?, allow_rest = ?, allow_db = ?, allow_ssh = ?, agy_profile_id = ?, password_hash = ?, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?')
-        .run(nextRole, nextActive ? 1 : 0, nextPerms.chat ? 1 : 0, nextPerms.rest ? 1 : 0, nextPerms.db ? 1 : 0, nextPerms.ssh ? 1 : 0, nextAgyProfileId ?? null, newHash, now, id);
+      db.prepare('UPDATE users SET role = ?, is_active = ?, allow_chat = ?, allow_chat_rest = ?, allow_rest = ?, allow_db = ?, allow_ssh = ?, agy_profile_id = ?, password_hash = ?, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?')
+        .run(nextRole, nextActive ? 1 : 0, nextPerms.chat ? 1 : 0, nextPerms.chatRest ? 1 : 0, nextPerms.rest ? 1 : 0, nextPerms.db ? 1 : 0, nextPerms.ssh ? 1 : 0, nextAgyProfileId ?? null, newHash, now, id);
       if (!isSelf) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
     } else {
-      db.prepare('UPDATE users SET role = ?, is_active = ?, allow_chat = ?, allow_rest = ?, allow_db = ?, allow_ssh = ?, agy_profile_id = ?, updated_at = ? WHERE id = ?')
-        .run(nextRole, nextActive ? 1 : 0, nextPerms.chat ? 1 : 0, nextPerms.rest ? 1 : 0, nextPerms.db ? 1 : 0, nextPerms.ssh ? 1 : 0, nextAgyProfileId ?? null, now, id);
+      db.prepare('UPDATE users SET role = ?, is_active = ?, allow_chat = ?, allow_chat_rest = ?, allow_rest = ?, allow_db = ?, allow_ssh = ?, agy_profile_id = ?, updated_at = ? WHERE id = ?')
+        .run(nextRole, nextActive ? 1 : 0, nextPerms.chat ? 1 : 0, nextPerms.chatRest ? 1 : 0, nextPerms.rest ? 1 : 0, nextPerms.db ? 1 : 0, nextPerms.ssh ? 1 : 0, nextAgyProfileId ?? null, now, id);
       if (!nextActive) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
     }
 
