@@ -10,6 +10,7 @@ import { type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
 import { FilePreviewModal } from './FilePreviewModal';
 import { EXPLORER_DRAG_MIME } from './ProjectSidebar';
+import { REST_API_DRAG_MIME, type RestApiDragPayload } from './rest/types';
 import { SKILL_SOURCE_LABELS, type WorkspaceSkill } from './SkillsSettings';
 import { PermissionCard, ToolCallGroup, ToolCallRow, mergeToolCallPayload, type ToolItem } from './ToolCallView';
 import { UnifiedModelMenu, type AgyModelsState, type ChatCodexProfile, type CodexCatalogModel } from './UnifiedModelMenu';
@@ -964,7 +965,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   function isSupportedDrag(event: DragEvent<HTMLElement>): boolean {
     const types = Array.from(event.dataTransfer?.types ?? []);
-    if (types.includes(EXPLORER_DRAG_MIME)) return true;
+    if (types.includes(EXPLORER_DRAG_MIME) || types.includes(REST_API_DRAG_MIME)) return true;
     return !isLocal && types.includes('Files');
   }
 
@@ -1003,6 +1004,33 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         }
       } catch {
         // Ignore malformed workspace drag payload
+      }
+    }
+    const rawRestApi = event.dataTransfer?.getData(REST_API_DRAG_MIME);
+    if (rawRestApi) {
+      try {
+        const parsed = JSON.parse(rawRestApi) as Partial<RestApiDragPayload>;
+        if (typeof parsed.markdown === 'string' && parsed.markdown.trim()) {
+          if (!isLocal) {
+            const name = (typeof parsed.fileName === 'string' && parsed.fileName.trim()) || 'api-request.md';
+            const data = parsed.markdown;
+            const size = new Blob([data]).size;
+            setAttachments(prev => {
+              if (prev.some(a => a.name === name)) return prev;
+              if (prev.length >= MAX_FILES) {
+                setError(`You can attach up to ${MAX_FILES} files per message.`);
+                return prev;
+              }
+              return [...prev, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name, mimeType: 'text/markdown', kind: 'text', data, size }];
+            });
+          } else {
+            setPrompt(prev => (prev.trim() ? `${prev.trimEnd()}\n\n${parsed.markdown}` : parsed.markdown!));
+          }
+          input.current?.focus();
+          return;
+        }
+      } catch {
+        // Ignore malformed REST API drag payload
       }
     }
     if (!isLocal && event.dataTransfer?.files?.length) void addFiles(event.dataTransfer.files);

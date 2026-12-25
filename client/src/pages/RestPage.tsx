@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type DragEvent,
 } from "react";
 import {
   Bot,
@@ -49,15 +50,17 @@ import {
   WorkspaceConfirm,
   type ConfirmAction,
 } from "../components/WorkspaceConfirm";
-import type {
-  KeyValueItem,
-  RestAuthConfig,
-  RestCollection,
-  RestEnvironment,
-  RestHistoryItem,
-  RestOpenTab,
-  RestRequest,
-  RestResponse,
+import {
+  REST_API_DRAG_MIME,
+  type KeyValueItem,
+  type RestApiDragPayload,
+  type RestAuthConfig,
+  type RestCollection,
+  type RestEnvironment,
+  type RestHistoryItem,
+  type RestOpenTab,
+  type RestRequest,
+  type RestResponse,
 } from "../components/rest/types";
 import { api } from "../lib/api";
 import type { AuthUser, Project } from "../lib/types";
@@ -1352,6 +1355,87 @@ export function RestPage({
     }
   }
 
+  function formatRequestForAi(req: {
+    name?: string;
+    method: string;
+    url: string;
+    params?: KeyValueItem[];
+    headers?: KeyValueItem[];
+    auth?: RestAuthConfig;
+    bodyType?: string;
+    bodyContent?: string;
+  }): RestApiDragPayload {
+    const lines: string[] = [
+      `### ${req.method} ${req.url || "(no URL)"}`,
+    ];
+    if (req.name) lines.push(`- **Name**: ${req.name}`);
+    const params = (req.params ?? []).filter((p) => p.enabled && p.key.trim());
+    if (params.length > 0) {
+      lines.push(`- **Query Params**:`);
+      for (const p of params) lines.push(`  - \`${p.key}\`: \`${p.value}\``);
+    }
+    const headers = (req.headers ?? []).filter((h) => h.enabled && h.key.trim());
+    if (headers.length > 0) {
+      lines.push(`- **Headers**:`);
+      for (const h of headers) lines.push(`  - \`${h.key}\`: \`${h.value}\``);
+    }
+    if (req.auth && req.auth.type !== "none") {
+      if (req.auth.type === "bearer") {
+        lines.push(`- **Auth**: Bearer (\`${req.auth.token || "{{token}}"}\`)`);
+      } else if (req.auth.type === "basic") {
+        lines.push(`- **Auth**: Basic (user: \`${req.auth.username}\`)`);
+      } else if (req.auth.type === "apikey") {
+        lines.push(
+          `- **Auth**: API Key in ${req.auth.addTo} (\`${req.auth.key}\`: \`${req.auth.value}\`)`,
+        );
+      }
+    }
+    if (req.bodyType && req.bodyType !== "none" && req.bodyContent?.trim()) {
+      const lang = req.bodyType === "json" ? "json" : "";
+      lines.push(`- **Body (${req.bodyType})**:\n\`\`\`${lang}\n${req.bodyContent.slice(0, 8000)}\n\`\`\``);
+    }
+    const rawSlug = (req.name || req.url || "request")
+      .replace(/^https?:\/\/[^/]+/i, "")
+      .replace(/[^a-z0-9._-]+/gi, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 36) || "request";
+    return {
+      label: `${req.method} ${req.url || req.name || ""}`.trim(),
+      fileName: `${req.method}-${rawSlug}.api.md`,
+      markdown: lines.join("\n"),
+    };
+  }
+
+  function formatCollectionForAi(col: RestCollection): RestApiDragPayload {
+    const descSet = new Set(getDescendantCollectionIds(col.id));
+    const colReqs = requests.filter(
+      (r) => r.collectionId && descSet.has(r.collectionId),
+    );
+    const sections = colReqs
+      .slice(0, 30)
+      .map((r) => formatRequestForAi(r).markdown);
+    const header = `## Collection: ${col.name} (${colReqs.length} requests)`;
+    const slug =
+      col.name
+        .replace(/[^a-z0-9._-]+/gi, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 36) || "collection";
+    return {
+      label: `Collection: ${col.name}`,
+      fileName: `folder-${slug}.api.md`,
+      markdown: [header, ...sections].join("\n\n").slice(0, 24000),
+    };
+  }
+
+  function startApiDrag(
+    e: DragEvent<HTMLElement>,
+    payload: RestApiDragPayload,
+  ) {
+    e.dataTransfer.setData(REST_API_DRAG_MIME, JSON.stringify(payload));
+    e.dataTransfer.setData("text/plain", payload.label);
+    e.dataTransfer.effectAllowed = "copy";
+  }
+
   function renderRequestRow(r: RestRequest) {
     const checked = selectedReqIds.has(r.id);
     return (
@@ -1359,6 +1443,11 @@ export function RestPage({
         key={r.id}
         className="rest-req-row"
         data-active={!selectMode && activeTab?.savedId === r.id}
+        draggable={!selectMode}
+        onDragStart={(e) => {
+          if (selectMode) return;
+          startApiDrag(e, formatRequestForAi(r));
+        }}
       >
         {selectMode && (
           <input
@@ -1428,7 +1517,14 @@ export function RestPage({
 
     return (
       <div key={col.id} className="rest-col-group">
-        <div className="rest-col-header">
+        <div
+          className="rest-col-header"
+          draggable={!selectMode}
+          onDragStart={(e) => {
+            if (selectMode) return;
+            startApiDrag(e, formatCollectionForAi(col));
+          }}
+        >
           {selectMode && (
             <input
               type="checkbox"
@@ -1532,6 +1628,8 @@ export function RestPage({
                 key={tab.tabId}
                 className="ssh-top-tab-wrap"
                 data-active={isActive}
+                draggable
+                onDragStart={(e) => startApiDrag(e, formatRequestForAi(tab))}
               >
                 <button
                   type="button"
@@ -1965,6 +2063,11 @@ export function RestPage({
                     type="button"
                     className="rest-hist-item"
                     data-selected={selectMode && checked ? "true" : undefined}
+                    draggable={!selectMode}
+                    onDragStart={(e) => {
+                      if (selectMode) return;
+                      startApiDrag(e, formatRequestForAi(h.request));
+                    }}
                     onClick={() =>
                       selectMode
                         ? toggleHistorySelected(h.id)

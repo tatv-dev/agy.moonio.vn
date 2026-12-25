@@ -128,3 +128,10 @@ export type RestOpenTab = {
 };
 
 export const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+
+export const REST_API_DRAG_MIME = 'application/x-agy-rest-api';
+export interface RestApiDragPayload {
+  label: string;
+  fileName: string;
+  markdown: string;
+}
