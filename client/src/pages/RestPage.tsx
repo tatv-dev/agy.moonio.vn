@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import {
   Bot,
   Check,
@@ -7,7 +13,6 @@ import {
   ChevronRight,
   Clock,
   Copy,
-  Database,
   Download,
   FileCode2,
   Folder,
@@ -21,22 +26,29 @@ import {
   Pencil,
   Plus,
   Save,
-  Server,
   Sun,
   Trash2,
   Upload,
   X,
-} from 'lucide-react';
-import { AgyChatPanel } from '../components/AgyChatPanel';
-import type { AgyQuotaUsage } from '../components/AgyQuota';
-import { ProjectSidebar } from '../components/ProjectSidebar';
-import { applyParamsToUrl } from '../components/rest/curl';
-import { exportPostmanCollection, exportPostmanEnvironment, interpolateVariables, parsePostmanJson } from '../components/rest/postman';
-import { runRestScript } from '../components/rest/scriptRunner';
-import { RestRequestEditor } from '../components/rest/RestRequestEditor';
-import { SidebarSplitter, clamp } from '../components/SidebarSplitter';
-import type { ChatCodexProfile } from '../components/UnifiedModelMenu';
-import { WorkspaceConfirm, type ConfirmAction } from '../components/WorkspaceConfirm';
+} from "lucide-react";
+import { AgyChatPanel } from "../components/AgyChatPanel";
+import type { AgyQuotaUsage } from "../components/AgyQuota";
+import { ProjectSidebar } from "../components/ProjectSidebar";
+import { applyParamsToUrl } from "../components/rest/curl";
+import {
+  exportPostmanCollection,
+  exportPostmanEnvironment,
+  interpolateVariables,
+  parsePostmanJson,
+} from "../components/rest/postman";
+import { runRestScript } from "../components/rest/scriptRunner";
+import { RestRequestEditor } from "../components/rest/RestRequestEditor";
+import { SidebarSplitter, clamp } from "../components/SidebarSplitter";
+import type { ChatCodexProfile } from "../components/UnifiedModelMenu";
+import {
+  WorkspaceConfirm,
+  type ConfirmAction,
+} from "../components/WorkspaceConfirm";
 import type {
   KeyValueItem,
   RestAuthConfig,
@@ -46,13 +58,13 @@ import type {
   RestOpenTab,
   RestRequest,
   RestResponse,
-} from '../components/rest/types';
-import { api } from '../lib/api';
-import type { AuthUser, Project } from '../lib/types';
+} from "../components/rest/types";
+import { api } from "../lib/api";
+import type { AuthUser, Project } from "../lib/types";
 
 interface RestPageProps {
   user: AuthUser;
-  theme: 'dark' | 'light';
+  theme: "dark" | "light";
   onToggleTheme: () => void;
   onLogout: () => void;
 }
@@ -62,89 +74,137 @@ function makeBlankTab(): RestOpenTab {
     tabId: `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
     savedId: null,
     collectionId: null,
-    name: 'Untitled Request',
-    method: 'GET',
-    url: '',
+    name: "Untitled Request",
+    method: "GET",
+    url: "",
     params: [],
     headers: [],
-    auth: { type: 'none' },
-    bodyType: 'none',
-    bodyContent: '',
-    preScript: '',
-    postScript: '',
+    auth: { type: "none" },
+    bodyType: "none",
+    bodyContent: "",
+    preScript: "",
+    postScript: "",
     dirty: false,
     sending: false,
-    error: '',
+    error: "",
     response: null,
     scriptResult: null,
   };
 }
 
 const minRestSidebarWidth = 200;
-const maxRestSidebarWidth = () => Math.max(280, Math.min(560, Math.floor(window.innerWidth * 0.45)));
+const maxRestSidebarWidth = () =>
+  Math.max(280, Math.min(560, Math.floor(window.innerWidth * 0.45)));
 const minRestAiWidth = 320;
-const maxRestAiWidth = () => Math.max(400, Math.min(760, Math.floor(window.innerWidth * 0.58)));
+const maxRestAiWidth = () =>
+  Math.max(400, Math.min(760, Math.floor(window.innerWidth * 0.58)));
 
-export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps) {
-  const canChat = user.role === 'admin' || user.permissions?.chat !== false;
-  const canDb = user.role === 'admin' || Boolean(user.permissions?.db);
-  const canSsh = user.role === 'admin' || Boolean(user.permissions?.ssh);
+export function RestPage({
+  user,
+  theme,
+  onToggleTheme,
+  onLogout,
+}: RestPageProps) {
+  const canChat = user.role === "admin" || user.permissions?.chat !== false;
   const [sidebarWidth, setSidebarWidth] = useState(() => {
-    const v = Number(localStorage.getItem('agy-rest-sidebar-width') ?? 268);
-    return clamp(Number.isFinite(v) ? Math.round(v) : 268, minRestSidebarWidth, 560);
+    const v = Number(localStorage.getItem("agy-rest-sidebar-width") ?? 268);
+    return clamp(
+      Number.isFinite(v) ? Math.round(v) : 268,
+      minRestSidebarWidth,
+      560,
+    );
   });
-  const [sidebarWidthLimit, setSidebarWidthLimit] = useState(maxRestSidebarWidth);
+  const [sidebarWidthLimit, setSidebarWidthLimit] =
+    useState(maxRestSidebarWidth);
   const [aiOpen, setAiOpen] = useState(false);
-  const [aiTab, setAiTab] = useState<'chat' | 'files'>('chat');
+  const [aiTab, setAiTab] = useState<"chat" | "files" | "environments">(() =>
+    canChat ? "chat" : "environments",
+  );
   const [aiWidth, setAiWidth] = useState(() => {
-    const v = Number(localStorage.getItem('agy-rest-ai-width') ?? 420);
+    const v = Number(localStorage.getItem("agy-rest-ai-width") ?? 420);
     return clamp(Number.isFinite(v) ? Math.round(v) : 420, minRestAiWidth, 760);
   });
   const [aiWidthLimit, setAiWidthLimit] = useState(maxRestAiWidth);
   const [aiProject, setAiProject] = useState<Project | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
-  const [aiError, setAiError] = useState('');
-  const [aiSessionId, setAiSessionId] = useState('');
+  const [aiError, setAiError] = useState("");
+  const [aiSessionId, setAiSessionId] = useState("");
   const [aiHistoryOpen, setAiHistoryOpen] = useState(false);
-  const [aiHistoryTarget, setAiHistoryTarget] = useState<HTMLElement | null>(null);
+  const [aiHistoryTarget, setAiHistoryTarget] = useState<HTMLElement | null>(
+    null,
+  );
   const [aiFilesRevision, setAiFilesRevision] = useState(0);
-  const [codexProfiles, setCodexProfiles] = useState<ChatCodexProfile[] | undefined>(undefined);
-  const [aiQuotaUsage, setAiQuotaUsage] = useState<AgyQuotaUsage | undefined>(undefined);
-  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
-  const [scriptFile, setScriptFile] = useState<{ path: string; content: string; savedContent: string; saving: boolean } | null>(null);
+  const [codexProfiles, setCodexProfiles] = useState<
+    ChatCodexProfile[] | undefined
+  >(undefined);
+  const [aiQuotaUsage, setAiQuotaUsage] = useState<AgyQuotaUsage | undefined>(
+    undefined,
+  );
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(
+    null,
+  );
+  const [scriptFile, setScriptFile] = useState<{
+    path: string;
+    content: string;
+    savedContent: string;
+    saving: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const onResize = () => {
       setSidebarWidthLimit(maxRestSidebarWidth());
       setAiWidthLimit(maxRestAiWidth());
     };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
   }, []);
-  useEffect(() => localStorage.setItem('agy-rest-sidebar-width', String(sidebarWidth)), [sidebarWidth]);
-  useEffect(() => localStorage.setItem('agy-rest-ai-width', String(aiWidth)), [aiWidth]);
+  useEffect(
+    () => localStorage.setItem("agy-rest-sidebar-width", String(sidebarWidth)),
+    [sidebarWidth],
+  );
+  useEffect(
+    () => localStorage.setItem("agy-rest-ai-width", String(aiWidth)),
+    [aiWidth],
+  );
 
   const loadAiWorkspace = useCallback(async () => {
     setAiLoading(true);
-    setAiError('');
+    setAiError("");
     try {
-      const res = await api<{ project: Project }>('/api/rest/ai-workspace', { cache: 'no-store' });
+      const res = await api<{ project: Project }>("/api/rest/ai-workspace", {
+        cache: "no-store",
+      });
       setAiProject(res.project);
-      api<{ profiles?: ChatCodexProfile[] }>('/api/codex/profiles', { cache: 'no-store' })
-        .then((p) => { if (Array.isArray(p.profiles)) setCodexProfiles(p.profiles); })
+      api<{ profiles?: ChatCodexProfile[] }>("/api/codex/profiles", {
+        cache: "no-store",
+      })
+        .then((p) => {
+          if (Array.isArray(p.profiles)) setCodexProfiles(p.profiles);
+        })
         .catch(() => {});
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Could not open AI scripts workspace.');
+      setAiError(
+        err instanceof Error
+          ? err.message
+          : "Could not open AI scripts workspace.",
+      );
     } finally {
       setAiLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (aiOpen && !aiProject && !aiLoading && !aiError) {
+    if (
+      canChat &&
+      aiOpen &&
+      (aiTab === "chat" || aiTab === "files") &&
+      !aiProject &&
+      !aiLoading &&
+      !aiError
+    ) {
       void loadAiWorkspace();
     }
-  }, [aiOpen, aiProject, aiLoading, aiError, loadAiWorkspace]);
+  }, [canChat, aiOpen, aiTab, aiProject, aiLoading, aiError, loadAiWorkspace]);
 
   async function openScriptFile(filePath: string) {
     if (!aiProject) return;
@@ -152,21 +212,37 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       const data = await api<{ path: string; content: string }>(
         `/api/projects/${encodeURIComponent(aiProject.id)}/file?path=${encodeURIComponent(filePath)}`,
       );
-      setScriptFile({ path: data.path, content: data.content, savedContent: data.content, saving: false });
+      setScriptFile({
+        path: data.path,
+        content: data.content,
+        savedContent: data.content,
+        saving: false,
+      });
     } catch {
       // Ignore unreadable files
     }
   }
 
   async function saveScriptFile() {
-    if (!aiProject || !scriptFile || scriptFile.saving || scriptFile.content === scriptFile.savedContent) return;
+    if (
+      !aiProject ||
+      !scriptFile ||
+      scriptFile.saving ||
+      scriptFile.content === scriptFile.savedContent
+    )
+      return;
     setScriptFile((prev) => (prev ? { ...prev, saving: true } : prev));
     try {
       await api(`/api/projects/${encodeURIComponent(aiProject.id)}/file`, {
-        method: 'PUT',
-        body: JSON.stringify({ path: scriptFile.path, content: scriptFile.content }),
+        method: "PUT",
+        body: JSON.stringify({
+          path: scriptFile.path,
+          content: scriptFile.content,
+        }),
       });
-      setScriptFile((prev) => (prev ? { ...prev, savedContent: prev.content, saving: false } : prev));
+      setScriptFile((prev) =>
+        prev ? { ...prev, savedContent: prev.content, saving: false } : prev,
+      );
       setAiFilesRevision((v) => v + 1);
     } catch {
       setScriptFile((prev) => (prev ? { ...prev, saving: false } : prev));
@@ -177,32 +253,41 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   const [requests, setRequests] = useState<RestRequest[]>([]);
   const [history, setHistory] = useState<RestHistoryItem[]>([]);
   const [environments, setEnvironments] = useState<RestEnvironment[]>([]);
-  const [activeEnvId, setActiveEnvId] = useState<string>('');
-  const [sidebarMode, setSidebarMode] = useState<'collections' | 'environments' | 'history'>('collections');
-  const [filterText, setFilterText] = useState('');
-  const [collapsedCols, setCollapsedCols] = useState<Record<string, boolean>>({});
+  const [activeEnvId, setActiveEnvId] = useState<string>("");
+  const [sidebarMode, setSidebarMode] = useState<
+    "collections" | "environments" | "history"
+  >("collections");
+  const [filterText, setFilterText] = useState("");
+  const [collapsedCols, setCollapsedCols] = useState<Record<string, boolean>>(
+    {},
+  );
   const [selectMode, setSelectMode] = useState(false);
-  const [selectedColIds, setSelectedColIds] = useState<Set<string>>(() => new Set());
-  const [selectedReqIds, setSelectedReqIds] = useState<Set<string>>(() => new Set());
-  const [selectedHistIds, setSelectedHistIds] = useState<Set<string>>(() => new Set());
+  const [selectedColIds, setSelectedColIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [selectedReqIds, setSelectedReqIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [selectedHistIds, setSelectedHistIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [bulkDeleting, setBulkDeleting] = useState(false);
 
   const [tabs, setTabs] = useState<RestOpenTab[]>(() => [makeBlankTab()]);
   const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].tabId);
 
   const [saveModalTabId, setSaveModalTabId] = useState<string | null>(null);
-  const [saveName, setSaveName] = useState('');
-  const [saveColId, setSaveColId] = useState<string>('');
+  const [saveName, setSaveName] = useState("");
+  const [saveColId, setSaveColId] = useState<string>("");
 
   const [importOpen, setImportOpen] = useState(false);
-  const [importJson, setImportJson] = useState('');
-  const [importError, setImportError] = useState('');
+  const [importJson, setImportJson] = useState("");
+  const [importError, setImportError] = useState("");
   const [importing, setImporting] = useState(false);
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
-  const [envModalOpen, setEnvModalOpen] = useState(false);
   const [editingEnvId, setEditingEnvId] = useState<string | null>(null);
-  const [envName, setEnvName] = useState('');
+  const [envName, setEnvName] = useState("");
   const [envVars, setEnvVars] = useState<KeyValueItem[]>([]);
 
   const loadWorkspace = useCallback(async () => {
@@ -211,7 +296,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       requests: RestRequest[];
       history: RestHistoryItem[];
       environments: RestEnvironment[];
-    }>('/api/rest/workspace', { cache: 'no-store' });
+    }>("/api/rest/workspace", { cache: "no-store" });
     setCollections(res.collections);
     setRequests(res.requests);
     setHistory(res.history);
@@ -225,7 +310,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   const activeTab = tabs.find((t) => t.tabId === activeTabId) ?? tabs[0];
 
   useEffect(() => {
-    document.title = activeTab ? `${activeTab.name} · API` : 'API Client · AGY Control';
+    document.title = activeTab
+      ? `${activeTab.name} · API`
+      : "API Client · AGY Control";
   }, [activeTab]);
 
   function updateTab(tabId: string, patch: Partial<RestOpenTab>) {
@@ -238,7 +325,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
               dirty:
                 patch.dirty !== undefined
                   ? patch.dirty
-                  : patch.sending !== undefined || patch.response !== undefined || patch.error !== undefined
+                  : patch.sending !== undefined ||
+                      patch.response !== undefined ||
+                      patch.error !== undefined
                     ? t.dirty
                     : true,
             }
@@ -271,11 +360,11 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       auth: req.auth,
       bodyType: req.bodyType,
       bodyContent: req.bodyContent,
-      preScript: req.preScript ?? '',
-      postScript: req.postScript ?? '',
+      preScript: req.preScript ?? "",
+      postScript: req.postScript ?? "",
       dirty: false,
       sending: false,
-      error: '',
+      error: "",
       response: null,
       scriptResult: null,
     };
@@ -294,7 +383,8 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       tabId: targetTabId,
       savedId: null,
       collectionId: null,
-      name: item.url.replace(/^https?:\/\//i, '').slice(0, 32) || 'History Request',
+      name:
+        item.url.replace(/^https?:\/\//i, "").slice(0, 32) || "History Request",
       method: item.request.method,
       url: applyParamsToUrl(item.request.url, item.request.params),
       params: item.request.params,
@@ -302,11 +392,11 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       auth: item.request.auth,
       bodyType: item.request.bodyType,
       bodyContent: item.request.bodyContent,
-      preScript: item.request.preScript ?? '',
-      postScript: item.request.postScript ?? '',
+      preScript: item.request.preScript ?? "",
+      postScript: item.request.postScript ?? "",
       dirty: true,
       sending: false,
-      error: '',
+      error: "",
       response: null,
       scriptResult: null,
     };
@@ -359,16 +449,24 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     }
 
     if (currentEnv) {
-      const res = await api<{ environment: RestEnvironment }>(`/api/rest/environments/${encodeURIComponent(currentEnv.id)}`, {
-        method: 'PUT',
-        body: JSON.stringify({ name: currentEnv.name, variables: nextVars }),
-      });
-      setEnvironments((prev) => prev.map((e) => (e.id === res.environment.id ? res.environment : e)));
+      const res = await api<{ environment: RestEnvironment }>(
+        `/api/rest/environments/${encodeURIComponent(currentEnv.id)}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ name: currentEnv.name, variables: nextVars }),
+        },
+      );
+      setEnvironments((prev) =>
+        prev.map((e) => (e.id === res.environment.id ? res.environment : e)),
+      );
     } else {
-      const res = await api<{ environment: RestEnvironment }>('/api/rest/environments', {
-        method: 'POST',
-        body: JSON.stringify({ name: 'Default', variables: nextVars }),
-      });
+      const res = await api<{ environment: RestEnvironment }>(
+        "/api/rest/environments",
+        {
+          method: "POST",
+          body: JSON.stringify({ name: "Default", variables: nextVars }),
+        },
+      );
       setEnvironments((prev) => [...prev, res.environment]);
       setActiveEnvId(res.environment.id);
     }
@@ -383,9 +481,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       if (v.enabled && v.key.trim()) envMap.set(v.key.trim(), v.value);
     }
 
-    updateTab(tabId, { sending: true, error: '', scriptResult: null });
+    updateTab(tabId, { sending: true, error: "", scriptResult: null });
 
-    const preResult = runRestScript('pre', tab.preScript ?? '', {
+    const preResult = runRestScript("pre", tab.preScript ?? "", {
       env: envMap,
       request: {
         method: tab.method,
@@ -399,36 +497,51 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       await persistEnvChanges(activeEnv, envMap, true).catch(() => {});
     }
 
-    const effectiveVars: KeyValueItem[] = [...envMap.entries()].map(([key, value]) => ({
-      key,
-      value,
-      enabled: true,
-    }));
+    const effectiveVars: KeyValueItem[] = [...envMap.entries()].map(
+      ([key, value]) => ({
+        key,
+        value,
+        enabled: true,
+      }),
+    );
     const sub = (s: string) => interpolateVariables(s, effectiveVars);
     const resolvedAuth: RestAuthConfig =
-      tab.auth.type === 'bearer'
-        ? { type: 'bearer', token: sub(tab.auth.token) }
-        : tab.auth.type === 'basic'
-          ? { type: 'basic', username: sub(tab.auth.username), password: sub(tab.auth.password) }
-          : tab.auth.type === 'apikey'
-            ? { type: 'apikey', key: sub(tab.auth.key), value: sub(tab.auth.value), addTo: tab.auth.addTo }
-            : { type: 'none' };
+      tab.auth.type === "bearer"
+        ? { type: "bearer", token: sub(tab.auth.token) }
+        : tab.auth.type === "basic"
+          ? {
+              type: "basic",
+              username: sub(tab.auth.username),
+              password: sub(tab.auth.password),
+            }
+          : tab.auth.type === "apikey"
+            ? {
+                type: "apikey",
+                key: sub(tab.auth.key),
+                value: sub(tab.auth.value),
+                addTo: tab.auth.addTo,
+              }
+            : { type: "none" };
 
     try {
-      const res = await api<RestResponse>('/api/rest/send', {
-        method: 'POST',
+      const res = await api<RestResponse>("/api/rest/send", {
+        method: "POST",
         body: JSON.stringify({
           method: tab.method,
           url: sub(tab.url),
           params: [],
-          headers: tab.headers.map((h) => ({ ...h, key: sub(h.key), value: sub(h.value) })),
+          headers: tab.headers.map((h) => ({
+            ...h,
+            key: sub(h.key),
+            value: sub(h.value),
+          })),
           auth: resolvedAuth,
           bodyType: tab.bodyType,
           bodyContent: sub(tab.bodyContent),
         }),
       });
 
-      const postResult = runRestScript('post', tab.postScript ?? '', {
+      const postResult = runRestScript("post", tab.postScript ?? "", {
         env: envMap,
         request: {
           method: tab.method,
@@ -460,16 +573,23 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
             }
           : null;
 
-      updateTab(tabId, { sending: false, response: res, scriptResult: combinedScript });
+      updateTab(tabId, {
+        sending: false,
+        response: res,
+        scriptResult: combinedScript,
+      });
       if (res.historyItem) {
         setHistory((prev) => [res.historyItem!, ...prev].slice(0, 50));
       }
     } catch (err) {
       updateTab(tabId, {
         sending: false,
-        error: err instanceof Error ? err.message : 'Request failed',
+        error: err instanceof Error ? err.message : "Request failed",
         scriptResult:
-          preResult.tests.length || preResult.logs.length || preResult.envChanges.length || preResult.error
+          preResult.tests.length ||
+          preResult.logs.length ||
+          preResult.envChanges.length ||
+          preResult.error
             ? preResult
             : null,
       });
@@ -481,26 +601,33 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     if (!tab) return;
     if (!tab.savedId) {
       setSaveModalTabId(tabId);
-      setSaveName(tab.name === 'Untitled Request' && tab.url ? tab.url.replace(/^https?:\/\//i, '').slice(0, 40) : tab.name);
-      setSaveColId(tab.collectionId ?? '');
+      setSaveName(
+        tab.name === "Untitled Request" && tab.url
+          ? tab.url.replace(/^https?:\/\//i, "").slice(0, 40)
+          : tab.name,
+      );
+      setSaveColId(tab.collectionId ?? "");
       return;
     }
-    const res = await api<{ request: RestRequest }>(`/api/rest/requests/${encodeURIComponent(tab.savedId)}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        collectionId: tab.collectionId,
-        name: tab.name,
-        method: tab.method,
-        url: tab.url,
-        params: tab.params,
-        headers: tab.headers,
-        auth: tab.auth,
-        bodyType: tab.bodyType,
-        bodyContent: tab.bodyContent,
-        preScript: tab.preScript ?? '',
-        postScript: tab.postScript ?? '',
-      }),
-    });
+    const res = await api<{ request: RestRequest }>(
+      `/api/rest/requests/${encodeURIComponent(tab.savedId)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          collectionId: tab.collectionId,
+          name: tab.name,
+          method: tab.method,
+          url: tab.url,
+          params: tab.params,
+          headers: tab.headers,
+          auth: tab.auth,
+          bodyType: tab.bodyType,
+          bodyContent: tab.bodyContent,
+          preScript: tab.preScript ?? "",
+          postScript: tab.postScript ?? "",
+        }),
+      },
+    );
     updateTab(tabId, { dirty: false, name: res.request.name });
     await loadWorkspace();
   }
@@ -509,8 +636,8 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     if (!saveModalTabId || !saveName.trim()) return;
     const tab = tabs.find((t) => t.tabId === saveModalTabId);
     if (!tab) return;
-    const res = await api<{ request: RestRequest }>('/api/rest/requests', {
-      method: 'POST',
+    const res = await api<{ request: RestRequest }>("/api/rest/requests", {
+      method: "POST",
       body: JSON.stringify({
         collectionId: saveColId || null,
         name: saveName.trim(),
@@ -521,8 +648,8 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
         auth: tab.auth,
         bodyType: tab.bodyType,
         bodyContent: tab.bodyContent,
-        preScript: tab.preScript ?? '',
-        postScript: tab.postScript ?? '',
+        preScript: tab.preScript ?? "",
+        postScript: tab.postScript ?? "",
       }),
     });
     updateTab(saveModalTabId, {
@@ -536,11 +663,13 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   }
 
   async function createCollection(parentId: string | null = null) {
-    const name = window.prompt(parentId ? 'Subfolder name:' : 'Collection name:');
+    const name = window.prompt(
+      parentId ? "Subfolder name:" : "Collection name:",
+    );
     if (!name?.trim()) return;
-    await api('/api/rest/collections', {
-      method: 'POST',
-      body: JSON.stringify({ name: name.trim(), colorToken: 'c7', parentId }),
+    await api("/api/rest/collections", {
+      method: "POST",
+      body: JSON.stringify({ name: name.trim(), colorToken: "c7", parentId }),
     });
     if (parentId) {
       setCollapsedCols((prev) => ({ ...prev, [parentId]: false }));
@@ -549,26 +678,36 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   }
 
   async function renameCollection(col: RestCollection) {
-    const nextName = window.prompt('Rename collection:', col.name);
+    const nextName = window.prompt("Rename collection:", col.name);
     if (!nextName?.trim() || nextName.trim() === col.name) return;
     await api(`/api/rest/collections/${encodeURIComponent(col.id)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ name: nextName.trim(), colorToken: col.colorToken }),
+      method: "PUT",
+      body: JSON.stringify({
+        name: nextName.trim(),
+        colorToken: col.colorToken,
+      }),
     });
     await loadWorkspace();
   }
 
   async function deleteCollection(col: RestCollection) {
-    if (!window.confirm(`Delete collection "${col.name}"? Requests inside will become uncategorized.`)) return;
-    await api(`/api/rest/collections/${encodeURIComponent(col.id)}`, { method: 'DELETE' });
+    if (
+      !window.confirm(
+        `Delete collection "${col.name}"? Requests inside will become uncategorized.`,
+      )
+    )
+      return;
+    await api(`/api/rest/collections/${encodeURIComponent(col.id)}`, {
+      method: "DELETE",
+    });
     await loadWorkspace();
   }
 
   async function renameRequest(req: RestRequest) {
-    const nextName = window.prompt('Rename request:', req.name);
+    const nextName = window.prompt("Rename request:", req.name);
     if (!nextName?.trim() || nextName.trim() === req.name) return;
     await api(`/api/rest/requests/${encodeURIComponent(req.id)}`, {
-      method: 'PUT',
+      method: "PUT",
       body: JSON.stringify({
         collectionId: req.collectionId,
         name: nextName.trim(),
@@ -579,65 +718,87 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
         auth: req.auth,
         bodyType: req.bodyType,
         bodyContent: req.bodyContent,
-        preScript: req.preScript ?? '',
-        postScript: req.postScript ?? '',
+        preScript: req.preScript ?? "",
+        postScript: req.postScript ?? "",
       }),
     });
-    setTabs((prev) => prev.map((t) => (t.savedId === req.id ? { ...t, name: nextName.trim() } : t)));
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.savedId === req.id ? { ...t, name: nextName.trim() } : t,
+      ),
+    );
     await loadWorkspace();
   }
 
   async function duplicateRequest(req: RestRequest) {
-    await api(`/api/rest/requests/${encodeURIComponent(req.id)}/duplicate`, { method: 'POST' });
+    await api(`/api/rest/requests/${encodeURIComponent(req.id)}/duplicate`, {
+      method: "POST",
+    });
     await loadWorkspace();
   }
 
   async function deleteRequest(req: RestRequest) {
     if (!window.confirm(`Delete request "${req.name}"?`)) return;
-    await api(`/api/rest/requests/${encodeURIComponent(req.id)}`, { method: 'DELETE' });
+    await api(`/api/rest/requests/${encodeURIComponent(req.id)}`, {
+      method: "DELETE",
+    });
     await loadWorkspace();
   }
 
   async function clearAllHistory() {
-    await api('/api/rest/history', { method: 'DELETE' });
+    await api("/api/rest/history", { method: "DELETE" });
     setHistory([]);
   }
 
   async function handleImportPostman() {
     if (!importJson.trim() || importing) return;
     setImporting(true);
-    setImportError('');
+    setImportError("");
     try {
       const parsed = parsePostmanJson(importJson);
-      if (parsed.kind === 'environment') {
-        const res = await api<{ environment: RestEnvironment }>('/api/rest/environments', {
-          method: 'POST',
-          body: JSON.stringify({ name: parsed.name, variables: parsed.variables }),
-        });
+      if (parsed.kind === "environment") {
+        const res = await api<{ environment: RestEnvironment }>(
+          "/api/rest/environments",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              name: parsed.name,
+              variables: parsed.variables,
+            }),
+          },
+        );
         setActiveEnvId(res.environment.id);
       } else {
-        await api('/api/rest/collections/import', {
-          method: 'POST',
+        await api("/api/rest/collections/import", {
+          method: "POST",
           body: JSON.stringify({
             name: parsed.name,
-            colorToken: 'c7',
+            colorToken: "c7",
             requests: parsed.requests,
             folders: parsed.folders,
           }),
         });
         if (parsed.variables.length > 0) {
-          const envRes = await api<{ environment: RestEnvironment }>('/api/rest/environments', {
-            method: 'POST',
-            body: JSON.stringify({ name: `${parsed.name} Vars`, variables: parsed.variables }),
-          });
+          const envRes = await api<{ environment: RestEnvironment }>(
+            "/api/rest/environments",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                name: `${parsed.name} Vars`,
+                variables: parsed.variables,
+              }),
+            },
+          );
           setActiveEnvId(envRes.environment.id);
         }
       }
       setImportOpen(false);
-      setImportJson('');
+      setImportJson("");
       await loadWorkspace();
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'Could not import Postman JSON.');
+      setImportError(
+        err instanceof Error ? err.message : "Could not import Postman JSON.",
+      );
     } finally {
       setImporting(false);
     }
@@ -645,26 +806,33 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
 
   function handleExportCollection(col: RestCollection) {
     const json = exportPostmanCollection(col, requests, collections);
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = url;
-    a.download = `${col.name.replace(/[^a-z0-9_-]+/gi, '_')}.postman_collection.json`;
+    a.download = `${col.name.replace(/[^a-z0-9_-]+/gi, "_")}.postman_collection.json`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
-  function openEnvModal(env?: RestEnvironment) {
+  function openEnvPanel(env?: RestEnvironment) {
     if (env) {
       setEditingEnvId(env.id);
       setEnvName(env.name);
-      setEnvVars(env.variables.length > 0 ? env.variables : [{ key: '', value: '', enabled: true }]);
+      setEnvVars(
+        env.variables.length > 0
+          ? env.variables
+          : [{ key: "", value: "", enabled: true }],
+      );
     } else {
       setEditingEnvId(null);
-      setEnvName('');
-      setEnvVars([{ key: 'baseUrl', value: 'https://api.example.com', enabled: true }]);
+      setEnvName("");
+      setEnvVars([
+        { key: "baseUrl", value: "https://api.example.com", enabled: true },
+      ]);
     }
-    setEnvModalOpen(true);
+    setAiTab("environments");
+    setAiOpen(true);
   }
 
   async function saveEnvironment() {
@@ -672,45 +840,73 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     const cleanVars = envVars.filter((v) => v.key.trim().length > 0);
     if (editingEnvId) {
       await api(`/api/rest/environments/${encodeURIComponent(editingEnvId)}`, {
-        method: 'PUT',
+        method: "PUT",
         body: JSON.stringify({ name: envName.trim(), variables: cleanVars }),
       });
     } else {
-      const res = await api<{ environment: RestEnvironment }>('/api/rest/environments', {
-        method: 'POST',
-        body: JSON.stringify({ name: envName.trim(), variables: cleanVars }),
-      });
+      const res = await api<{ environment: RestEnvironment }>(
+        "/api/rest/environments",
+        {
+          method: "POST",
+          body: JSON.stringify({ name: envName.trim(), variables: cleanVars }),
+        },
+      );
       setActiveEnvId(res.environment.id);
+      setEditingEnvId(res.environment.id);
     }
-    setEnvModalOpen(false);
     await loadWorkspace();
   }
 
   async function duplicateEnvironment(env: RestEnvironment) {
-    const res = await api<{ environment: RestEnvironment }>('/api/rest/environments', {
-      method: 'POST',
-      body: JSON.stringify({ name: `${env.name} (Copy)`, variables: env.variables }),
-    });
+    const res = await api<{ environment: RestEnvironment }>(
+      "/api/rest/environments",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          name: `${env.name} (Copy)`,
+          variables: env.variables,
+        }),
+      },
+    );
     setActiveEnvId(res.environment.id);
     await loadWorkspace();
   }
 
   function handleExportEnvironment(env: RestEnvironment) {
     const json = exportPostmanEnvironment(env);
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = url;
-    a.download = `${env.name.replace(/[^a-z0-9_-]+/gi, '_')}.postman_environment.json`;
+    a.download = `${env.name.replace(/[^a-z0-9_-]+/gi, "_")}.postman_environment.json`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
   async function deleteEnvironment(id: string) {
-    if (!window.confirm('Delete this environment?')) return;
-    await api(`/api/rest/environments/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    if (activeEnvId === id) setActiveEnvId('');
-    setEnvModalOpen(false);
+    if (!window.confirm("Delete this environment?")) return;
+    await api(`/api/rest/environments/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (activeEnvId === id) setActiveEnvId("");
+    if (editingEnvId === id) {
+      const next = environments.find((e) => e.id !== id);
+      if (next) {
+        setEditingEnvId(next.id);
+        setEnvName(next.name);
+        setEnvVars(
+          next.variables.length > 0
+            ? next.variables
+            : [{ key: "", value: "", enabled: true }],
+        );
+      } else {
+        setEditingEnvId(null);
+        setEnvName("");
+        setEnvVars([
+          { key: "baseUrl", value: "https://api.example.com", enabled: true },
+        ]);
+      }
+    }
     await loadWorkspace();
   }
 
@@ -719,19 +915,30 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     (e) =>
       !term ||
       e.name.toLowerCase().includes(term) ||
-      e.variables.some((v) => v.key.toLowerCase().includes(term) || v.value.toLowerCase().includes(term)),
+      e.variables.some(
+        (v) =>
+          v.key.toLowerCase().includes(term) ||
+          v.value.toLowerCase().includes(term),
+      ),
   );
   const filteredRequests = requests.filter(
-    (r) => !term || r.name.toLowerCase().includes(term) || r.url.toLowerCase().includes(term) || r.method.toLowerCase().includes(term),
+    (r) =>
+      !term ||
+      r.name.toLowerCase().includes(term) ||
+      r.url.toLowerCase().includes(term) ||
+      r.method.toLowerCase().includes(term),
   );
   const filteredHistory = history.filter(
-    (h) => !term || h.url.toLowerCase().includes(term) || h.method.toLowerCase().includes(term),
+    (h) =>
+      !term ||
+      h.url.toLowerCase().includes(term) ||
+      h.method.toLowerCase().includes(term),
   );
 
   const colIdSet = new Set(collections.map((c) => c.id));
   const childrenByParent = new Map<string, RestCollection[]>();
   for (const col of collections) {
-    const pid = col.parentId && colIdSet.has(col.parentId) ? col.parentId : '';
+    const pid = col.parentId && colIdSet.has(col.parentId) ? col.parentId : "";
     const list = childrenByParent.get(pid) ?? [];
     list.push(col);
     childrenByParent.set(pid, list);
@@ -757,11 +964,17 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     if (!term) return true;
     if (col.name.toLowerCase().includes(term)) return true;
     if (filteredRequests.some((r) => r.collectionId === col.id)) return true;
-    return (childrenByParent.get(col.id) ?? []).some((child) => collectionMatchesFilter(child));
+    return (childrenByParent.get(col.id) ?? []).some((child) =>
+      collectionMatchesFilter(child),
+    );
   }
 
-  const rootCollections = (childrenByParent.get('') ?? []).filter(collectionMatchesFilter);
-  const uncategorized = filteredRequests.filter((r) => !r.collectionId || !colIdSet.has(r.collectionId));
+  const rootCollections = (childrenByParent.get("") ?? []).filter(
+    collectionMatchesFilter,
+  );
+  const uncategorized = filteredRequests.filter(
+    (r) => !r.collectionId || !colIdSet.has(r.collectionId),
+  );
 
   const flatCollectionOptions: Array<{ id: string; label: string }> = [];
   const collectOptions = (parentId: string, prefix: string) => {
@@ -771,7 +984,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       collectOptions(col.id, label);
     }
   };
-  collectOptions('', '');
+  collectOptions("", "");
 
   function clearSelection() {
     setSelectedColIds(new Set());
@@ -782,7 +995,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   function toggleCollectionSelected(colId: string) {
     const descCols = getDescendantCollectionIds(colId);
     const descColSet = new Set(descCols);
-    const descReqIds = requests.filter((r) => r.collectionId && descColSet.has(r.collectionId)).map((r) => r.id);
+    const descReqIds = requests
+      .filter((r) => r.collectionId && descColSet.has(r.collectionId))
+      .map((r) => r.id);
     const nextChecked = !selectedColIds.has(colId);
     setSelectedColIds((prev) => {
       const next = new Set(prev);
@@ -820,26 +1035,29 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     });
   }
 
-  const visibleColIds = collections.filter(collectionMatchesFilter).map((c) => c.id);
+  const visibleColIds = collections
+    .filter(collectionMatchesFilter)
+    .map((c) => c.id);
   const visibleReqIds = filteredRequests.map((r) => r.id);
   const visibleHistIds = filteredHistory.map((h) => h.id);
 
   const totalSelectable =
-    sidebarMode === 'collections'
+    sidebarMode === "collections"
       ? visibleColIds.length + visibleReqIds.length
       : visibleHistIds.length;
   const selectedCount =
-    sidebarMode === 'collections'
+    sidebarMode === "collections"
       ? selectedColIds.size + selectedReqIds.size
       : selectedHistIds.size;
   const allSelected =
     totalSelectable > 0 &&
-    (sidebarMode === 'collections'
-      ? visibleColIds.every((id) => selectedColIds.has(id)) && visibleReqIds.every((id) => selectedReqIds.has(id))
+    (sidebarMode === "collections"
+      ? visibleColIds.every((id) => selectedColIds.has(id)) &&
+        visibleReqIds.every((id) => selectedReqIds.has(id))
       : visibleHistIds.every((id) => selectedHistIds.has(id)));
 
   function toggleSelectAll() {
-    if (sidebarMode === 'collections') {
+    if (sidebarMode === "collections") {
       if (allSelected) {
         setSelectedColIds(new Set());
         setSelectedReqIds(new Set());
@@ -859,18 +1077,26 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   async function handleBulkDelete() {
     if (bulkDeleting || selectedCount === 0) return;
     const msg =
-      sidebarMode === 'collections'
+      sidebarMode === "collections"
         ? `Delete ${selectedColIds.size} folder(s) and ${selectedReqIds.size} request(s)?`
         : `Delete ${selectedHistIds.size} history item(s)?`;
     if (!window.confirm(msg)) return;
     setBulkDeleting(true);
     try {
-      await api('/api/rest/bulk-delete', {
-        method: 'POST',
+      await api("/api/rest/bulk-delete", {
+        method: "POST",
         body: JSON.stringify(
-          sidebarMode === 'collections'
-            ? { collectionIds: [...selectedColIds], requestIds: [...selectedReqIds], historyIds: [] }
-            : { collectionIds: [], requestIds: [], historyIds: [...selectedHistIds] },
+          sidebarMode === "collections"
+            ? {
+                collectionIds: [...selectedColIds],
+                requestIds: [...selectedReqIds],
+                historyIds: [],
+              }
+            : {
+                collectionIds: [],
+                requestIds: [],
+                historyIds: [...selectedHistIds],
+              },
         ),
       });
       clearSelection();
@@ -884,7 +1110,11 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   function renderRequestRow(r: RestRequest) {
     const checked = selectedReqIds.has(r.id);
     return (
-      <div key={r.id} className="rest-req-row" data-active={!selectMode && activeTab?.savedId === r.id}>
+      <div
+        key={r.id}
+        className="rest-req-row"
+        data-active={!selectMode && activeTab?.savedId === r.id}
+      >
         {selectMode && (
           <input
             type="checkbox"
@@ -897,21 +1127,40 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
         <button
           type="button"
           className="rest-req-btn"
-          onClick={() => (selectMode ? toggleRequestSelected(r.id) : openSavedRequest(r))}
+          onClick={() =>
+            selectMode ? toggleRequestSelected(r.id) : openSavedRequest(r)
+          }
           title={r.url}
         >
-          <span className="rest-method-pill" data-method={r.method}>{r.method}</span>
+          <span className="rest-method-pill" data-method={r.method}>
+            {r.method}
+          </span>
           <span className="rest-req-name">{r.name}</span>
         </button>
         {!selectMode && (
           <>
-            <button type="button" className="ssh-subtab-close" onClick={() => void renameRequest(r)} title="Rename">
+            <button
+              type="button"
+              className="ssh-subtab-close"
+              onClick={() => void renameRequest(r)}
+              title="Rename"
+            >
               <Pencil size={11} />
             </button>
-            <button type="button" className="ssh-subtab-close" onClick={() => void duplicateRequest(r)} title="Duplicate">
+            <button
+              type="button"
+              className="ssh-subtab-close"
+              onClick={() => void duplicateRequest(r)}
+              title="Duplicate"
+            >
               <Copy size={11} />
             </button>
-            <button type="button" className="ssh-subtab-close" onClick={() => void deleteRequest(r)} title="Delete">
+            <button
+              type="button"
+              className="ssh-subtab-close"
+              onClick={() => void deleteRequest(r)}
+              title="Delete"
+            >
               <Trash2 size={11} />
             </button>
           </>
@@ -921,11 +1170,13 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   }
 
   function renderCollectionNode(col: RestCollection) {
-    const childCols = (childrenByParent.get(col.id) ?? []).filter(collectionMatchesFilter);
+    const childCols = (childrenByParent.get(col.id) ?? []).filter(
+      collectionMatchesFilter,
+    );
     const directReqs = term
-      ? (col.name.toLowerCase().includes(term)
-          ? requests.filter((r) => r.collectionId === col.id)
-          : filteredRequests.filter((r) => r.collectionId === col.id))
+      ? col.name.toLowerCase().includes(term)
+        ? requests.filter((r) => r.collectionId === col.id)
+        : filteredRequests.filter((r) => r.collectionId === col.id)
       : requests.filter((r) => r.collectionId === col.id);
     const collapsed = Boolean(collapsedCols[col.id]);
     const checked = selectedColIds.has(col.id);
@@ -945,7 +1196,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
           <button
             type="button"
             className="rest-col-toggle"
-            onClick={() => setCollapsedCols((prev) => ({ ...prev, [col.id]: !collapsed }))}
+            onClick={() =>
+              setCollapsedCols((prev) => ({ ...prev, [col.id]: !collapsed }))
+            }
           >
             {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
             <Folder size={13} />
@@ -1005,11 +1258,19 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   return (
     <div className="ssh-app">
       <header className="ssh-tabstrip">
-        <div className="ssh-tabs-scroll rest-tabs-bar" role="tablist" aria-label="API requests">
+        <div
+          className="ssh-tabs-scroll rest-tabs-bar"
+          role="tablist"
+          aria-label="API requests"
+        >
           {tabs.map((tab) => {
             const isActive = tab.tabId === activeTabId;
             return (
-              <div key={tab.tabId} className="ssh-top-tab-wrap" data-active={isActive}>
+              <div
+                key={tab.tabId}
+                className="ssh-top-tab-wrap"
+                data-active={isActive}
+              >
                 <button
                   type="button"
                   role="tab"
@@ -1019,16 +1280,32 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                   title={`${tab.method} ${tab.url || tab.name}`}
                   onClick={() => setActiveTabId(tab.tabId)}
                 >
-                  <span className="rest-method-pill" data-method={tab.method}>{tab.method}</span>
-                  <span className="rest-tab-label">{tab.name}{tab.dirty ? ' *' : ''}</span>
+                  <span className="rest-method-pill" data-method={tab.method}>
+                    {tab.method}
+                  </span>
+                  <span className="rest-tab-label">
+                    {tab.name}
+                    {tab.dirty ? " *" : ""}
+                  </span>
                 </button>
-                <button type="button" className="ssh-subtab-close" aria-label={`Close ${tab.name}`} onClick={() => closeTab(tab.tabId)}>
+                <button
+                  type="button"
+                  className="ssh-subtab-close"
+                  aria-label={`Close ${tab.name}`}
+                  onClick={() => closeTab(tab.tabId)}
+                >
                   <X size={12} />
                 </button>
               </div>
             );
           })}
-          <button type="button" className="ui-button settings-secondary ssh-icon-btn rest-tab-add" onClick={openNewTab} title="New request tab" aria-label="New request tab">
+          <button
+            type="button"
+            className="ui-button settings-secondary ssh-icon-btn rest-tab-add"
+            onClick={openNewTab}
+            title="New request tab"
+            aria-label="New request tab"
+          >
             <Plus size={14} />
           </button>
         </div>
@@ -1044,15 +1321,31 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
             >
               <option value="">No Environment</option>
               {environments.map((env) => (
-                <option key={env.id} value={env.id}>{env.name}</option>
+                <option key={env.id} value={env.id}>
+                  {env.name}
+                </option>
               ))}
             </select>
-            <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+            <ChevronDown
+              size={15}
+              className="settings-select-icon"
+              aria-hidden="true"
+            />
           </span>
           <button
             type="button"
             className="ui-button settings-secondary ssh-icon-btn"
-            onClick={() => openEnvModal(environments.find((e) => e.id === activeEnvId))}
+            aria-pressed={aiOpen && aiTab === "environments"}
+            onClick={() => {
+              if (aiOpen && aiTab === "environments") {
+                setAiOpen(false);
+              } else {
+                openEnvPanel(
+                  environments.find((e) => e.id === activeEnvId) ??
+                    environments[0],
+                );
+              }
+            }}
             title="Manage environments ({{variables}})"
             aria-label="Manage environments"
           >
@@ -1062,33 +1355,55 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
             <button
               type="button"
               className="ui-button settings-secondary"
-              aria-pressed={aiOpen}
-              onClick={() => setAiOpen((v) => !v)}
-              title={aiOpen ? 'Collapse AI & Scripts sidebar' : 'Open AI & Scripts sidebar'}
+              aria-pressed={aiOpen && aiTab !== "environments"}
+              onClick={() => {
+                if (aiOpen && aiTab !== "environments") {
+                  setAiOpen(false);
+                } else {
+                  setAiTab("chat");
+                  setAiOpen(true);
+                }
+              }}
+              title={
+                aiOpen && aiTab !== "environments"
+                  ? "Collapse AI & Scripts sidebar"
+                  : "Open AI & Scripts sidebar"
+              }
             >
-              {aiOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+              {aiOpen && aiTab !== "environments" ? (
+                <PanelRightClose size={15} />
+              ) : (
+                <PanelRightOpen size={15} />
+              )}
               <span>AI</span>
             </button>
           )}
-          {canSsh && (
-            <a href="/ssh" className="ui-button settings-secondary ssh-icon-btn" title="SSH Manager" aria-label="SSH Manager">
-              <Server size={15} />
-            </a>
-          )}
-          {canDb && (
-            <a href="/db" className="ui-button settings-secondary ssh-icon-btn" title="Database Manager" aria-label="Database Manager">
-              <Database size={15} />
-            </a>
-          )}
           {canChat && (
-            <a href="/" className="ui-button settings-secondary ssh-icon-btn" title="Home" aria-label="Home">
+            <a
+              href="/"
+              className="ui-button settings-secondary ssh-icon-btn"
+              title="Home"
+              aria-label="Home"
+            >
               <Home size={15} />
             </a>
           )}
-          <button type="button" className="ui-button theme-button" aria-label="Toggle theme" title="Toggle theme" onClick={onToggleTheme}>
-            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          <button
+            type="button"
+            className="ui-button theme-button"
+            aria-label="Toggle theme"
+            title="Toggle theme"
+            onClick={onToggleTheme}
+          >
+            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
-          <button type="button" className="ui-button" aria-label={`Sign out ${user.username}`} title="Sign out" onClick={onLogout}>
+          <button
+            type="button"
+            className="ui-button"
+            aria-label={`Sign out ${user.username}`}
+            title="Sign out"
+            onClick={onLogout}
+          >
             <LogOut size={16} />
           </button>
         </div>
@@ -1098,30 +1413,44 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
         <aside
           id="rest-sidebar"
           className="rest-sidebar"
-          style={{ '--rest-sidebar-width': `${clamp(sidebarWidth, minRestSidebarWidth, sidebarWidthLimit)}px` } as CSSProperties}
+          style={
+            {
+              "--rest-sidebar-width": `${clamp(sidebarWidth, minRestSidebarWidth, sidebarWidthLimit)}px`,
+            } as CSSProperties
+          }
         >
           <div className="rest-sidebar-modes">
             <button
               type="button"
               className="ssh-conn-btn"
-              data-active={sidebarMode === 'collections'}
-              onClick={() => { setSidebarMode('collections'); clearSelection(); }}
+              data-active={sidebarMode === "collections"}
+              onClick={() => {
+                setSidebarMode("collections");
+                clearSelection();
+              }}
             >
               <Folder size={13} /> Collections
             </button>
             <button
               type="button"
               className="ssh-conn-btn"
-              data-active={sidebarMode === 'environments'}
-              onClick={() => { setSidebarMode('environments'); setSelectMode(false); clearSelection(); }}
+              data-active={sidebarMode === "environments"}
+              onClick={() => {
+                setSidebarMode("environments");
+                setSelectMode(false);
+                clearSelection();
+              }}
             >
-              <Layers size={13} /> Envs
+              <Layers size={13} /> Environments
             </button>
             <button
               type="button"
               className="ssh-conn-btn"
-              data-active={sidebarMode === 'history'}
-              onClick={() => { setSidebarMode('history'); clearSelection(); }}
+              data-active={sidebarMode === "history"}
+              onClick={() => {
+                setSidebarMode("history");
+                clearSelection();
+              }}
             >
               <Clock size={13} /> History
             </button>
@@ -1134,7 +1463,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
             />
-            {sidebarMode !== 'environments' && (
+            {sidebarMode !== "environments" && (
               <button
                 type="button"
                 className="ui-button settings-secondary ssh-icon-btn"
@@ -1143,41 +1472,89 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                   setSelectMode((v) => !v);
                   clearSelection();
                 }}
-                title={selectMode ? 'Exit selection' : 'Select multiple to delete'}
-                aria-label={selectMode ? 'Exit selection' : 'Select multiple to delete'}
+                title={
+                  selectMode ? "Exit selection" : "Select multiple to delete"
+                }
+                aria-label={
+                  selectMode ? "Exit selection" : "Select multiple to delete"
+                }
               >
                 <CheckSquare size={14} />
               </button>
             )}
-            {sidebarMode === 'collections' ? (
+            {sidebarMode === "collections" ? (
               <>
-                <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => { setImportError(''); setImportJson(''); setImportOpen(true); }} title="Import Postman JSON" aria-label="Import Postman JSON">
+                <button
+                  type="button"
+                  className="ui-button settings-secondary ssh-icon-btn"
+                  onClick={() => {
+                    setImportError("");
+                    setImportJson("");
+                    setImportOpen(true);
+                  }}
+                  title="Import Postman JSON"
+                  aria-label="Import Postman JSON"
+                >
                   <Upload size={14} />
                 </button>
-                <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => void createCollection()} title="New collection" aria-label="New collection">
+                <button
+                  type="button"
+                  className="ui-button settings-secondary ssh-icon-btn"
+                  onClick={() => void createCollection()}
+                  title="New collection"
+                  aria-label="New collection"
+                >
                   <FolderPlus size={14} />
                 </button>
-                <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={openNewTab} title="New request" aria-label="New request">
+                <button
+                  type="button"
+                  className="ui-button settings-secondary ssh-icon-btn"
+                  onClick={openNewTab}
+                  title="New request"
+                  aria-label="New request"
+                >
                   <Plus size={14} />
                 </button>
               </>
-            ) : sidebarMode === 'environments' ? (
+            ) : sidebarMode === "environments" ? (
               <>
-                <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => { setImportError(''); setImportJson(''); setImportOpen(true); }} title="Import Postman Environment JSON" aria-label="Import Postman Environment JSON">
+                <button
+                  type="button"
+                  className="ui-button settings-secondary ssh-icon-btn"
+                  onClick={() => {
+                    setImportError("");
+                    setImportJson("");
+                    setImportOpen(true);
+                  }}
+                  title="Import Postman Environment JSON"
+                  aria-label="Import Postman Environment JSON"
+                >
                   <Upload size={14} />
                 </button>
-                <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => openEnvModal()} title="New environment" aria-label="New environment">
+                <button
+                  type="button"
+                  className="ui-button settings-secondary ssh-icon-btn"
+                  onClick={() => openEnvPanel()}
+                  title="New environment"
+                  aria-label="New environment"
+                >
                   <Plus size={14} />
                 </button>
               </>
             ) : (
-              <button type="button" className="ui-button settings-danger ssh-icon-btn" onClick={() => void clearAllHistory()} title="Clear all history" aria-label="Clear all history">
+              <button
+                type="button"
+                className="ui-button settings-danger ssh-icon-btn"
+                onClick={() => void clearAllHistory()}
+                title="Clear all history"
+                aria-label="Clear all history"
+              >
                 <Trash2 size={14} />
               </button>
             )}
           </div>
 
-          {selectMode && sidebarMode !== 'environments' && (
+          {selectMode && sidebarMode !== "environments" && (
             <div className="rest-bulk-bar">
               <label className="rest-select-all">
                 <input
@@ -1185,7 +1562,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                   checked={allSelected}
                   onChange={toggleSelectAll}
                 />
-                <span>All ({selectedCount}/{totalSelectable})</span>
+                <span>
+                  All ({selectedCount}/{totalSelectable})
+                </span>
               </label>
               <button
                 type="button"
@@ -1200,7 +1579,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
           )}
 
           <div className="rest-sidebar-list">
-            {sidebarMode === 'collections' ? (
+            {sidebarMode === "collections" ? (
               <>
                 {rootCollections.map((col) => renderCollectionNode(col))}
                 {uncategorized.map((r) => renderRequestRow(r))}
@@ -1208,35 +1587,77 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                   <p className="db-sidebar-empty">No saved requests yet.</p>
                 )}
               </>
-            ) : sidebarMode === 'environments' ? (
+            ) : sidebarMode === "environments" ? (
               filteredEnvironments.length === 0 ? (
-                <p className="db-sidebar-empty">No environments yet. Click + to create one.</p>
+                <p className="db-sidebar-empty">
+                  No environments yet. Click + to create one.
+                </p>
               ) : (
                 filteredEnvironments.map((env) => {
                   const isActiveEnv = activeEnvId === env.id;
-                  const enabledCount = env.variables.filter((v) => v.enabled && v.key.trim()).length;
+                  const enabledCount = env.variables.filter(
+                    (v) => v.enabled && v.key.trim(),
+                  ).length;
                   return (
-                    <div key={env.id} className="rest-req-row rest-env-row" data-active={isActiveEnv}>
+                    <div
+                      key={env.id}
+                      className="rest-req-row rest-env-row"
+                      data-active={isActiveEnv}
+                    >
                       <button
                         type="button"
                         className="rest-req-btn"
-                        onClick={() => setActiveEnvId(isActiveEnv ? '' : env.id)}
-                        title={isActiveEnv ? 'Click to deactivate environment' : 'Click to activate environment'}
+                        onClick={() =>
+                          setActiveEnvId(isActiveEnv ? "" : env.id)
+                        }
+                        title={
+                          isActiveEnv
+                            ? "Click to deactivate environment"
+                            : "Click to activate environment"
+                        }
                       >
-                        <span className="rest-env-dot" data-active={isActiveEnv} aria-hidden="true" />
+                        <span
+                          className="rest-env-dot"
+                          data-active={isActiveEnv}
+                          aria-hidden="true"
+                        />
                         <span className="rest-req-name">{env.name}</span>
                         <small>{enabledCount}</small>
                       </button>
-                      <button type="button" className="ssh-subtab-close" onClick={() => openEnvModal(env)} title="Edit environment" aria-label={`Edit ${env.name}`}>
+                      <button
+                        type="button"
+                        className="ssh-subtab-close"
+                        onClick={() => openEnvPanel(env)}
+                        title="Edit environment"
+                        aria-label={`Edit ${env.name}`}
+                      >
                         <Pencil size={11} />
                       </button>
-                      <button type="button" className="ssh-subtab-close" onClick={() => void duplicateEnvironment(env)} title="Duplicate environment" aria-label={`Duplicate ${env.name}`}>
+                      <button
+                        type="button"
+                        className="ssh-subtab-close"
+                        onClick={() => void duplicateEnvironment(env)}
+                        title="Duplicate environment"
+                        aria-label={`Duplicate ${env.name}`}
+                      >
                         <Copy size={11} />
                       </button>
-                      <button type="button" className="ssh-subtab-close" onClick={() => handleExportEnvironment(env)} title="Export Postman Environment JSON" aria-label={`Export ${env.name}`}>
+                      <button
+                        type="button"
+                        className="ssh-subtab-close"
+                        onClick={() => handleExportEnvironment(env)}
+                        title="Export Postman Environment JSON"
+                        aria-label={`Export ${env.name}`}
+                      >
                         <Download size={11} />
                       </button>
-                      <button type="button" className="ssh-subtab-close" onClick={() => void deleteEnvironment(env.id)} title="Delete environment" aria-label={`Delete ${env.name}`}>
+                      <button
+                        type="button"
+                        className="ssh-subtab-close"
+                        onClick={() => void deleteEnvironment(env.id)}
+                        title="Delete environment"
+                        aria-label={`Delete ${env.name}`}
+                      >
                         <Trash2 size={11} />
                       </button>
                     </div>
@@ -1253,8 +1674,12 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                     key={h.id}
                     type="button"
                     className="rest-hist-item"
-                    data-selected={selectMode && checked ? 'true' : undefined}
-                    onClick={() => (selectMode ? toggleHistorySelected(h.id) : openHistoryItem(h))}
+                    data-selected={selectMode && checked ? "true" : undefined}
+                    onClick={() =>
+                      selectMode
+                        ? toggleHistorySelected(h.id)
+                        : openHistoryItem(h)
+                    }
                     title={h.url}
                   >
                     {selectMode && (
@@ -1267,7 +1692,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                         aria-hidden="true"
                       />
                     )}
-                    <span className="rest-method-pill" data-method={h.method}>{h.method}</span>
+                    <span className="rest-method-pill" data-method={h.method}>
+                      {h.method}
+                    </span>
                     <span className="rest-req-name">{h.url}</span>
                     {h.status != null && <small>{h.status}</small>}
                   </button>
@@ -1294,7 +1721,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
               key={tab.tabId}
               tab={tab}
               active={tab.tabId === activeTabId}
-              activeEnvVariables={environments.find((e) => e.id === activeEnvId)?.variables ?? []}
+              activeEnvVariables={
+                environments.find((e) => e.id === activeEnvId)?.variables ?? []
+              }
               onChange={(patch) => updateTab(tab.tabId, patch)}
               onSend={() => void sendTab(tab.tabId)}
               onSave={() => void handleSaveTab(tab.tabId)}
@@ -1302,13 +1731,13 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
           ))}
         </div>
 
-        {canChat && aiOpen && (
+        {aiOpen && (
           <>
             <SidebarSplitter
               axis="x"
               className="rest-ai-splitter"
               controls="rest-ai-sidebar"
-              label="Resize AI sidebar"
+              label="Resize right sidebar"
               min={minRestAiWidth}
               max={aiWidthLimit}
               step={24}
@@ -1319,39 +1748,71 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
             <aside
               id="rest-ai-sidebar"
               className="rest-ai-sidebar"
-              style={{ '--rest-ai-width': `${clamp(aiWidth, minRestAiWidth, aiWidthLimit)}px` } as CSSProperties}
-              aria-label="AI assistant and API scripts"
+              style={
+                {
+                  "--rest-ai-width": `${clamp(aiWidth, minRestAiWidth, aiWidthLimit)}px`,
+                } as CSSProperties
+              }
+              aria-label="Right sidebar"
             >
               <header className="rest-ai-header">
-                <div className="rest-ai-tabs" role="tablist" aria-label="AI sidebar view">
+                <div
+                  className="rest-ai-tabs"
+                  role="tablist"
+                  aria-label="Right sidebar view"
+                >
+                  {canChat && (
+                    <>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={aiTab === "chat"}
+                        className="ssh-conn-btn"
+                        data-active={aiTab === "chat"}
+                        onClick={() => setAiTab("chat")}
+                      >
+                        <Bot size={13} />
+                        <span>Chat</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={aiTab === "files"}
+                        className="ssh-conn-btn"
+                        data-active={aiTab === "files"}
+                        onClick={() => setAiTab("files")}
+                      >
+                        <FileCode2 size={13} />
+                        <span>Scripts</span>
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={aiTab === 'chat'}
+                    aria-selected={aiTab === "environments"}
                     className="ssh-conn-btn"
-                    data-active={aiTab === 'chat'}
-                    onClick={() => setAiTab('chat')}
+                    data-active={aiTab === "environments"}
+                    onClick={() => {
+                      if (!editingEnvId && !envName && environments.length > 0) {
+                        openEnvPanel(
+                          environments.find((e) => e.id === activeEnvId) ??
+                            environments[0],
+                        );
+                      } else {
+                        setAiTab("environments");
+                      }
+                    }}
                   >
-                    <Bot size={13} />
-                    <span>Chat</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={aiTab === 'files'}
-                    className="ssh-conn-btn"
-                    data-active={aiTab === 'files'}
-                    onClick={() => setAiTab('files')}
-                  >
-                    <FileCode2 size={13} />
-                    <span>Scripts</span>
+                    <Layers size={13} />
+                    <span>Envs</span>
                   </button>
                 </div>
                 <button
                   type="button"
                   className="ui-button settings-secondary ssh-icon-btn"
-                  aria-label="Close AI sidebar"
-                  title="Close AI sidebar"
+                  aria-label="Close right sidebar"
+                  title="Close sidebar"
                   onClick={() => setAiOpen(false)}
                 >
                   <X size={15} />
@@ -1359,31 +1820,249 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
               </header>
 
               <div className="rest-ai-body">
-                {aiLoading ? (
-                  <p className="db-sidebar-empty">Loading AI workspace…</p>
+                <div
+                  className="rest-ai-pane rest-env-pane"
+                  hidden={aiTab !== "environments"}
+                >
+                  <div className="rest-env-bar">
+                    <div className="rest-env-chips">
+                      {environments.map((env) => (
+                        <button
+                          key={env.id}
+                          type="button"
+                          className="rest-env-chip"
+                          data-active={editingEnvId === env.id}
+                          onClick={() => openEnvPanel(env)}
+                        >
+                          <span
+                            className="rest-env-dot"
+                            data-active={activeEnvId === env.id}
+                            aria-hidden="true"
+                          />
+                          <span>{env.name}</span>
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="ui-button settings-secondary settings-compact-btn"
+                        onClick={() => openEnvPanel()}
+                        title="New environment"
+                      >
+                        <Plus size={12} />
+                        <span>New</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="rest-env-editor">
+                    <div className="rest-env-name-row">
+                      <input
+                        type="text"
+                        value={envName}
+                        onChange={(e) => setEnvName(e.target.value)}
+                        placeholder="Environment name (e.g. Production)"
+                        aria-label="Environment name"
+                      />
+                      {editingEnvId && (
+                        <div className="rest-env-actions">
+                          <button
+                            type="button"
+                            className="ui-button settings-secondary settings-compact-btn"
+                            data-active={activeEnvId === editingEnvId}
+                            onClick={() =>
+                              setActiveEnvId(
+                                activeEnvId === editingEnvId
+                                  ? ""
+                                  : editingEnvId,
+                              )
+                            }
+                            title={
+                              activeEnvId === editingEnvId
+                                ? "Deactivate environment"
+                                : "Set as active environment"
+                            }
+                          >
+                            <Check size={12} />
+                            <span>
+                              {activeEnvId === editingEnvId ? "Active" : "Use"}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ui-button settings-secondary ssh-icon-btn"
+                            onClick={() => {
+                              const current = environments.find(
+                                (e) => e.id === editingEnvId,
+                              );
+                              if (current) void duplicateEnvironment(current);
+                            }}
+                            title="Duplicate environment"
+                            aria-label="Duplicate environment"
+                          >
+                            <Copy size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="ui-button settings-secondary ssh-icon-btn"
+                            onClick={() => {
+                              const current = environments.find(
+                                (e) => e.id === editingEnvId,
+                              );
+                              if (current) handleExportEnvironment(current);
+                            }}
+                            title="Export Postman JSON"
+                            aria-label="Export environment"
+                          >
+                            <Download size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="ui-button settings-danger ssh-icon-btn"
+                            onClick={() => void deleteEnvironment(editingEnvId)}
+                            title="Delete environment"
+                            aria-label="Delete environment"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rest-env-vars">
+                      <div className="rest-env-vars-head">
+                        <span>
+                          Variables (
+                          {envVars.filter((v) => v.key.trim()).length})
+                        </span>
+                        <button
+                          type="button"
+                          className="ui-button settings-secondary settings-compact-btn"
+                          onClick={() =>
+                            setEnvVars((prev) => [
+                              ...prev,
+                              { key: "", value: "", enabled: true },
+                            ])
+                          }
+                          title="Add variable"
+                        >
+                          <Plus size={12} />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                      <div className="rest-env-vars-list">
+                        {envVars.map((v, idx) => (
+                          <div key={idx} className="rest-env-var-row">
+                            <input
+                              type="checkbox"
+                              checked={v.enabled}
+                              aria-label={`Enable variable ${v.key || idx + 1}`}
+                              onChange={(e) =>
+                                setEnvVars((prev) =>
+                                  prev.map((it, i) =>
+                                    i === idx
+                                      ? { ...it, enabled: e.target.checked }
+                                      : it,
+                                  ),
+                                )
+                              }
+                            />
+                            <input
+                              type="text"
+                              value={v.key}
+                              placeholder="variableKey"
+                              onChange={(e) =>
+                                setEnvVars((prev) =>
+                                  prev.map((it, i) =>
+                                    i === idx
+                                      ? { ...it, key: e.target.value }
+                                      : it,
+                                  ),
+                                )
+                              }
+                            />
+                            <input
+                              type="text"
+                              value={v.value}
+                              placeholder="value"
+                              onChange={(e) =>
+                                setEnvVars((prev) =>
+                                  prev.map((it, i) =>
+                                    i === idx
+                                      ? { ...it, value: e.target.value }
+                                      : it,
+                                  ),
+                                )
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="ssh-subtab-close"
+                              onClick={() =>
+                                setEnvVars((prev) =>
+                                  prev.filter((_, i) => i !== idx),
+                                )
+                              }
+                              title="Remove variable"
+                              aria-label="Remove variable"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <footer className="rest-env-footer">
+                    <small>
+                      Use <code>&#123;&#123;key&#125;&#125;</code> in URL,
+                      headers, body, or scripts.
+                    </small>
+                    <button
+                      type="button"
+                      className="ui-button settings-save settings-compact-btn"
+                      disabled={!envName.trim()}
+                      onClick={() => void saveEnvironment()}
+                    >
+                      <Save size={12} />
+                      <span>{editingEnvId ? "Save" : "Create"}</span>
+                    </button>
+                  </footer>
+                </div>
+
+                {canChat && (aiLoading ? (
+                  <p className="db-sidebar-empty" hidden={aiTab === "environments"}>
+                    Loading AI workspace…
+                  </p>
                 ) : aiError ? (
-                  <div className="rest-empty-state">
-                    <p className="chat-error" role="alert">{aiError}</p>
-                    <button type="button" className="ui-button settings-secondary" onClick={() => void loadAiWorkspace()}>
+                  <div className="rest-empty-state" hidden={aiTab === "environments"}>
+                    <p className="chat-error" role="alert">
+                      {aiError}
+                    </p>
+                    <button
+                      type="button"
+                      className="ui-button settings-secondary"
+                      onClick={() => void loadAiWorkspace()}
+                    >
                       Retry
                     </button>
                   </div>
                 ) : aiProject ? (
                   <>
-                    <div className="rest-ai-pane" hidden={aiTab !== 'chat'}>
+                    <div className="rest-ai-pane" hidden={aiTab !== "chat"}>
                       <AgyChatPanel
                         key={aiProject.id}
                         project={aiProject}
                         requestConfirm={setConfirmAction}
-                        onOpenProjects={() => setAiTab('files')}
+                        onOpenProjects={() => setAiTab("files")}
                         codexProfiles={codexProfiles}
-                        canViewQuota={user.role === 'admin'}
-                        isAdmin={user.role === 'admin'}
+                        canViewQuota={user.role === "admin"}
+                        isAdmin={user.role === "admin"}
                         currentUserId={user.id}
                         quotaUsage={aiQuotaUsage}
                         onQuotaUsage={setAiQuotaUsage}
                         initialSessionId={aiSessionId}
-                        onSessionChange={(id) => setAiSessionId(id ?? '')}
+                        onSessionChange={(id) => setAiSessionId(id ?? "")}
                         historyOpen={aiHistoryOpen}
                         historyTarget={aiHistoryTarget}
                         onToggleHistory={() => setAiHistoryOpen((v) => !v)}
@@ -1391,7 +2070,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                         onFilesChanged={() => setAiFilesRevision((v) => v + 1)}
                         defaultModel={user.defaultModel ?? null}
                         onOpenFile={(filePath) => {
-                          setAiTab('files');
+                          setAiTab("files");
                           void openScriptFile(filePath);
                         }}
                       />
@@ -1405,7 +2084,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                       )}
                     </div>
 
-                    <div className="rest-ai-pane" hidden={aiTab !== 'files'}>
+                    <div className="rest-ai-pane" hidden={aiTab !== "files"}>
                       <div className="rest-ai-path" title={aiProject.root_path}>
                         Folder: <code>{aiProject.root_path}</code>
                       </div>
@@ -1423,7 +2102,9 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                           <div className="rest-script-editor-bar">
                             <strong title={scriptFile.path}>
                               {scriptFile.path}
-                              {scriptFile.content !== scriptFile.savedContent ? ' *' : ''}
+                              {scriptFile.content !== scriptFile.savedContent
+                                ? " *"
+                                : ""}
                             </strong>
                             <div className="rest-script-editor-actions">
                               {activeTab && (
@@ -1432,7 +2113,11 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                                     type="button"
                                     className="ui-button settings-secondary settings-compact-btn"
                                     title="Apply to active request Pre-script"
-                                    onClick={() => updateTab(activeTab.tabId, { preScript: scriptFile.content })}
+                                    onClick={() =>
+                                      updateTab(activeTab.tabId, {
+                                        preScript: scriptFile.content,
+                                      })
+                                    }
                                   >
                                     → Pre
                                   </button>
@@ -1440,7 +2125,11 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                                     type="button"
                                     className="ui-button settings-secondary settings-compact-btn"
                                     title="Apply to active request Post-script"
-                                    onClick={() => updateTab(activeTab.tabId, { postScript: scriptFile.content })}
+                                    onClick={() =>
+                                      updateTab(activeTab.tabId, {
+                                        postScript: scriptFile.content,
+                                      })
+                                    }
                                   >
                                     → Post
                                   </button>
@@ -1449,7 +2138,10 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                               <button
                                 type="button"
                                 className="ui-button settings-save settings-compact-btn"
-                                disabled={scriptFile.saving || scriptFile.content === scriptFile.savedContent}
+                                disabled={
+                                  scriptFile.saving ||
+                                  scriptFile.content === scriptFile.savedContent
+                                }
                                 title="Save script file"
                                 onClick={() => void saveScriptFile()}
                               >
@@ -1469,7 +2161,11 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                             className="rest-body-textarea"
                             value={scriptFile.content}
                             onChange={(e) =>
-                              setScriptFile((prev) => (prev ? { ...prev, content: e.target.value } : prev))
+                              setScriptFile((prev) =>
+                                prev
+                                  ? { ...prev, content: e.target.value }
+                                  : prev,
+                              )
                             }
                             spellCheck={false}
                           />
@@ -1477,7 +2173,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                       )}
                     </div>
                   </>
-                ) : null}
+                ) : null)}
               </div>
             </aside>
           </>
@@ -1497,11 +2193,26 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       )}
 
       {saveModalTabId && (
-        <div className="ssh-modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setSaveModalTabId(null); }}>
-          <div className="ssh-modal" role="dialog" aria-modal="true" aria-label="Save request">
+        <div
+          className="ssh-modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSaveModalTabId(null);
+          }}
+        >
+          <div
+            className="ssh-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Save request"
+          >
             <header className="ssh-modal-header">
               <strong>Save request</strong>
-              <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setSaveModalTabId(null)} aria-label="Close">
+              <button
+                type="button"
+                className="ui-button popup-btn popup-btn-cancel"
+                onClick={() => setSaveModalTabId(null)}
+                aria-label="Close"
+              >
                 <X size={15} />
               </button>
             </header>
@@ -1519,20 +2230,43 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
               <label className="ssh-field">
                 <span>Collection</span>
                 <span className="settings-select-wrap">
-                  <select className="settings-select" value={saveColId} onChange={(e) => setSaveColId(e.target.value)}>
+                  <select
+                    className="settings-select"
+                    value={saveColId}
+                    onChange={(e) => setSaveColId(e.target.value)}
+                  >
                     <option value="">Uncategorized</option>
                     {flatCollectionOptions.map((c) => (
-                      <option key={c.id} value={c.id}>{c.label}</option>
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
                     ))}
                   </select>
-                  <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+                  <ChevronDown
+                    size={15}
+                    className="settings-select-icon"
+                    aria-hidden="true"
+                  />
                 </span>
               </label>
               <footer className="ssh-modal-footer">
-                <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setSaveModalTabId(null)} title="Cancel" aria-label="Cancel">
+                <button
+                  type="button"
+                  className="ui-button popup-btn popup-btn-cancel"
+                  onClick={() => setSaveModalTabId(null)}
+                  title="Cancel"
+                  aria-label="Cancel"
+                >
                   <X size={15} />
                 </button>
-                <button type="button" className="ui-button popup-btn popup-btn-confirm" disabled={!saveName.trim()} onClick={() => void confirmSaveModal()} title="Save" aria-label="Save">
+                <button
+                  type="button"
+                  className="ui-button popup-btn popup-btn-confirm"
+                  disabled={!saveName.trim()}
+                  onClick={() => void confirmSaveModal()}
+                  title="Save"
+                  aria-label="Save"
+                >
                   <Check size={16} />
                 </button>
               </footer>
@@ -1542,18 +2276,41 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
       )}
 
       {importOpen && (
-        <div className="ssh-modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setImportOpen(false); }}>
-          <div className="ssh-modal" role="dialog" aria-modal="true" aria-label="Import Postman JSON">
+        <div
+          className="ssh-modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setImportOpen(false);
+          }}
+        >
+          <div
+            className="ssh-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Import Postman JSON"
+          >
             <header className="ssh-modal-header">
               <strong>Import Postman JSON</strong>
-              <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setImportOpen(false)} aria-label="Close">
+              <button
+                type="button"
+                className="ui-button popup-btn popup-btn-cancel"
+                onClick={() => setImportOpen(false)}
+                aria-label="Close"
+              >
                 <X size={15} />
               </button>
             </header>
             <div className="ssh-modal-body">
-              {importError && <p className="chat-error" role="alert">{importError}</p>}
+              {importError && (
+                <p className="chat-error" role="alert">
+                  {importError}
+                </p>
+              )}
               <div className="rest-import-file-row">
-                <button type="button" className="ui-button settings-secondary" onClick={() => importFileRef.current?.click()}>
+                <button
+                  type="button"
+                  className="ui-button settings-secondary"
+                  onClick={() => importFileRef.current?.click()}
+                >
                   <Upload size={14} /> Choose .json file
                 </button>
                 <input
@@ -1565,10 +2322,12 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                     const file = e.target.files?.[0];
                     if (!file) return;
                     void file.text().then((text) => setImportJson(text));
-                    e.target.value = '';
+                    e.target.value = "";
                   }}
                 />
-                <small className="ssh-field-hint">Supports Postman Collection v2.0 / v2.1 &amp; Environment JSON</small>
+                <small className="ssh-field-hint">
+                  Supports Postman Collection v2.0 / v2.1 &amp; Environment JSON
+                </small>
               </div>
               <label className="ssh-field">
                 <span>Or paste JSON directly</span>
@@ -1581,134 +2340,24 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                 />
               </label>
               <footer className="ssh-modal-footer">
-                <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setImportOpen(false)} disabled={importing} title="Cancel" aria-label="Cancel">
-                  <X size={15} />
-                </button>
-                <button type="button" className="ui-button popup-btn popup-btn-confirm" disabled={importing || !importJson.trim()} onClick={() => void handleImportPostman()} title="Import" aria-label="Import">
-                  <Check size={16} />
-                </button>
-              </footer>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {envModalOpen && (
-        <div className="ssh-modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setEnvModalOpen(false); }}>
-          <div className="ssh-modal" role="dialog" aria-modal="true" aria-label="Manage Environments">
-            <header className="ssh-modal-header">
-              <strong>Environments (&#123;&#123;variables&#125;&#125;)</strong>
-              <div className="ssh-terminal-actions">
-                <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={() => openEnvModal()} title="New environment" aria-label="New environment">
-                  <Plus size={14} />
-                </button>
-                <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setEnvModalOpen(false)} aria-label="Close">
-                  <X size={15} />
-                </button>
-              </div>
-            </header>
-            <div className="ssh-modal-body">
-              {environments.length > 0 && (
-                <div className="rest-env-chips">
-                  {environments.map((env) => (
-                    <button
-                      key={env.id}
-                      type="button"
-                      className="ssh-conn-btn"
-                      data-active={editingEnvId === env.id}
-                      onClick={() => openEnvModal(env)}
-                    >
-                      {env.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <label className="ssh-field">
-                <span>Environment name</span>
-                <input
-                  type="text"
-                  value={envName}
-                  onChange={(e) => setEnvName(e.target.value)}
-                  placeholder="e.g. Production, Local"
-                />
-              </label>
-
-              <div className="settings-table-wrap">
-                <table className="settings-table rest-kv-table">
-                  <thead>
-                    <tr><th style={{ width: 32 }} /><th>Variable</th><th>Value</th><th style={{ width: 36 }} /></tr>
-                  </thead>
-                  <tbody>
-                    {envVars.map((v, idx) => (
-                      <tr key={idx}>
-                        <td className="settings-cell-center">
-                          <input
-                            type="checkbox"
-                            checked={v.enabled}
-                            onChange={(e) => setEnvVars((prev) => prev.map((it, i) => (i === idx ? { ...it, enabled: e.target.checked } : it)))}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            value={v.key}
-                            placeholder="baseUrl"
-                            onChange={(e) => setEnvVars((prev) => prev.map((it, i) => (i === idx ? { ...it, key: e.target.value } : it)))}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            type="text"
-                            value={v.value}
-                            placeholder="https://api.example.com"
-                            onChange={(e) => setEnvVars((prev) => prev.map((it, i) => (i === idx ? { ...it, value: e.target.value } : it)))}
-                          />
-                        </td>
-                        <td className="settings-cell-center">
-                          <button
-                            type="button"
-                            className="ui-button settings-danger ssh-icon-btn"
-                            onClick={() => setEnvVars((prev) => prev.filter((_, i) => i !== idx))}
-                            title="Remove variable"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="rest-kv-add">
                 <button
                   type="button"
-                  className="ui-button settings-secondary ssh-icon-btn"
-                  onClick={() => setEnvVars((prev) => [...prev, { key: '', value: '', enabled: true }])}
-                  title="Add variable"
+                  className="ui-button popup-btn popup-btn-cancel"
+                  onClick={() => setImportOpen(false)}
+                  disabled={importing}
+                  title="Cancel"
+                  aria-label="Cancel"
                 >
-                  <Plus size={14} />
-                </button>
-              </div>
-
-              <footer className="ssh-modal-footer">
-                {editingEnvId && (
-                  <button
-                    type="button"
-                    className="ui-button popup-btn popup-btn-danger"
-                    onClick={() => void deleteEnvironment(editingEnvId)}
-                    title="Delete environment"
-                    aria-label="Delete environment"
-                    style={{ marginRight: 'auto' }}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                )}
-                <button type="button" className="ui-button popup-btn popup-btn-cancel" onClick={() => setEnvModalOpen(false)} title="Cancel" aria-label="Cancel">
                   <X size={15} />
                 </button>
-                <button type="button" className="ui-button popup-btn popup-btn-confirm" disabled={!envName.trim()} onClick={() => void saveEnvironment()} title="Save environment" aria-label="Save environment">
+                <button
+                  type="button"
+                  className="ui-button popup-btn popup-btn-confirm"
+                  disabled={importing || !importJson.trim()}
+                  onClick={() => void handleImportPostman()}
+                  title="Import"
+                  aria-label="Import"
+                >
                   <Check size={16} />
                 </button>
               </footer>
