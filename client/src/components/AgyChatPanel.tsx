@@ -9,6 +9,7 @@ import { api, buildWsUrl } from '../lib/api';
 import { type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
 import { FilePreviewModal } from './FilePreviewModal';
+import { EXPLORER_DRAG_MIME } from './ProjectSidebar';
 import { SKILL_SOURCE_LABELS, type WorkspaceSkill } from './SkillsSettings';
 import { PermissionCard, ToolCallGroup, ToolCallRow, mergeToolCallPayload, type ToolItem } from './ToolCallView';
 import { UnifiedModelMenu, type AgyModelsState, type ChatCodexProfile, type CodexCatalogModel } from './UnifiedModelMenu';
@@ -175,6 +176,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const [prompt, setPrompt] = useState('');
   const [attachments, setAttachments] = useState<ClientAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const [link, setLink] = useState<LinkState>('offline');
   const [models, setModels] = useState<AgyModelsState>();
   const [agyCatalog, setAgyCatalog] = useState<AgyModelsState | undefined>(sharedAgyCatalog);
@@ -251,6 +253,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     attachmentScope.current += 1;
     if (isLocal) {
       setAttachments([]);
+      dragDepth.current = 0;
       setDragging(false);
     }
     return () => { attachmentScope.current += 1; };
@@ -936,10 +939,70 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     }
   }
 
-  function handleDrop(event: DragEvent<HTMLFormElement>) {
+  function insertWorkspacePath(filePath: string) {
+    const el = input.current;
+    const mention = `@[${filePath}] `;
+    setPrompt((prev) => {
+      const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : prev.length;
+      const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : prev.length;
+      const before = prev.slice(0, start);
+      const after = prev.slice(end);
+      const prefix = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
+      const next = `${before}${prefix}${mention}${after}`;
+      const cursor = before.length + prefix.length + mention.length;
+      requestAnimationFrame(() => {
+        if (!input.current) return;
+        input.current.focus();
+        input.current.setSelectionRange(cursor, cursor);
+      });
+      return next;
+    });
+  }
+
+  function isSupportedDrag(event: DragEvent<HTMLElement>): boolean {
+    const types = Array.from(event.dataTransfer?.types ?? []);
+    if (types.includes(EXPLORER_DRAG_MIME)) return true;
+    return !isLocal && types.includes('Files');
+  }
+
+  function handleDragEnter(event: DragEvent<HTMLElement>) {
+    if (isViewingOtherUser || !isSupportedDrag(event)) return;
     event.preventDefault();
+    dragDepth.current += 1;
+    setDragging(true);
+  }
+
+  function handleDragOver(event: DragEvent<HTMLElement>) {
+    if (isViewingOtherUser || !isSupportedDrag(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    if (!dragging) setDragging(true);
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLElement>) {
+    if (isViewingOtherUser || !isSupportedDrag(event)) return;
+    if (dragDepth.current > 0) dragDepth.current -= 1;
+    if (dragDepth.current === 0) setDragging(false);
+  }
+
+  function handleDrop(event: DragEvent<HTMLElement>) {
+    event.preventDefault();
+    dragDepth.current = 0;
     setDragging(false);
-    if (event.dataTransfer?.files?.length) void addFiles(event.dataTransfer.files);
+    if (isViewingOtherUser) return;
+    const rawWorkspace = event.dataTransfer?.getData(EXPLORER_DRAG_MIME);
+    if (rawWorkspace) {
+      try {
+        const parsed = JSON.parse(rawWorkspace) as { path?: unknown };
+        if (typeof parsed.path === 'string' && parsed.path.trim()) {
+          insertWorkspacePath(parsed.path.trim());
+          return;
+        }
+      } catch {
+        // Ignore malformed workspace drag payload
+      }
+    }
+    if (!isLocal && event.dataTransfer?.files?.length) void addFiles(event.dataTransfer.files);
   }
 
   async function switchSessionProvider(targetProvider: Provider, modelId: string, reasoningId?: string) {
@@ -1155,7 +1218,15 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     [stream],
   );
 
-  return <section className="chat-shell" aria-label="Agent conversation">
+  return <section
+    className="chat-shell"
+    aria-label="Agent conversation"
+    data-dragging={dragging || undefined}
+    onDragEnter={handleDragEnter}
+    onDragOver={handleDragOver}
+    onDragLeave={handleDragLeave}
+    onDrop={handleDrop}
+  >
     <header className="chat-header">
       <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {providerLabel(selectedProvider)}{isCodex && codexProfile && ' · ' + codexProfile.name}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
@@ -1337,9 +1408,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         className="chat-composer"
         data-dragging={dragging}
         onSubmit={submit}
-        onDragOver={(e) => { e.preventDefault(); if (!isLocal) setDragging(true); }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={handleDrop}
       >
         {codexBlocked && codexProfiles && <p className="chat-error" role="status">
           This conversation’s Codex account is unavailable. Reconnect it or start a new conversation with another account.

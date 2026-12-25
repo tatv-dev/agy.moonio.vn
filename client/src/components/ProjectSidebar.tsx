@@ -19,6 +19,8 @@ import { searchHighlightParts } from '../lib/project-search-tree';
 import type { RequestConfirm } from './WorkspaceConfirm';
 import type { FileEntry, GitStatusResult, Project, SearchLocation } from '../lib/types';
 
+export const EXPLORER_DRAG_MIME = 'application/x-agy-workspace-entry';
+
 interface ProjectSidebarProps {
   activeProject: Project | null;
   onOpenFile: (filePath: string, location?: SearchLocation) => void;
@@ -220,6 +222,18 @@ export function ProjectSidebar({
             data-selected={isSelected || undefined}
             data-search-match={filter?.matchedPaths.has(entry.path) || undefined}
             style={{ paddingInlineStart: `${Math.min(10 + depth * 14, 132)}px` }}
+            draggable
+            onDragStart={(e) => {
+              const payload = JSON.stringify({
+                projectId: activeProject?.id ?? '',
+                path: entry.path,
+                name: entry.name,
+                isDir: entry.isDir,
+              });
+              e.dataTransfer.setData(EXPLORER_DRAG_MIME, payload);
+              e.dataTransfer.setData('text/plain', `@[${entry.path}]`);
+              e.dataTransfer.effectAllowed = 'copy';
+            }}
           >
             <button type="button" className="explorer-node-open workspace-row-main flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer" aria-expanded={canExpand ? isExpanded : undefined} aria-current={isSelected || undefined} title={decoration ? `${entry.path} — ${decoration.label}` : entry.path}
               aria-label={decoration ? `${entry.name}, ${decoration.label}` : undefined} disabled={entry.isDir && !canExpand} onClick={() => {

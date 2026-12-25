@@ -538,7 +538,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
             <header className="ide-pane-bar">
               <strong>Explorer</strong>
               <div className="ide-pane-actions">
-                {activeProject && <button className="ui-button" type="button" aria-label={showGit ? 'Hide source control' : 'Show source control'} title={showGit ? 'Hide source control' : 'Show source control'} aria-pressed={showGit} onClick={toggleGit}><GitBranch size={15} /><span>Git</span></button>}
+                {activeProject && <button className="ui-button" type="button" aria-label={showGit ? 'Hide source control' : 'Show source control'} title={showGit ? 'Hide source control' : 'Show source control'} aria-pressed={showGit} onClick={toggleGit}><GitBranch size={15} /></button>}
                 <button type="button" className="ui-button ide-desktop" aria-label="Collapse left panel" title="Collapse left panel" onClick={() => setLeft(false)}><PanelLeftClose size={15} /></button>
               </div>
             </header>

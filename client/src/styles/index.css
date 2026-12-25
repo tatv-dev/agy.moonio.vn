@@ -700,6 +700,8 @@ button.chat-tool-loc:hover { border-color: var(--accent); background: var(--hove
 .workspace-row-action:not(:disabled):is(:hover, :focus-visible) { color: var(--text); background: var(--surface-2); border-color: var(--border); }
 .workspace-row-action[data-danger]:not(:disabled):is(:hover, :focus-visible) { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); border-color: color-mix(in srgb, var(--danger) 32%, transparent); }
 .explorer-node { display: flex; align-items: center; min-width: 0; gap: 4px; padding-inline-end: 3px; color: var(--muted); }
+.explorer-node[draggable="true"] { cursor: grab; }
+.explorer-node[draggable="true"]:active { cursor: grabbing; }
 .explorer-node:is([data-selected], :hover, :focus-within) { color: var(--text); }
 .explorer-node > .explorer-node-open { padding-inline: 2px; }
 .explorer-node[data-git="modified"] { --explorer-git-color: #946200; }
@@ -769,7 +771,8 @@ button.chat-tool-loc:hover { border-color: var(--accent); background: var(--hove
 .composer-menu-footer { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border); }
 .composer-menu-footer .composer-option { width: 100%; }
 .composer-attach { padding-inline: 8px; }
-.chat-composer[data-dragging="true"] { border-color: var(--accent); background: var(--hover); }
+.chat-composer[data-dragging="true"],
+.chat-shell[data-dragging="true"] .chat-composer { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent); }
 .composer-attachments, .chat-msg-attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 4px 6px; }
 .composer-attachment-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 210px; padding: 4px 7px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 12px; color: var(--text); }
 .composer-attachment-thumb { width: 24px; height: 24px; object-fit: cover; border-radius: 4px; flex: none; }
