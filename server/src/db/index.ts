@@ -277,6 +277,8 @@ function runMigrations(db: Database.Database): void {
       auth_json TEXT NOT NULL DEFAULT '{"type":"none"}',
       body_type TEXT NOT NULL DEFAULT 'none',
       body_content TEXT NOT NULL DEFAULT '',
+      pre_script TEXT NOT NULL DEFAULT '',
+      post_script TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -400,6 +402,14 @@ function runMigrations(db: Database.Database): void {
   const restColCols = db.prepare('PRAGMA table_info(rest_collections)').all() as Array<{ name: string }>;
   if (!restColCols.some((c) => c.name === 'parent_id')) {
     db.exec('ALTER TABLE rest_collections ADD COLUMN parent_id TEXT');
+  }
+
+  const restReqCols = db.prepare('PRAGMA table_info(rest_requests)').all() as Array<{ name: string }>;
+  if (!restReqCols.some((c) => c.name === 'pre_script')) {
+    db.exec("ALTER TABLE rest_requests ADD COLUMN pre_script TEXT NOT NULL DEFAULT ''");
+  }
+  if (!restReqCols.some((c) => c.name === 'post_script')) {
+    db.exec("ALTER TABLE rest_requests ADD COLUMN post_script TEXT NOT NULL DEFAULT ''");
   }
 }
 

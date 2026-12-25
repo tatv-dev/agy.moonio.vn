@@ -54,6 +54,8 @@ const RequestSchema = z.object({
   auth: AuthSchema.default({ type: 'none' }),
   bodyType: z.enum(['none', 'json', 'raw', 'urlencoded']).default('none'),
   bodyContent: z.string().max(2_000_000).default(''),
+  preScript: z.string().max(100_000).default(''),
+  postScript: z.string().max(100_000).default(''),
 });
 
 const SendSchema = z.object({
@@ -175,6 +177,8 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
       auth: AuthSchema.default({ type: 'none' }),
       bodyType: z.enum(['none', 'json', 'raw', 'urlencoded']).default('none'),
       bodyContent: z.string().max(2_000_000).default(''),
+      preScript: z.string().max(100_000).default(''),
+      postScript: z.string().max(100_000).default(''),
     });
     const ImportFolderSchema: z.ZodType<ImportedRestFolder> = z.lazy(() =>
       z.object({

@@ -5,6 +5,7 @@ import type {
   RestAuthConfig,
   RestBodyType,
   RestCollection,
+  RestEnvironment,
   RestRequest,
 } from './types';
 
@@ -19,6 +20,8 @@ export type ImportedRestRequest = {
   auth: RestAuthConfig;
   bodyType: RestBodyType;
   bodyContent: string;
+  preScript: string;
+  postScript: string;
 };
 
 export type ImportedRestFolder = {
@@ -269,6 +272,23 @@ export function parsePostmanJson(rawText: string): PostmanImportResult {
       const reqAuth = parsePostmanAuth(req.auth) ?? itemAuth;
       const { bodyType, bodyContent } = parsePostmanBody(req.body, headers);
 
+      let preScript = '';
+      let postScript = '';
+      if (Array.isArray(item.event)) {
+        for (const ev of item.event) {
+          if (!ev || typeof ev !== 'object') continue;
+          const e = ev as { listen?: unknown; script?: { exec?: unknown } };
+          const lines = Array.isArray(e.script?.exec)
+            ? e.script.exec.map((l) => String(l ?? '')).join('\n')
+            : typeof e.script?.exec === 'string'
+              ? e.script.exec
+              : '';
+          if (!lines.trim()) continue;
+          if (e.listen === 'prerequest') preScript = preScript ? `${preScript}\n${lines}` : lines;
+          else if (e.listen === 'test') postScript = postScript ? `${postScript}\n${lines}` : lines;
+        }
+      }
+
       targetRequests.push({
         name: itemName.slice(0, 155),
         method,
@@ -278,6 +298,8 @@ export function parsePostmanJson(rawText: string): PostmanImportResult {
         auth: reqAuth,
         bodyType,
         bodyContent,
+        preScript,
+        postScript,
       });
     }
   };
@@ -294,8 +316,16 @@ export function parsePostmanJson(rawText: string): PostmanImportResult {
 }
 
 function serializePostmanRequest(r: RestRequest) {
+  const events: Array<{ listen: string; script: { type: string; exec: string[] } }> = [];
+  if (r.preScript?.trim()) {
+    events.push({ listen: 'prerequest', script: { type: 'text/javascript', exec: r.preScript.split(/\r?\n/) } });
+  }
+  if (r.postScript?.trim()) {
+    events.push({ listen: 'test', script: { type: 'text/javascript', exec: r.postScript.split(/\r?\n/) } });
+  }
   return {
     name: r.name,
+    ...(events.length ? { event: events } : {}),
     request: {
       method: r.method,
       header: r.headers.map((h) => ({ key: h.key, value: h.value, disabled: !h.enabled })),
@@ -379,12 +409,50 @@ export function exportPostmanCollection(
   return JSON.stringify(payload, null, 2);
 }
 
+export function exportPostmanEnvironment(env: RestEnvironment): string {
+  return JSON.stringify(
+    {
+      id: env.id,
+      name: env.name,
+      values: env.variables.map((v) => ({
+        key: v.key,
+        value: v.value,
+        type: 'default',
+        enabled: v.enabled,
+      })),
+      _postman_variable_scope: 'environment',
+    },
+    null,
+    2,
+  );
+}
+
+function resolveDynamicVar(key: string): string | null {
+  switch (key) {
+    case '$timestamp':
+      return String(Math.floor(Date.now() / 1000));
+    case '$isoTimestamp':
+      return new Date().toISOString();
+    case '$guid':
+      return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    case '$randomInt':
+      return String(Math.floor(Math.random() * 1000));
+    default:
+      return null;
+  }
+}
+
 export function interpolateVariables(text: string, variables: KeyValueItem[]): string {
-  if (!text || variables.length === 0 || !text.includes('{{')) return text;
+  if (!text || !text.includes('{{')) return text;
   const map = new Map<string, string>();
   for (const v of variables) {
     if (v.enabled && v.key.trim()) map.set(v.key.trim(), v.value);
   }
-  if (map.size === 0) return text;
-  return text.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (full, key: string) => (map.has(key) ? map.get(key)! : full));
+  return text.replace(/\{\{\s*([^{}\s]+)\s*\}\}/g, (full, key: string) => {
+    if (map.has(key)) return map.get(key)!;
+    const dyn = resolveDynamicVar(key);
+    return dyn !== null ? dyn : full;
+  });
 }

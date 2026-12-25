@@ -42,8 +42,34 @@ export type RestRequest = {
   auth: RestAuthConfig;
   bodyType: RestBodyType;
   bodyContent: string;
+  preScript?: string;
+  postScript?: string;
   createdAt: number;
   updatedAt: number;
+};
+
+export type RestScriptTestResult = {
+  name: string;
+  passed: boolean;
+  error?: string;
+};
+
+export type RestScriptLog = {
+  level: 'log' | 'warn' | 'error';
+  text: string;
+};
+
+export type RestScriptEnvChange = {
+  action: 'set' | 'unset';
+  key: string;
+  value?: string;
+};
+
+export type RestScriptRunResult = {
+  tests: RestScriptTestResult[];
+  logs: RestScriptLog[];
+  envChanges: RestScriptEnvChange[];
+  error?: string;
 };
 
 export type RestHistoryItem = {
@@ -61,6 +87,8 @@ export type RestHistoryItem = {
     auth: RestAuthConfig;
     bodyType: RestBodyType;
     bodyContent: string;
+    preScript?: string;
+    postScript?: string;
   };
   createdAt: number;
 };
@@ -90,10 +118,13 @@ export type RestOpenTab = {
   auth: RestAuthConfig;
   bodyType: RestBodyType;
   bodyContent: string;
+  preScript?: string;
+  postScript?: string;
   dirty: boolean;
   sending: boolean;
   error: string;
   response: RestResponse | null;
+  scriptResult?: RestScriptRunResult | null;
 };
 
 export const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];

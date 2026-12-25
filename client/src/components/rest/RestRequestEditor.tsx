@@ -11,6 +11,7 @@ import {
   Eye,
   FileCode2,
   FileJson,
+  FlaskConical,
   HardDrive,
   KeyRound,
   List,
@@ -19,6 +20,7 @@ import {
   Minimize2,
   Plus,
   Save,
+  ScrollText,
   Search,
   Send,
   SlidersHorizontal,
@@ -27,6 +29,7 @@ import {
   Trash2,
   WrapText,
   X,
+  XCircle,
 } from 'lucide-react';
 import { SidebarSplitter, clamp } from '../SidebarSplitter';
 import { CODE_LANGUAGES, CODE_LANGUAGE_LABELS, generateCodeSnippet, type CodeLanguage } from './codegen';
@@ -48,6 +51,7 @@ import {
 interface RestRequestEditorProps {
   tab: RestOpenTab;
   active: boolean;
+  activeEnvVariables?: KeyValueItem[];
   onChange: (patch: Partial<RestOpenTab>) => void;
   onSend: () => void;
   onSave: () => void;
@@ -310,7 +314,7 @@ function SearchHighlightedView({ text, query }: { text: string; query: string })
   );
 }
 
-export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: RestRequestEditorProps) {
+export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChange, onSend, onSave }: RestRequestEditorProps) {
   const splitRef = useRef<HTMLDivElement>(null);
   const savedShareRef = useRef(46);
   const [reqShare, setReqShare] = useState(() => {
@@ -321,8 +325,9 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
     localStorage.setItem('agy-rest-split', String(reqShare));
   }, [reqShare]);
 
-  const [reqSection, setReqSection] = useState<'params' | 'auth' | 'headers' | 'body'>('params');
-  const [resSection, setResSection] = useState<'body' | 'headers' | 'cookies'>('body');
+  const [reqSection, setReqSection] = useState<'params' | 'auth' | 'headers' | 'body' | 'scripts'>('params');
+  const [scriptPhase, setScriptPhase] = useState<'pre' | 'post'>('pre');
+  const [resSection, setResSection] = useState<'body' | 'headers' | 'cookies' | 'tests'>('body');
   const [resViewMode, setResViewMode] = useState<'pretty' | 'raw' | 'preview'>('pretty');
   const [urlEncodedRaw, setUrlEncodedRaw] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
@@ -551,6 +556,7 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                 { id: 'auth', label: 'Auth', Icon: KeyRound },
                 { id: 'headers', label: 'Headers', Icon: ListFilter },
                 { id: 'body', label: 'Body', Icon: FileJson },
+                { id: 'scripts', label: 'Scripts', Icon: ScrollText },
               ] as const).map(({ id: sec, label, Icon }) => {
                 const count =
                   sec === 'params'
@@ -560,7 +566,8 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                       : 0;
                 const hasDot =
                   (sec === 'auth' && tab.auth.type !== 'none') ||
-                  (sec === 'body' && tab.bodyType !== 'none' && tab.bodyContent.trim().length > 0);
+                  (sec === 'body' && tab.bodyType !== 'none' && tab.bodyContent.trim().length > 0) ||
+                  (sec === 'scripts' && Boolean(tab.preScript?.trim() || tab.postScript?.trim()));
                 return (
                   <div key={sec} className="ssh-subtab" data-active={reqSection === sec}>
                     <button
@@ -831,6 +838,107 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                 )}
               </div>
             )}
+
+            {reqSection === 'scripts' && (
+              <div className="rest-body-box">
+                <div className="rest-script-head">
+                  <div className="rest-res-modes" role="group" aria-label="Script phase">
+                    <button type="button" aria-pressed={scriptPhase === 'pre'} onClick={() => setScriptPhase('pre')}>
+                      Pre-request
+                      {Boolean(tab.preScript?.trim()) && <span className="rest-active-dot" aria-hidden="true" />}
+                    </button>
+                    <button type="button" aria-pressed={scriptPhase === 'post'} onClick={() => setScriptPhase('post')}>
+                      Post-response (Tests)
+                      {Boolean(tab.postScript?.trim()) && <span className="rest-active-dot" aria-hidden="true" />}
+                    </button>
+                  </div>
+                  <div className="rest-quick-chips">
+                    {scriptPhase === 'pre' ? (
+                      <>
+                        <button
+                          type="button"
+                          className="rest-quick-chip"
+                          onClick={() => onChange({ preScript: `${tab.preScript ? `${tab.preScript}\n` : ''}pm.environment.set("key", "value");` })}
+                        >
+                          + Set env
+                        </button>
+                        <button
+                          type="button"
+                          className="rest-quick-chip"
+                          onClick={() => onChange({ preScript: `${tab.preScript ? `${tab.preScript}\n` : ''}pm.environment.set("timestamp", Math.floor(Date.now() / 1000));` })}
+                        >
+                          + Timestamp
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="rest-quick-chip"
+                          onClick={() =>
+                            onChange({
+                              postScript: `${tab.postScript ? `${tab.postScript}\n` : ''}const data = pm.response.json();\nif (data?.token) pm.environment.set("token", data.token);`,
+                            })
+                          }
+                        >
+                          + Save token to env
+                        </button>
+                        <button
+                          type="button"
+                          className="rest-quick-chip"
+                          onClick={() =>
+                            onChange({
+                              postScript: `${tab.postScript ? `${tab.postScript}\n` : ''}pm.test("Status is 200", () => {\n  pm.expect(pm.response.code).to.equal(200);\n});`,
+                            })
+                          }
+                        >
+                          + Status 200
+                        </button>
+                        <button
+                          type="button"
+                          className="rest-quick-chip"
+                          onClick={() =>
+                            onChange({
+                              postScript: `${tab.postScript ? `${tab.postScript}\n` : ''}console.log(pm.response.code, pm.response.json());`,
+                            })
+                          }
+                        >
+                          + Log JSON
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {activeEnvVariables.some((v) => v.enabled && v.key.trim()) && (
+                  <div className="rest-script-vars">
+                    <small>Active env:</small>
+                    {activeEnvVariables
+                      .filter((v) => v.enabled && v.key.trim())
+                      .slice(0, 8)
+                      .map((v, i) => (
+                        <code key={`${v.key}-${i}`}>{`{{${v.key}}}`}</code>
+                      ))}
+                  </div>
+                )}
+                <textarea
+                  className="rest-body-textarea"
+                  value={scriptPhase === 'pre' ? (tab.preScript ?? '') : (tab.postScript ?? '')}
+                  onChange={(e) =>
+                    onChange(
+                      scriptPhase === 'pre'
+                        ? { preScript: e.target.value }
+                        : { postScript: e.target.value },
+                    )
+                  }
+                  placeholder={
+                    scriptPhase === 'pre'
+                      ? '// Runs before request is sent\n// pm.environment.set("token", "abc");\n// console.log(pm.request.url);'
+                      : '// Runs after response is received\n// const data = pm.response.json();\n// pm.environment.set("token", data.access_token);\n// pm.test("Status 200", () => pm.expect(pm.response.code).to.equal(200));'
+                  }
+                  spellCheck={false}
+                />
+              </div>
+            )}
           </div>
         </section>
 
@@ -866,6 +974,18 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                 <button type="button" role="tab" aria-selected={resSection === 'cookies'} className="ssh-subtab-btn" onClick={() => setResSection('cookies')}>
                   <Cookie size={13} aria-hidden="true" />
                   <span>Cookies {resCookies.length > 0 ? `(${resCookies.length})` : ''}</span>
+                </button>
+              </div>
+              <div className="ssh-subtab" data-active={resSection === 'tests'}>
+                <button type="button" role="tab" aria-selected={resSection === 'tests'} className="ssh-subtab-btn" onClick={() => setResSection('tests')}>
+                  <FlaskConical size={13} aria-hidden="true" />
+                  <span>
+                    Tests{' '}
+                    {tab.scriptResult && tab.scriptResult.tests.length > 0
+                      ? `(${tab.scriptResult.tests.filter((t) => t.passed).length}/${tab.scriptResult.tests.length})`
+                      : ''}
+                  </span>
+                  {tab.scriptResult?.error && <span className="rest-fail-dot" aria-hidden="true" />}
                 </button>
               </div>
             </div>
@@ -1042,6 +1162,67 @@ export function RestRequestEditor({ tab, active, onChange, onSend, onSave }: Res
                   </tbody>
                 </table>
               </div>
+            ) : resSection === 'tests' ? (
+              !tab.scriptResult || (
+                tab.scriptResult.tests.length === 0 &&
+                tab.scriptResult.logs.length === 0 &&
+                tab.scriptResult.envChanges.length === 0 &&
+                !tab.scriptResult.error
+              ) ? (
+                <div className="rest-empty-state">
+                  <span className="rest-empty-icon"><FlaskConical size={18} /></span>
+                  <strong>No script output</strong>
+                  <small>Add Pre-request or Post-response scripts in the Scripts tab and send the request.</small>
+                </div>
+              ) : (
+                <div className="rest-tests-wrap">
+                  {tab.scriptResult.error && (
+                    <p className="chat-error ssh-sftp-error" role="alert">Script error: {tab.scriptResult.error}</p>
+                  )}
+                  {tab.scriptResult.envChanges.length > 0 && (
+                    <div className="rest-tests-section">
+                      <strong className="rest-tests-heading">Environment Updates</strong>
+                      <div className="rest-env-changes">
+                        {tab.scriptResult.envChanges.map((ch, idx) => (
+                          <span key={idx} className="rest-env-change" data-action={ch.action}>
+                            {ch.action === 'set' ? `SET ${ch.key} = ${ch.value ?? ''}` : `UNSET ${ch.key}`}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {tab.scriptResult.tests.length > 0 && (
+                    <div className="rest-tests-section">
+                      <strong className="rest-tests-heading">
+                        Test Results ({tab.scriptResult.tests.filter((t) => t.passed).length}/{tab.scriptResult.tests.length})
+                      </strong>
+                      <div className="rest-tests-list">
+                        {tab.scriptResult.tests.map((t, idx) => (
+                          <div key={idx} className="rest-test-item" data-passed={t.passed ? 'true' : 'false'}>
+                            {t.passed ? <Check size={14} /> : <XCircle size={14} />}
+                            <div>
+                              <strong>{t.name}</strong>
+                              {t.error && <small>{t.error}</small>}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {tab.scriptResult.logs.length > 0 && (
+                    <div className="rest-tests-section">
+                      <strong className="rest-tests-heading">Console</strong>
+                      <div className="rest-logs-list">
+                        {tab.scriptResult.logs.map((l, idx) => (
+                          <div key={idx} className="rest-log-item" data-level={l.level}>
+                            <code>{l.text}</code>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
             ) : resCookies.length === 0 ? (
               <div className="rest-empty-state">
                 <span className="rest-empty-icon"><Cookie size={18} /></span>

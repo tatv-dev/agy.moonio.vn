@@ -1045,7 +1045,8 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .rest-workbench { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .rest-sidebar { width: var(--rest-sidebar-width, 268px); flex-shrink: 0; border-right: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
 .rest-sidebar-splitter { background: transparent; }
-.rest-sidebar-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); }
+.rest-sidebar-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); }
+.rest-sidebar-modes .ssh-conn-btn { padding: 4px 4px; font-size: 11.5px; gap: 4px; }
 .rest-sidebar-tools { display: flex; align-items: center; gap: 5px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
 .rest-sidebar-tools input { flex: 1; min-width: 0; min-height: 30px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12px; }
 .rest-sidebar-tools .ui-button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
@@ -1116,6 +1117,31 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .rest-empty-state small { color: var(--muted); font-size: 11.5px; }
 .rest-code-pre { margin: 0; padding: 10px 12px; max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); font-family: var(--font-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rest-status-meta { display: inline-flex; align-items: center; gap: 4px; }
+.rest-env-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); opacity: .45; }
+.rest-env-dot[data-active="true"] { background: var(--success); opacity: 1; box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 20%, transparent); }
+.rest-env-row small { color: var(--muted); font-size: 11px; margin-left: auto; }
+.rest-script-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.rest-script-vars { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--surface-2); font-size: 11px; color: var(--muted); }
+.rest-script-vars code { padding: 1px 5px; border-radius: 4px; background: var(--bg); border: 1px solid var(--border); color: var(--accent); font-size: 10.5px; }
+.rest-fail-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); flex: none; }
+.rest-tests-wrap { padding: 10px 12px; display: grid; gap: 12px; }
+.rest-tests-section { display: grid; gap: 6px; }
+.rest-tests-heading { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.rest-tests-list { display: grid; gap: 5px; }
+.rest-test-item { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font-size: 12.5px; }
+.rest-test-item[data-passed="true"] svg { color: var(--success); flex: none; margin-top: 2px; }
+.rest-test-item[data-passed="false"] { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.rest-test-item[data-passed="false"] svg { color: var(--danger); flex: none; margin-top: 2px; }
+.rest-test-item > div { display: grid; gap: 2px; min-width: 0; }
+.rest-test-item small { color: var(--danger); font-size: 11.5px; }
+.rest-env-changes { display: flex; flex-wrap: wrap; gap: 5px; }
+.rest-env-change { font-size: 11px; font-family: var(--font-mono); padding: 2px 7px; border-radius: 5px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.rest-env-change[data-action="set"] { border-color: color-mix(in srgb, var(--success) 45%, var(--border)); color: var(--success); }
+.rest-env-change[data-action="unset"] { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); color: var(--warning); }
+.rest-logs-list { display: grid; gap: 4px; }
+.rest-log-item { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); font-size: 11.5px; }
+.rest-log-item[data-level="warn"] { color: var(--warning); }
+.rest-log-item[data-level="error"] { color: var(--danger); }
 .rest-pane-body { flex: 1; min-height: 0; overflow: auto; }
 .rest-badge-count { color: var(--accent); font-weight: 700; }
 .rest-kv-wrap { padding: 8px 10px; display: grid; gap: 8px; }

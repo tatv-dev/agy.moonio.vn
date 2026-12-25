@@ -35,6 +35,8 @@ export type RestRequestDTO = {
   auth: RestAuthConfig;
   bodyType: RestBodyType;
   bodyContent: string;
+  preScript: string;
+  postScript: string;
   createdAt: number;
   updatedAt: number;
 };
@@ -49,6 +51,8 @@ export type RestRequestInput = {
   auth: RestAuthConfig;
   bodyType: RestBodyType;
   bodyContent: string;
+  preScript: string;
+  postScript: string;
 };
 
 export type RestHistorySnapshot = {
@@ -59,6 +63,8 @@ export type RestHistorySnapshot = {
   auth: RestAuthConfig;
   bodyType: RestBodyType;
   bodyContent: string;
+  preScript?: string;
+  postScript?: string;
 };
 
 export type RestHistoryDTO = {
@@ -100,6 +106,8 @@ type RequestRow = {
   auth_json: string;
   body_type: RestBodyType;
   body_content: string;
+  pre_script: string;
+  post_script: string;
   created_at: number;
   updated_at: number;
 };
@@ -154,6 +162,8 @@ function toRequestDTO(row: RequestRow): RestRequestDTO {
     auth: safeJson<RestAuthConfig>(row.auth_json, { type: 'none' }),
     bodyType: row.body_type,
     bodyContent: row.body_content,
+    preScript: row.pre_script ?? '',
+    postScript: row.post_script ?? '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -175,6 +185,8 @@ function toHistoryDTO(row: HistoryRow): RestHistoryDTO {
       auth: { type: 'none' },
       bodyType: 'none',
       bodyContent: '',
+      preScript: '',
+      postScript: '',
     }),
     createdAt: row.created_at,
   };
@@ -288,8 +300,8 @@ export function createRestRequest(userId: string, input: RestRequestInput): Rest
   getDb()
     .prepare(
       `INSERT INTO rest_requests (
-        id, user_id, collection_id, name, method, url, params_json, headers_json, auth_json, body_type, body_content, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, user_id, collection_id, name, method, url, params_json, headers_json, auth_json, body_type, body_content, pre_script, post_script, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
@@ -303,6 +315,8 @@ export function createRestRequest(userId: string, input: RestRequestInput): Rest
       JSON.stringify(input.auth),
       input.bodyType,
       input.bodyContent,
+      input.preScript ?? '',
+      input.postScript ?? '',
       now,
       now,
     );
@@ -314,7 +328,7 @@ export function updateRestRequest(userId: string, id: string, input: RestRequest
   const info = getDb()
     .prepare(
       `UPDATE rest_requests SET
-        collection_id = ?, name = ?, method = ?, url = ?, params_json = ?, headers_json = ?, auth_json = ?, body_type = ?, body_content = ?, updated_at = ?
+        collection_id = ?, name = ?, method = ?, url = ?, params_json = ?, headers_json = ?, auth_json = ?, body_type = ?, body_content = ?, pre_script = ?, post_script = ?, updated_at = ?
       WHERE id = ? AND user_id = ?`,
     )
     .run(
@@ -327,6 +341,8 @@ export function updateRestRequest(userId: string, id: string, input: RestRequest
       JSON.stringify(input.auth),
       input.bodyType,
       input.bodyContent,
+      input.preScript ?? '',
+      input.postScript ?? '',
       Date.now(),
       id,
       userId,
@@ -347,8 +363,8 @@ export function duplicateRestRequest(userId: string, id: string): RestRequestDTO
   getDb()
     .prepare(
       `INSERT INTO rest_requests (
-        id, user_id, collection_id, name, method, url, params_json, headers_json, auth_json, body_type, body_content, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, user_id, collection_id, name, method, url, params_json, headers_json, auth_json, body_type, body_content, pre_script, post_script, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       newId,
@@ -362,6 +378,8 @@ export function duplicateRestRequest(userId: string, id: string): RestRequestDTO
       existing.auth_json,
       existing.body_type,
       existing.body_content,
+      existing.pre_script ?? '',
+      existing.post_script ?? '',
       now,
       now,
     );
@@ -436,8 +454,8 @@ export function importRestCollection(
   );
   const insertReq = db.prepare(
     `INSERT INTO rest_requests (
-      id, user_id, collection_id, name, method, url, params_json, headers_json, auth_json, body_type, body_content, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, user_id, collection_id, name, method, url, params_json, headers_json, auth_json, body_type, body_content, pre_script, post_script, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
   let importedCount = 0;
@@ -461,6 +479,8 @@ export function importRestCollection(
         JSON.stringify(req.auth),
         req.bodyType,
         req.bodyContent,
+        req.preScript ?? '',
+        req.postScript ?? '',
         now,
         now,
       );
