@@ -956,133 +956,86 @@ export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChan
         />
 
         <section className="rest-pane rest-response-pane">
-          <div className="ssh-subtabs">
-            <div className="ssh-subtabs-list" role="tablist">
-              <div className="ssh-subtab" data-active={resSection === 'body'}>
-                <button type="button" role="tab" aria-selected={resSection === 'body'} className="ssh-subtab-btn" onClick={() => setResSection('body')}>
-                  <FileCode2 size={13} aria-hidden="true" />
-                  <span>Response Body</span>
-                </button>
-              </div>
-              <div className="ssh-subtab" data-active={resSection === 'headers'}>
-                <button type="button" role="tab" aria-selected={resSection === 'headers'} className="ssh-subtab-btn" onClick={() => setResSection('headers')}>
-                  <List size={13} aria-hidden="true" />
-                  <span>Headers {tab.response ? `(${tab.response.headers.length})` : ''}</span>
-                </button>
-              </div>
-              <div className="ssh-subtab" data-active={resSection === 'cookies'}>
-                <button type="button" role="tab" aria-selected={resSection === 'cookies'} className="ssh-subtab-btn" onClick={() => setResSection('cookies')}>
-                  <Cookie size={13} aria-hidden="true" />
-                  <span>Cookies {resCookies.length > 0 ? `(${resCookies.length})` : ''}</span>
-                </button>
-              </div>
-              <div className="ssh-subtab" data-active={resSection === 'tests'}>
-                <button type="button" role="tab" aria-selected={resSection === 'tests'} className="ssh-subtab-btn" onClick={() => setResSection('tests')}>
-                  <FlaskConical size={13} aria-hidden="true" />
-                  <span>
-                    Tests{' '}
-                    {tab.scriptResult && tab.scriptResult.tests.length > 0
-                      ? `(${tab.scriptResult.tests.filter((t) => t.passed).length}/${tab.scriptResult.tests.length})`
-                      : ''}
+          <div className="rest-res-header">
+            <div className="rest-res-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resSection === 'body'}
+                className="rest-res-tab"
+                data-active={resSection === 'body'}
+                onClick={() => setResSection('body')}
+              >
+                <FileCode2 size={13} aria-hidden="true" />
+                <span>Body</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resSection === 'headers'}
+                className="rest-res-tab"
+                data-active={resSection === 'headers'}
+                onClick={() => setResSection('headers')}
+              >
+                <List size={13} aria-hidden="true" />
+                <span>Headers</span>
+                {tab.response && tab.response.headers.length > 0 && (
+                  <span className="rest-tab-badge">{tab.response.headers.length}</span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resSection === 'cookies'}
+                className="rest-res-tab"
+                data-active={resSection === 'cookies'}
+                onClick={() => setResSection('cookies')}
+              >
+                <Cookie size={13} aria-hidden="true" />
+                <span>Cookies</span>
+                {resCookies.length > 0 && <span className="rest-tab-badge">{resCookies.length}</span>}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resSection === 'tests'}
+                className="rest-res-tab"
+                data-active={resSection === 'tests'}
+                onClick={() => setResSection('tests')}
+              >
+                <FlaskConical size={13} aria-hidden="true" />
+                <span>Tests</span>
+                {tab.scriptResult && tab.scriptResult.tests.length > 0 && (
+                  <span className="rest-tab-badge">
+                    {tab.scriptResult.tests.filter((t) => t.passed).length}/{tab.scriptResult.tests.length}
                   </span>
-                  {tab.scriptResult?.error && <span className="rest-fail-dot" aria-hidden="true" />}
-                </button>
-              </div>
+                )}
+                {tab.scriptResult?.error && <span className="rest-fail-dot" aria-hidden="true" />}
+              </button>
             </div>
 
-            <div className="ssh-subtabs-add">
+            <div className="rest-res-meta">
               {tab.response && (
                 <>
-                  <span className="settings-status" data-tone={statusTone}>
+                  <span className="rest-status-pill" data-tone={statusTone}>
                     {tab.response.status} {tab.response.statusText}
                   </span>
-                  <span className="settings-status rest-status-meta">
+                  <span className="rest-meta-item" title="Response time">
                     <Clock size={11} aria-hidden="true" />
                     {tab.response.durationMs} ms
                   </span>
-                  <span className="settings-status rest-status-meta">
+                  <span className="rest-meta-item" title="Response size">
                     <HardDrive size={11} aria-hidden="true" />
                     {formatBytes(tab.response.sizeBytes)}
                   </span>
-                  {tab.response.truncated && <span className="settings-status" data-tone="warning">Truncated 5 MB</span>}
-                  {resSection === 'body' && (
-                    <div className="rest-res-modes" role="group" aria-label="Response view mode">
-                      <button type="button" aria-pressed={resViewMode === 'pretty'} onClick={() => setResViewMode('pretty')}>
-                        <Sparkles size={11} aria-hidden="true" />
-                        Pretty
-                      </button>
-                      <button type="button" aria-pressed={resViewMode === 'raw'} onClick={() => setResViewMode('raw')}>
-                        Raw
-                      </button>
-                      <button type="button" aria-pressed={resViewMode === 'preview'} onClick={() => setResViewMode('preview')}>
-                        <Eye size={11} aria-hidden="true" />
-                        Preview
-                      </button>
-                    </div>
+                  {tab.response.truncated && (
+                    <span className="rest-status-pill" data-tone="warning">Truncated 5 MB</span>
                   )}
-                  {resSection === 'body' && resViewMode !== 'preview' && (
-                    <>
-                      <button
-                        type="button"
-                        className="ui-button settings-secondary ssh-icon-btn"
-                        aria-pressed={resSearchOpen}
-                        onClick={() => {
-                          setResSearchOpen((v) => !v);
-                          if (resSearchOpen) setResSearch('');
-                        }}
-                        title="Search response"
-                        aria-label="Search response"
-                      >
-                        <Search size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="ui-button settings-secondary ssh-icon-btn"
-                        aria-pressed={wordWrap}
-                        onClick={() => setWordWrap((v) => !v)}
-                        title="Toggle word wrap"
-                        aria-label="Toggle word wrap"
-                      >
-                        <WrapText size={13} />
-                      </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    className="ui-button settings-secondary ssh-icon-btn"
-                    onClick={downloadResponse}
-                    title="Download response"
-                    aria-label="Download response"
-                  >
-                    <Download size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="ui-button settings-secondary ssh-icon-btn"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(renderedRes.text);
-                      setCopiedRes(true);
-                      setTimeout(() => setCopiedRes(false), 1200);
-                    }}
-                    title="Copy response"
-                    aria-label="Copy response"
-                  >
-                    {copiedRes ? <Check size={13} /> : <Copy size={13} />}
-                  </button>
-                  <button
-                    type="button"
-                    className="ui-button settings-secondary ssh-icon-btn"
-                    onClick={() => onChange({ response: null, error: '' })}
-                    title="Clear response"
-                    aria-label="Clear response"
-                  >
-                    <Eraser size={13} />
-                  </button>
                 </>
               )}
               <button
                 type="button"
-                className="ui-button settings-secondary ssh-icon-btn"
+                className="rest-res-icon-btn"
                 onClick={toggleResMaximize}
                 title={resMaximized ? 'Restore pane size' : 'Maximize response pane'}
                 aria-label={resMaximized ? 'Restore pane size' : 'Maximize response pane'}
@@ -1091,6 +1044,85 @@ export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChan
               </button>
             </div>
           </div>
+
+          {tab.response && resSection === 'body' && (
+            <div className="rest-res-subbar">
+              <div className="rest-res-modes" role="group" aria-label="Response view mode">
+                <button type="button" aria-pressed={resViewMode === 'pretty'} onClick={() => setResViewMode('pretty')}>
+                  <Sparkles size={11} aria-hidden="true" />
+                  Pretty
+                </button>
+                <button type="button" aria-pressed={resViewMode === 'raw'} onClick={() => setResViewMode('raw')}>
+                  Raw
+                </button>
+                <button type="button" aria-pressed={resViewMode === 'preview'} onClick={() => setResViewMode('preview')}>
+                  <Eye size={11} aria-hidden="true" />
+                  Preview
+                </button>
+              </div>
+
+              <div className="rest-res-actions">
+                {resViewMode !== 'preview' && (
+                  <>
+                    <button
+                      type="button"
+                      className="rest-res-icon-btn"
+                      aria-pressed={resSearchOpen}
+                      onClick={() => {
+                        setResSearchOpen((v) => !v);
+                        if (resSearchOpen) setResSearch('');
+                      }}
+                      title="Search response"
+                      aria-label="Search response"
+                    >
+                      <Search size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="rest-res-icon-btn"
+                      aria-pressed={wordWrap}
+                      onClick={() => setWordWrap((v) => !v)}
+                      title="Toggle word wrap"
+                      aria-label="Toggle word wrap"
+                    >
+                      <WrapText size={13} />
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="rest-res-icon-btn"
+                  onClick={downloadResponse}
+                  title="Download response"
+                  aria-label="Download response"
+                >
+                  <Download size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="rest-res-icon-btn"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(renderedRes.text);
+                    setCopiedRes(true);
+                    setTimeout(() => setCopiedRes(false), 1200);
+                  }}
+                  title="Copy response"
+                  aria-label="Copy response"
+                >
+                  {copiedRes ? <Check size={13} /> : <Copy size={13} />}
+                </button>
+                <button
+                  type="button"
+                  className="rest-res-icon-btn"
+                  onClick={() => onChange({ response: null, error: '' })}
+                  title="Clear response"
+                  aria-label="Clear response"
+                >
+                  <Eraser size={13} />
+                </button>
+              </div>
+            </div>
+          )}
 
           {tab.error && <p className="chat-error ssh-sftp-error" role="alert">{tab.error}</p>}
 
