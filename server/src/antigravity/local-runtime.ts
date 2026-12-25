@@ -4,6 +4,7 @@ import { getDb } from '../db/index.js';
 import { generateLocalText, listLocalModels, LocalInferenceError } from '../local/inference.js';
 import type { AcpEvent, QueueItemView } from './acp-bridge.js';
 import { maybeAutoTitleSession } from './session-title.js';
+import { buildRestAiPolicyCompact, isRestScriptsWorkspace } from '../rest-client/ai-policy.js';
 
 const MAX_PROMPT_BYTES = 4200;
 const MAX_HISTORY_ROWS = 24;
@@ -18,11 +19,12 @@ type Entry = { id: string; text: string; createdAt: number };
 
 // History is newest-first. Keep the latest context without cutting a UTF-8 character
 // or dropping any of the current user turn. The inference service adds the chat template.
-export function buildLocalPrompt(text: string, newestFirst: readonly HistoryTurn[]): string {
+export function buildLocalPrompt(text: string, newestFirst: readonly HistoryTurn[], policyPrefix?: string): string {
   if (text.includes('\0')) throw new Error('Local chat messages cannot contain null characters.');
+  const effectivePrefix = policyPrefix ? `${policyPrefix}\n\n${TURN_PREFIX}` : TURN_PREFIX;
   const current = `User: ${text}${TURN_SUFFIX}`;
-  let remaining = MAX_PROMPT_BYTES - byteLength(TURN_PREFIX) - byteLength(current);
-  if (remaining < 0) throw new Error(`Message is too long for local chat (maximum ${MAX_PROMPT_BYTES - byteLength(TURN_PREFIX + 'User: ' + TURN_SUFFIX)} UTF-8 bytes).`);
+  let remaining = MAX_PROMPT_BYTES - byteLength(effectivePrefix) - byteLength(current);
+  if (remaining < 0) throw new Error(`Message is too long for local chat (maximum ${MAX_PROMPT_BYTES - byteLength(effectivePrefix + 'User: ' + TURN_SUFFIX)} UTF-8 bytes).`);
 
   const context: string[] = [];
   for (const row of newestFirst) {
@@ -47,7 +49,7 @@ export function buildLocalPrompt(text: string, newestFirst: readonly HistoryTurn
     if (clipped) context.push(`${label}${clipped}${ellipsis}\n\n`);
     break;
   }
-  return TURN_PREFIX + context.reverse().join('') + current;
+  return effectivePrefix + context.reverse().join('') + current;
 }
 
 class LocalRuntime extends EventEmitter {
@@ -67,6 +69,7 @@ class LocalRuntime extends EventEmitter {
     private readonly userId: string,
     private modelId: string | null,
     private readonly canAccessProject: () => boolean,
+    private readonly projectRoot?: string,
   ) { super(); }
 
   getStatus() { return this.active || this.queue.length ? 'running' : 'idle'; }
@@ -251,7 +254,10 @@ class LocalRuntime extends EventEmitter {
         WHERE agent_session_id = ? AND role IN ('user', 'assistant')
         ORDER BY created_at DESC, rowid DESC LIMIT ?
       `).all(MAX_PROMPT_BYTES, this.sessionId, MAX_HISTORY_ROWS) as HistoryTurn[];
-      const prompt = buildLocalPrompt(entry.text, history);
+      const policyPrefix = this.projectRoot && isRestScriptsWorkspace(this.projectRoot)
+        ? buildRestAiPolicyCompact(this.projectRoot)
+        : undefined;
+      const prompt = buildLocalPrompt(entry.text, history, policyPrefix);
       const title = maybeAutoTitleSession(this.sessionId, entry.text);
       if (title) this.event('session_title', { title });
       this.persistMessage('user', entry.text);
@@ -305,10 +311,10 @@ class LocalRuntime extends EventEmitter {
 
 const runtimes = new Map<string, LocalRuntime>();
 export const localManager = {
-  getOrCreate(sessionId: string, userId: string, modelId: string | null, canAccessProject: () => boolean) {
+  getOrCreate(sessionId: string, userId: string, modelId: string | null, canAccessProject: () => boolean, projectRoot?: string) {
     let runtime = runtimes.get(sessionId);
     if (!runtime) {
-      runtime = new LocalRuntime(sessionId, userId, modelId, canAccessProject);
+      runtime = new LocalRuntime(sessionId, userId, modelId, canAccessProject, projectRoot);
       runtimes.set(sessionId, runtime);
     }
     return runtime;

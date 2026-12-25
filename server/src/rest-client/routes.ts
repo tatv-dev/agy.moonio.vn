@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { requireRestAccess } from '../auth/session.js';
 import { getDb } from '../db/index.js';
 import { getAllowedRoots } from '../projects/fs-safe.js';
+import { buildRestAiPolicyPrompt, REST_SCRIPTS_DIR_NAME } from './ai-policy.js';
 import {
   addRestHistory,
   bulkDeleteRest,
@@ -89,7 +90,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     if (!root) {
       return reply.code(503).send({ error: 'No accessible workspace root configured for API scripts.' });
     }
-    const scriptsDir = path.join(root.path, 'api-test-scripts');
+    const scriptsDir = path.join(root.path, REST_SCRIPTS_DIR_NAME);
     fs.mkdirSync(scriptsDir, { recursive: true });
     const readmePath = path.join(scriptsDir, 'README.md');
     if (!fs.existsSync(readmePath)) {
@@ -98,6 +99,10 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
         '# API Test Scripts\n\nDedicated folder for API Pre-request, Post-response, and test scripts created with AI in `/rest`.\n',
         'utf8',
       );
+    }
+    const agentsMdPath = path.join(scriptsDir, 'AGENTS.md');
+    if (!fs.existsSync(agentsMdPath)) {
+      fs.writeFileSync(agentsMdPath, `${buildRestAiPolicyPrompt(scriptsDir)}\n`, 'utf8');
     }
     const db = getDb();
     let project = db.prepare('SELECT * FROM projects WHERE root_path = ?').get(scriptsDir) as

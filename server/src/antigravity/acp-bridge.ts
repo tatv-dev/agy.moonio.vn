@@ -10,6 +10,7 @@ import { parseModels, type ModelState } from './acp-models.js';
 import { maybeAutoTitleSession, updateSessionTitle } from './session-title.js';
 import { clearSessionHandoff, consumeSessionHandoff, markSessionHandoff } from './session-handoff.js';
 import { getAgyProfileEnv, getProjectAgyProfileId } from './agy-profiles.js';
+import { isRestScriptsWorkspace, wrapRestAiPrompt } from '../rest-client/ai-policy.js';
 
 export type AgentMode = 'acp' | 'headless';
 export type ExecutionMode = 'review' | 'turbo';
@@ -734,7 +735,10 @@ class AcpSessionRuntime extends EventEmitter {
       this.emitEvent('status', { status: 'running', mode: this.mode, fromQueue: true });
     }
 
-    const promptText = handoffPrefix ? `${handoffPrefix}${trimmed}` : trimmed;
+    const rawPromptText = handoffPrefix ? `${handoffPrefix}${trimmed}` : trimmed;
+    const promptText = isRestScriptsWorkspace(this.projectRoot)
+      ? wrapRestAiPrompt(this.projectRoot, rawPromptText)
+      : rawPromptText;
 
     if (this.mode === 'headless') {
       const headlessText = [

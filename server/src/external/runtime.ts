@@ -9,6 +9,7 @@ import { maybeAutoTitleSession } from '../antigravity/session-title.js';
 import { getDb, recordSessionUsage } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { listExternalCatalogModels, resolveExternalModelSelection } from './store.js';
+import { buildRestAiPolicyPrompt, isRestScriptsWorkspace, wrapRestAiPrompt } from '../rest-client/ai-policy.js';
 
 type ToolDef = {
   name: string;
@@ -396,11 +397,23 @@ export class ExternalSessionRuntime extends EventEmitter {
         history[history.length - 1] = { role: 'user', text: `${lastBeforeAttachment.text}${attachmentText}` };
       }
 
-      const systemPrompt = [
-        `You are a coding assistant working in project directory "${this.projectRoot}".`,
-        'Use the provided tools (list_dir, read_file, write_file, edit_file, search_files, run_command) to inspect files, make edits, and verify changes.',
-        'Always use project-relative paths. Keep edits minimal and accurate.',
-      ].join('\n');
+      const isRestScripts = isRestScriptsWorkspace(this.projectRoot);
+      const lastTurn = history[history.length - 1];
+      if (isRestScripts && lastTurn?.role === 'user') {
+        history[history.length - 1] = { role: 'user', text: wrapRestAiPrompt(this.projectRoot, lastTurn.text) };
+      }
+
+      const systemPrompt = isRestScripts
+        ? [
+            buildRestAiPolicyPrompt(this.projectRoot),
+            'Use the provided tools (list_dir, read_file, write_file, edit_file, search_files, run_command) strictly inside this script directory for API test scripts only.',
+            'Always use project-relative paths. Never run commands that touch or inspect the host system.',
+          ].join('\n\n')
+        : [
+            `You are a coding assistant working in project directory "${this.projectRoot}".`,
+            'Use the provided tools (list_dir, read_file, write_file, edit_file, search_files, run_command) to inspect files, make edits, and verify changes.',
+            'Always use project-relative paths. Keep edits minimal and accurate.',
+          ].join('\n');
 
       for (let step = 0; step < 20; step++) {
         if (this.abortController.signal.aborted || this.disposed) break;

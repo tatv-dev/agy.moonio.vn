@@ -157,7 +157,7 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
 
   const canAccessProject = () => canUserAccessProject(user, projectRow.project_id) && (!profileId || hasProfileAccess(user.id, profileId));
   if (projectRow.mode === 'local') {
-    handleLocalSocket(ws, sessionId, user.id, projectRow.local_model_id, canAccessProject);
+    handleLocalSocket(ws, sessionId, user.id, projectRow.local_model_id, canAccessProject, projectRow.root_path);
     return;
   }
 
@@ -266,8 +266,9 @@ function handleLocalSocket(
   userId: string,
   modelId: string | null,
   canAccessProject: () => boolean,
+  projectRoot?: string,
 ): void {
-  const runtime = localManager.getOrCreate(sessionId, userId, modelId, canAccessProject);
+  const runtime = localManager.getOrCreate(sessionId, userId, modelId, canAccessProject, projectRoot);
   const onEvent = (event: AcpEvent) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
   };

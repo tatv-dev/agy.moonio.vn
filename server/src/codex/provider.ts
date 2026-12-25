@@ -9,6 +9,7 @@ import { getProcessIdentity } from '../system/cli-identity.js';
 import type { ExecutionMode, PromptAttachment, QueueItemView, QueuedPrompt } from '../antigravity/acp-bridge.js';
 import { maybeAutoTitleSession } from '../antigravity/session-title.js';
 import { consumeSessionHandoff } from '../antigravity/session-handoff.js';
+import { isRestScriptsWorkspace, wrapRestAiPrompt } from '../rest-client/ai-policy.js';
 
 const enabled = () => Boolean(config.codex.bin && config.codex.owner);
 type Profile = { account_key: string; identity: string };
@@ -523,7 +524,10 @@ export class CodexSession extends EventEmitter {
       this.model = model;
       recordSessionUsage(this.id, { modelId: selected.name || model });
       this.announceModels();
-      const promptText = handoffPrefix ? `${handoffPrefix}${trimmed}` : trimmed;
+      const rawPromptText = handoffPrefix ? `${handoffPrefix}${trimmed}` : trimmed;
+      const promptText = isRestScriptsWorkspace(this.root)
+        ? wrapRestAiPrompt(this.root, rawPromptText)
+        : rawPromptText;
       const textParts = [
         promptText,
         ...attachments
