@@ -4,7 +4,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import readline from 'node:readline';
 import { config } from '../config.js';
 import { applyRunAsEnv, wrapCliCommand } from '../system/cli-identity.js';
-import { getDb } from '../db/index.js';
+import { getDb, recordSessionUsage } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { parseModels, type ModelState } from './acp-models.js';
 import { maybeAutoTitleSession, updateSessionTitle } from './session-title.js';
@@ -268,11 +268,31 @@ class AcpSessionRuntime extends EventEmitter {
     this.proc.stdin.write(msg, 'utf8');
   }
 
+  private recordActiveModel(): void {
+    const id = this.models.currentId;
+    if (!id) return;
+    const label = this.models.options.find((o) => o.id === id)?.name || id;
+    recordSessionUsage(this.sessionId, { modelId: label });
+  }
+
+  private extractAndRecordUsage(payload: unknown): void {
+    if (!payload || typeof payload !== 'object') return;
+    const obj = payload as Record<string, unknown>;
+    const src = (obj.usage && typeof obj.usage === 'object' ? obj.usage : obj) as Record<string, unknown>;
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+    const addInputTokens = num(src.inputTokens) || num(src.input_tokens) || num(src.promptTokens) || num(src.prompt_tokens);
+    const addOutputTokens = num(src.outputTokens) || num(src.output_tokens) || num(src.completionTokens) || num(src.completion_tokens);
+    if (addInputTokens > 0 || addOutputTokens > 0) {
+      recordSessionUsage(this.sessionId, { addInputTokens, addOutputTokens });
+    }
+  }
+
   private emitModels() {
     const { options, currentId, reasoning } = this.models;
     if (options.length > 0) {
       cachedAgyModelsByProfile.set(this.profileId, this.models);
     }
+    this.recordActiveModel();
     this.emitEvent('models', {
       options,
       currentId,
@@ -313,6 +333,7 @@ class AcpSessionRuntime extends EventEmitter {
         ? 'Headless mode uses the CLI default model.'
         : 'Headless mode does not expose reasoning levels.');
       await this.ensureAcpStarted();
+      this.recordActiveModel();
       const selection = kind === 'model' ? this.models : this.models.reasoning;
       if (!selection) throw new Error('This session does not expose reasoning levels.');
       if (!selection.options.some(choice => choice.id === id)) throw new Error(`This ${kind} is not available for the current session.`);
@@ -479,6 +500,7 @@ class AcpSessionRuntime extends EventEmitter {
     if (this.mode !== 'acp' || this.disposed) return null;
     try {
       await this.ensureAcpStarted();
+      this.recordActiveModel();
       if (!this.acpSessionId) return null;
       const validRoot = assertPathInAllowedRoots(this.projectRoot);
       const res = await this.sendRpcRequest('session/fork', {
@@ -525,6 +547,8 @@ class AcpSessionRuntime extends EventEmitter {
         if (msg.params.sessionId === undefined || msg.params.sessionId === this.acpSessionId) {
           this.applyConfigOptions(update);
         }
+      } else if (kind === 'usage_update' || update.usage) {
+        this.extractAndRecordUsage(update);
       } else if (kind === 'session_info_update' && typeof update.title === 'string') {
         const nextTitle = updateSessionTitle(this.sessionId, update.title);
         if (nextTitle) this.emitEvent('session_title', { title: nextTitle });
@@ -732,6 +756,7 @@ class AcpSessionRuntime extends EventEmitter {
     this.updateDbStatus('running');
     try {
       await this.ensureAcpStarted();
+      this.recordActiveModel();
       const promptBlocks: Record<string, unknown>[] = [];
       let hasText = false;
       if (promptText) {
@@ -764,6 +789,7 @@ class AcpSessionRuntime extends EventEmitter {
         sessionId: this.acpSessionId,
         prompt: promptBlocks,
       });
+      this.extractAndRecordUsage(result);
       if (this.activeAssistantText || this.activeThoughtText) {
         this.persistMessage('assistant', {
           text: this.activeAssistantText,

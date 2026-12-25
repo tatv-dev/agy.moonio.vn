@@ -107,6 +107,12 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatTokenCount(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return `${(n / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`;
+}
+
 export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexProfiles, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange, onOpenFile, onOpenDiff }: {
   project: Project;
   onOpenProjects: () => void;
@@ -1169,9 +1175,30 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         {sessions.map(item => {
           const itemRunning = item.id === session?.id ? running : item.status === 'running';
           const isCurrent = item.id === session?.id;
+          const modelLabel = item.model_id || providerLabel(chatProvider(item.mode));
+          const inTok = item.input_tokens ?? 0;
+          const outTok = item.output_tokens ?? 0;
+          const hasTokens = inTok > 0 || outTok > 0;
           return <div key={item.id} className="history-row" data-current={isCurrent || undefined}>
             <button type="button" className="history-item" aria-current={isCurrent} disabled={!canStartNew} onClick={() => { if (isLocal && item.mode !== 'local') { setPrompt(''); setSkillTrigger(null); } setError(''); setProviderNotice(''); setMode(chatProvider(item.mode)); setSession(item); onCloseHistory(); }}>
-              <span className="history-item-title">{itemRunning && <span className="history-running-dot" aria-label="Running" title="Working in background" />}{item.title}</span>
+              <span className="history-item-title" title={item.title}>
+                {itemRunning && <span className="history-running-dot" aria-label="Running" title="Working in background" />}
+                <span className="history-item-title-text">{item.title}</span>
+              </span>
+              <div className="history-item-stats">
+                <span className="history-model-tag" title={modelLabel}>
+                  <Cpu size={11} aria-hidden="true" />
+                  <span>{modelLabel}</span>
+                </span>
+                {hasTokens && (
+                  <span
+                    className="history-token-tag"
+                    title={`Input: ${inTok.toLocaleString()} tokens · Output: ${outTok.toLocaleString()} tokens`}
+                  >
+                    ↑ {formatTokenCount(inTok)} · ↓ {formatTokenCount(outTok)}
+                  </span>
+                )}
+              </div>
               <div className="history-item-meta">
                 {isAdmin && item.owner_username && (
                   <span
@@ -1182,7 +1209,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                     @{item.owner_username}
                   </span>
                 )}
-                <small>{itemRunning ? 'Working' : new Date(item.updated_at).toLocaleDateString()}</small>
+                <small className="history-item-date" data-running={itemRunning || undefined}>
+                  {itemRunning ? 'Working…' : new Date(item.updated_at).toLocaleDateString()}
+                </small>
               </div>
             </button>
             {isAdmin && <button

@@ -2,7 +2,7 @@ import { hasProfileAccess, profileHome } from './profiles.js';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { config } from '../config.js';
-import { getDb } from '../db/index.js';
+import { getDb, recordSessionUsage } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { CodexRpc, object, type RpcObject } from './rpc.js';
 import { getProcessIdentity } from '../system/cli-identity.js';
@@ -326,6 +326,7 @@ export class CodexSession extends EventEmitter {
   private activePrompt: QueuedPrompt | null = null;
   private queue: QueuedPrompt[] = [];
   private queuedSelection: { modelId?: string; reasoningId?: string } | null = null;
+  private turnUsageRecorded = false;
   private executionMode: ExecutionMode = 'review';
 
   private readonly provider: ReturnType<typeof createRuntime>;
@@ -411,6 +412,8 @@ export class CodexSession extends EventEmitter {
     getDb().prepare('UPDATE codex_sessions SET model_id = ? WHERE session_id = ?').run(id, this.id);
     if (this.model !== id) this.selectedEffort = undefined;
     this.model = id;
+    const picked = this.models.find(m => m.id === id);
+    recordSessionUsage(this.id, { modelId: picked?.name || id });
     this.announceModels();
   }
 
@@ -481,7 +484,7 @@ export class CodexSession extends EventEmitter {
     const { text: trimmed, attachments } = entry;
     this.provider.active = this;
     this.activePrompt = entry;
-    this.turn = null; this.cancelRequested = false; this.response.clear(); this.emittedBytes = 0;
+    this.turn = null; this.cancelRequested = false; this.turnUsageRecorded = false; this.response.clear(); this.emittedBytes = 0;
     this.emitQueueUpdate();
     if (fromQueue) this.event('status', { status: 'running', mode: this.mode, fromQueue: true });
     this.turnTimer = setTimeout(() => { if (this.provider.active === this) { this.event('error', { message: 'Codex turn timed out.' }); this.provider.stopCodex(); } }, 8 * 60_000);
@@ -518,6 +521,7 @@ export class CodexSession extends EventEmitter {
         ? attachments.map(({ name, mimeType, kind, size }) => ({ name, mimeType, kind, size }))
         : undefined);
       this.model = model;
+      recordSessionUsage(this.id, { modelId: selected.name || model });
       this.announceModels();
       const promptText = handoffPrefix ? `${handoffPrefix}${trimmed}` : trimmed;
       const textParts = [
@@ -545,6 +549,26 @@ export class CodexSession extends EventEmitter {
 
   notify(method: string, params: RpcObject) {
     if (!this.thread || params.threadId !== this.thread) return;
+    if (method === 'thread/tokenUsage/updated') {
+      const tokenUsage = object(params.tokenUsage);
+      const total = object(tokenUsage.total);
+      const last = object(tokenUsage.last);
+      const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+      const totalIn = num(total.inputTokens) || num(total.input_tokens);
+      const totalOut = num(total.outputTokens) || num(total.output_tokens);
+      if (totalIn > 0 || totalOut > 0) {
+        recordSessionUsage(this.id, { setTotalInputTokens: totalIn, setTotalOutputTokens: totalOut });
+        this.turnUsageRecorded = true;
+      } else {
+        const lastIn = num(last.inputTokens) || num(last.input_tokens);
+        const lastOut = num(last.outputTokens) || num(last.output_tokens);
+        if (lastIn > 0 || lastOut > 0) {
+          recordSessionUsage(this.id, { addInputTokens: lastIn, addOutputTokens: lastOut });
+          this.turnUsageRecorded = true;
+        }
+      }
+      return;
+    }
     const turn = object(params.turn);
     if (method === 'turn/started' && typeof turn.id === 'string' && !this.turn) this.turn = turn.id;
     if (!this.turn || (params.turnId ?? turn.id) !== this.turn) return;
@@ -564,6 +588,16 @@ export class CodexSession extends EventEmitter {
       }
     }
     if (method === 'turn/completed') {
+      if (!this.turnUsageRecorded) {
+        const usage = object(turn.usage ?? params.usage);
+        const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+        const addInputTokens = num(usage.inputTokens) || num(usage.input_tokens);
+        const addOutputTokens = num(usage.outputTokens) || num(usage.output_tokens);
+        if (addInputTokens > 0 || addOutputTokens > 0) {
+          recordSessionUsage(this.id, { addInputTokens, addOutputTokens });
+          this.turnUsageRecorded = true;
+        }
+      }
       if (turn.status === 'failed') this.event('error', { message: 'Codex could not complete this turn.' });
       this.finish(turn.status !== 'failed');
     }

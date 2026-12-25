@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { AcpEvent, ExecutionMode, PromptAttachment, QueueItemView, QueuedPrompt } from '../antigravity/acp-bridge.js';
 import { consumeSessionHandoff } from '../antigravity/session-handoff.js';
 import { maybeAutoTitleSession } from '../antigravity/session-title.js';
-import { getDb } from '../db/index.js';
+import { getDb, recordSessionUsage } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { listExternalCatalogModels, resolveExternalModelSelection } from './store.js';
 
@@ -285,6 +285,7 @@ export class ExternalSessionRuntime extends EventEmitter {
     getDb()
       .prepare('UPDATE agent_sessions SET external_model_id = ?, updated_at = ? WHERE id = ?')
       .run(modelId, Date.now(), this.sessionId);
+    recordSessionUsage(this.sessionId, { modelId: `${resolved.provider.name} · ${resolved.modelId}` });
     this.emitModels();
   }
 
@@ -377,6 +378,7 @@ export class ExternalSessionRuntime extends EventEmitter {
       if (!activeTarget) {
         throw new Error('No enabled external provider model is configured.');
       }
+      recordSessionUsage(this.sessionId, { modelId: `${activeTarget.provider.name} · ${activeTarget.modelId}` });
 
       const handoff = consumeSessionHandoff(this.sessionId);
       const history = this.loadConversationHistory();
@@ -675,23 +677,40 @@ export class ExternalSessionRuntime extends EventEmitter {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (apiKey) headers.authorization = `Bearer ${apiKey}`;
 
-    const res = await fetch(`${baseUrl}/chat/completions`, {
+    const toolsPayload = CODING_TOOLS.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
+    let res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers,
       signal,
       body: JSON.stringify({
         model,
         stream: true,
+        stream_options: { include_usage: true },
         messages,
-        tools: CODING_TOOLS.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
+        tools: toolsPayload,
       }),
     });
+    if (res.status === 400) {
+      res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        signal,
+        body: JSON.stringify({
+          model,
+          stream: true,
+          messages,
+          tools: toolsPayload,
+        }),
+      });
+    }
     if (!res.ok || !res.body) {
       const errText = await res.text().catch(() => '');
       throw new Error(`HTTP ${res.status}${errText ? `: ${errText.slice(0, 240)}` : ''}`);
     }
 
     let text = '';
+    let addInputTokens = 0;
+    let addOutputTokens = 0;
     const toolMap = new Map<number, { id: string; name: string; argsJson: string }>();
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -716,7 +735,14 @@ export class ExternalSessionRuntime extends EventEmitter {
                 tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
               };
             }>;
+            usage?: { prompt_tokens?: number; completion_tokens?: number; input_tokens?: number; output_tokens?: number };
           };
+          if (chunk.usage) {
+            const p = chunk.usage.prompt_tokens ?? chunk.usage.input_tokens;
+            const c = chunk.usage.completion_tokens ?? chunk.usage.output_tokens;
+            if (typeof p === 'number' && Number.isFinite(p) && p > 0) addInputTokens = Math.max(addInputTokens, Math.floor(p));
+            if (typeof c === 'number' && Number.isFinite(c) && c > 0) addOutputTokens = Math.max(addOutputTokens, Math.floor(c));
+          }
           const delta = chunk.choices?.[0]?.delta;
           if (!delta) continue;
           if (typeof delta.content === 'string' && delta.content) {
@@ -748,6 +774,10 @@ export class ExternalSessionRuntime extends EventEmitter {
         return { id: tc.id, name: tc.name, args };
       })
       .filter((tc) => tc.name);
+
+    if (addInputTokens > 0 || addOutputTokens > 0) {
+      recordSessionUsage(this.sessionId, { addInputTokens, addOutputTokens });
+    }
 
     return { text, toolCalls };
   }
@@ -807,6 +837,8 @@ export class ExternalSessionRuntime extends EventEmitter {
     }
 
     let text = '';
+    let addInputTokens = 0;
+    let addOutputTokens = 0;
     const blocks = new Map<number, { type: string; id: string; name: string; inputJson: string }>();
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -827,10 +859,26 @@ export class ExternalSessionRuntime extends EventEmitter {
           const ev = JSON.parse(data) as {
             type?: string;
             index?: number;
+            message?: { usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } };
+            usage?: { input_tokens?: number; output_tokens?: number };
             content_block?: { type?: string; id?: string; name?: string };
             delta?: { type?: string; text?: string; partial_json?: string };
           };
-          if (ev.type === 'content_block_start' && ev.index !== undefined && ev.content_block?.type === 'tool_use') {
+          if (ev.type === 'message_start' && ev.message?.usage) {
+            const u = ev.message.usage;
+            const totalIn =
+              (typeof u.input_tokens === 'number' && Number.isFinite(u.input_tokens) ? u.input_tokens : 0) +
+              (typeof u.cache_read_input_tokens === 'number' && Number.isFinite(u.cache_read_input_tokens) ? u.cache_read_input_tokens : 0) +
+              (typeof u.cache_creation_input_tokens === 'number' && Number.isFinite(u.cache_creation_input_tokens) ? u.cache_creation_input_tokens : 0);
+            if (totalIn > 0) addInputTokens = Math.max(addInputTokens, Math.floor(totalIn));
+          } else if (ev.type === 'message_delta' && ev.usage) {
+            if (typeof ev.usage.input_tokens === 'number' && Number.isFinite(ev.usage.input_tokens) && ev.usage.input_tokens > 0) {
+              addInputTokens = Math.max(addInputTokens, Math.floor(ev.usage.input_tokens));
+            }
+            if (typeof ev.usage.output_tokens === 'number' && Number.isFinite(ev.usage.output_tokens) && ev.usage.output_tokens > 0) {
+              addOutputTokens = Math.max(addOutputTokens, Math.floor(ev.usage.output_tokens));
+            }
+          } else if (ev.type === 'content_block_start' && ev.index !== undefined && ev.content_block?.type === 'tool_use') {
             blocks.set(ev.index, {
               type: 'tool_use',
               id: ev.content_block.id || `tool_${ev.index}`,
@@ -860,6 +908,10 @@ export class ExternalSessionRuntime extends EventEmitter {
         } catch { /* fallback */ }
         return { id: b.id, name: b.name, args };
       });
+
+    if (addInputTokens > 0 || addOutputTokens > 0) {
+      recordSessionUsage(this.sessionId, { addInputTokens, addOutputTokens });
+    }
 
     return { text, toolCalls };
   }

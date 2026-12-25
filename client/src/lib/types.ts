@@ -104,6 +104,9 @@ export interface AgentSession {
   local_model_id?: string | null;
   external_model_id?: string | null;
   codexProfileId?: string | null;
+  model_id?: string | null;
+  input_tokens?: number;
+  output_tokens?: number;
   status: 'idle' | 'running' | 'stopped';
   created_at: number;
   updated_at: number;

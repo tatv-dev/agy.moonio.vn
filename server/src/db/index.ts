@@ -125,6 +125,9 @@ function runMigrations(db: Database.Database): void {
       acp_session_id TEXT,
       local_model_id TEXT,
       external_model_id TEXT,
+      model_id TEXT,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
@@ -375,6 +378,15 @@ function runMigrations(db: Database.Database): void {
   if (!agentSessionCols.some((c) => c.name === 'external_model_id')) {
     db.exec('ALTER TABLE agent_sessions ADD COLUMN external_model_id TEXT');
   }
+  if (!agentSessionCols.some((c) => c.name === 'model_id')) {
+    db.exec('ALTER TABLE agent_sessions ADD COLUMN model_id TEXT');
+  }
+  if (!agentSessionCols.some((c) => c.name === 'input_tokens')) {
+    db.exec('ALTER TABLE agent_sessions ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!agentSessionCols.some((c) => c.name === 'output_tokens')) {
+    db.exec('ALTER TABLE agent_sessions ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0');
+  }
 
   const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
   if (!userCols.some((c) => c.name === 'agy_profile_id')) {
@@ -383,6 +395,52 @@ function runMigrations(db: Database.Database): void {
   if (!userCols.some((c) => c.name === 'default_model_json')) {
     db.exec('ALTER TABLE users ADD COLUMN default_model_json TEXT');
   }
+}
+
+export function recordSessionUsage(
+  sessionId: string,
+  opts: {
+    modelId?: string | null;
+    addInputTokens?: number;
+    addOutputTokens?: number;
+    setTotalInputTokens?: number;
+    setTotalOutputTokens?: number;
+  },
+): void {
+  const sets: string[] = [];
+  const params: unknown[] = [];
+
+  if (typeof opts.modelId === 'string' && opts.modelId.trim()) {
+    sets.push('model_id = ?');
+    params.push(opts.modelId.trim().slice(0, 160));
+  }
+
+  const totalIn = typeof opts.setTotalInputTokens === 'number' && Number.isFinite(opts.setTotalInputTokens) && opts.setTotalInputTokens > 0
+    ? Math.floor(opts.setTotalInputTokens)
+    : 0;
+  const totalOut = typeof opts.setTotalOutputTokens === 'number' && Number.isFinite(opts.setTotalOutputTokens) && opts.setTotalOutputTokens > 0
+    ? Math.floor(opts.setTotalOutputTokens)
+    : 0;
+
+  if (totalIn > 0) {
+    sets.push('input_tokens = MAX(input_tokens, ?)');
+    params.push(totalIn);
+  } else if (typeof opts.addInputTokens === 'number' && Number.isFinite(opts.addInputTokens) && opts.addInputTokens > 0) {
+    sets.push('input_tokens = input_tokens + ?');
+    params.push(Math.floor(opts.addInputTokens));
+  }
+
+  if (totalOut > 0) {
+    sets.push('output_tokens = MAX(output_tokens, ?)');
+    params.push(totalOut);
+  } else if (typeof opts.addOutputTokens === 'number' && Number.isFinite(opts.addOutputTokens) && opts.addOutputTokens > 0) {
+    sets.push('output_tokens = output_tokens + ?');
+    params.push(Math.floor(opts.addOutputTokens));
+  }
+
+  if (!sets.length) return;
+  params.push(sessionId);
+  getDb().prepare(`UPDATE agent_sessions SET ${sets.join(', ')} WHERE id = ?`).run(...params);
 }
 
 export function closeDb(): void {

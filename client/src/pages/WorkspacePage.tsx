@@ -31,6 +31,8 @@ const minSidebarWidth = 244;
 const maxSidebarWidth = () => Math.max(minSidebarWidth, Math.min(560, Math.floor(window.innerWidth * 0.43)));
 const minChatWidth = 280;
 const maxChatWidth = () => Math.max(minChatWidth, Math.min(860, Math.floor(window.innerWidth * 0.65)));
+const minHistoryWidth = 240;
+const maxHistoryWidth = () => Math.max(360, Math.min(680, Math.round(window.innerWidth * 0.55)));
 const minTerminalHeight = 140;
 const maxTerminalHeight = () => Math.max(minTerminalHeight, Math.min(720, Math.floor(window.innerHeight * 0.72)));
 function preference(key: string, fallback: number, min: number, max: number) {
@@ -81,6 +83,8 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [inspectorWidthLimit, setInspectorWidthLimit] = useState(() => Math.max(460, Math.min(960, Math.round(window.innerWidth * 0.72))));
   const [chatWidth, setChatWidth] = useState(() => preference('agy-chat-width', 400, minChatWidth, 860));
   const [chatWidthLimit, setChatWidthLimit] = useState(maxChatWidth);
+  const [historyWidth, setHistoryWidth] = useState(() => preference('agy-history-width', 340, minHistoryWidth, 680));
+  const [historyWidthLimit, setHistoryWidthLimit] = useState(maxHistoryWidth);
   const [terminalHeight, setTerminalHeight] = useState(() => preference('agy-terminal-height', 260, minTerminalHeight, 720));
   const [terminalHeightLimit, setTerminalHeightLimit] = useState(maxTerminalHeight);
   const [fileShare, setFileShare] = useState(() => preference('agy-sidebar-split', 52, 25, 75));
@@ -193,6 +197,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
       setWidthLimit(maxSidebarWidth());
       setInspectorWidthLimit(Math.max(460, Math.min(960, Math.round(window.innerWidth * 0.72))));
       setChatWidthLimit(maxChatWidth());
+      setHistoryWidthLimit(maxHistoryWidth());
       setTerminalHeightLimit(maxTerminalHeight());
     };
     window.addEventListener('resize', resize);
@@ -202,6 +207,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
   useEffect(() => localStorage.setItem('agy-sidebar-width', String(sidebarWidth)), [sidebarWidth]);
   useEffect(() => localStorage.setItem('agy-inspector-width', String(inspectorWidth)), [inspectorWidth]);
   useEffect(() => localStorage.setItem('agy-chat-width', String(chatWidth)), [chatWidth]);
+  useEffect(() => localStorage.setItem('agy-history-width', String(historyWidth)), [historyWidth]);
   useEffect(() => localStorage.setItem('agy-terminal-height', String(terminalHeight)), [terminalHeight]);
   useEffect(() => localStorage.setItem('agy-sidebar-split', String(fileShare)), [fileShare]);
 
@@ -553,9 +559,11 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         style={
           resizableRightOpen
             ? ({ '--inspector-width': `${clamp(inspectorWidth, 360, inspectorWidthLimit)}px` } as CSSProperties)
-            : chatDocked
-              ? ({ '--chat-width': `${clamp(chatWidth, minChatWidth, chatWidthLimit)}px` } as CSSProperties)
-              : undefined
+            : historyOpen
+              ? ({ '--history-width': `${clamp(historyWidth, minHistoryWidth, historyWidthLimit)}px` } as CSSProperties)
+              : chatDocked
+                ? ({ '--chat-width': `${clamp(chatWidth, minChatWidth, chatWidthLimit)}px` } as CSSProperties)
+                : undefined
         }
       >
         {chatDocked && (
@@ -578,7 +586,21 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel projectId={activeProject.id} theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} searchTarget={searchTarget} onSearchTargetRevealed={setSearchTarget} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
         </section>}
-        {historyOpen && <aside id="conversation-history" className="ide-right ide-history" aria-label="Conversation history" ref={setHistoryTarget} />}
+        {historyOpen && <>
+          <SidebarSplitter
+            axis="x"
+            className="ide-history-splitter"
+            controls="conversation-history"
+            label="Resize history panel"
+            min={minHistoryWidth}
+            max={historyWidthLimit}
+            step={24}
+            scale={-1}
+            value={clamp(historyWidth, minHistoryWidth, historyWidthLimit)}
+            onChange={setHistoryWidth}
+          />
+          <aside id="conversation-history" className="ide-right ide-history" aria-label="Conversation history" ref={setHistoryTarget} />
+        </>}
         {resizableRightOpen && <>
           <SidebarSplitter
             axis="x"

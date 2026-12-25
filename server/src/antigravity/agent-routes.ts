@@ -90,7 +90,9 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       .prepare(
         `SELECT s.id, s.project_id, s.user_id, u.username AS owner_username, u.role AS owner_role,
                 (SELECT profile_id FROM codex_sessions WHERE session_id = s.id) AS codexProfileId,
-                s.title, s.mode, s.local_model_id, s.status, s.created_at, s.updated_at,
+                (SELECT model_id FROM codex_sessions WHERE session_id = s.id) AS codex_model_id,
+                s.title, s.mode, s.local_model_id, s.external_model_id, s.model_id,
+                s.input_tokens, s.output_tokens, s.status, s.created_at, s.updated_at,
                 EXISTS (SELECT 1 FROM agent_messages m WHERE m.agent_session_id = s.id) AS has_messages
          FROM agent_sessions s
          JOIN users u ON u.id = s.user_id
@@ -103,16 +105,21 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
         user_id: string;
         owner_username: string;
         owner_role: string;
+        codex_model_id: string | null;
         title: string;
         mode: string;
         local_model_id: string | null;
+        external_model_id: string | null;
+        model_id: string | null;
+        input_tokens: number;
+        output_tokens: number;
         status: string;
         created_at: number;
         updated_at: number;
         has_messages: number;
       }>;
     const sessions = rows
-      .map(({ has_messages, ...s }) => {
+      .map(({ has_messages, codex_model_id, ...s }) => {
         const liveStatus = getLiveStatus(s.id, s.mode);
         const status = liveStatus ?? (s.status === 'running' ? 'idle' : s.status);
         let title = s.title;
@@ -136,7 +143,21 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
             }
           }
         }
-        return { ...s, title, status, has_messages };
+        const resolvedModelId =
+          s.model_id ||
+          codex_model_id ||
+          (s.external_model_id ? s.external_model_id.replace(/^ext:[^:]+:/, '') : null) ||
+          s.local_model_id ||
+          null;
+        return {
+          ...s,
+          title,
+          status,
+          model_id: resolvedModelId,
+          input_tokens: Number(s.input_tokens ?? 0),
+          output_tokens: Number(s.output_tokens ?? 0),
+          has_messages,
+        };
       })
       .filter((s) => s.has_messages || s.status === 'running')
       .map(({ has_messages: _hm, ...s }) => s);
