@@ -65,6 +65,9 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [codexProfiles, setCodexProfiles] = useState<ChatCodexProfile[]>();
   const [codex, setCodex] = useState<CodexAccountState>();
   const [defaultModel, setDefaultModel] = useState<DefaultModelPref | null>(() => user.defaultModel ?? null);
+  useEffect(() => {
+    setDefaultModel(user.defaultModel ?? null);
+  }, [user.id, user.defaultModel]);
   const [agyCatalogEntry, setAgyCatalogEntry] = useState<{ projectId?: string; models: AgyModelsState }>();
   const [quotaByProject, setQuotaByProject] = useState<Record<string, AgyQuotaUsage>>({});
   const [status, setStatus] = useState<SystemStatus | null>(null);

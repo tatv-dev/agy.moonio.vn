@@ -47,7 +47,7 @@ const ChangePasswordSchema = z.object({
 });
 
 const DefaultModelSchema = z.object({
-  provider: z.enum(['acp', 'codex']),
+  provider: z.enum(['acp', 'codex', 'external', 'local']),
   modelId: z.string().trim().min(1).max(256),
   reasoningId: z.string().trim().min(1).max(256).nullable().optional(),
   label: z.string().trim().min(1).max(160).optional(),
@@ -185,6 +185,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
           id: user.id,
           username: user.username,
           role: user.role,
+          defaultModel: readUserDefaultModel(user.id),
         },
       };
     },

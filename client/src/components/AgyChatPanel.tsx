@@ -145,8 +145,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     : codexProfiles?.find(profile => profile.isDefault && profile.connected) ?? codexProfiles?.find(profile => profile.connected);
   const codexConnected = !!codexProfile?.connected;
   const codexBlocked = session?.mode === 'codex' && !codexConnected;
-  const preferredProvider: Provider = defaultModel?.provider === 'codex' && codexProfiles?.some(profile => profile.connected) ? 'codex' : 'acp';
-  const [mode, setMode] = useState<Provider>(preferredProvider);
   const [executionMode, setExecutionMode] = useState<ExecutionMode>(() => localStorage.getItem('agy-exec-mode') === 'turbo' ? 'turbo' : 'review');
   const [providerNotice, setProviderNotice] = useState('');
   const [history, setHistory] = useState<MessagePage & { expanded?: boolean }>({ messages: [], olderCursor: null });
@@ -177,9 +175,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   useEffect(() => {
     if (sharedAgyCatalog?.options.length) setAgyCatalog(sharedAgyCatalog);
   }, [sharedAgyCatalog]);
-  useEffect(() => {
-    if (!session) setMode(preferredProvider);
-  }, [preferredProvider, session]);
   const [catalog, setCatalog] = useState<{ profile: ChatCodexProfile; models: CodexCatalogModel[] }>();
   const codexCatalog = catalog && catalog.profile === codexProfile ? catalog.models : [];
   const catalogRequest = useRef<AbortController | null>(null);
@@ -189,6 +184,18 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const [localCatalogError, setLocalCatalogError] = useState('');
   const localCatalogRequest = useRef<AbortController | null>(null);
   const [externalCatalog, setExternalCatalog] = useState<ExternalCatalogModel[]>([]);
+  const preferredProvider: Provider =
+    defaultModel?.provider === 'codex' && codexProfiles?.some(profile => profile.connected)
+      ? 'codex'
+      : defaultModel?.provider === 'external' && externalCatalog.some(model => model.id === defaultModel.modelId)
+        ? 'external'
+        : defaultModel?.provider === 'local' && localCatalog.some(model => model.id === defaultModel.modelId)
+          ? 'local'
+          : 'acp';
+  const [mode, setMode] = useState<Provider>(preferredProvider);
+  useEffect(() => {
+    if (!session) setMode(preferredProvider);
+  }, [preferredProvider, session]);
   const [changing, setChanging] = useState(false);
   const [nextModelLabel, setNextModelLabel] = useState('');
   const [modelError, setModelError] = useState('');
@@ -230,8 +237,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const selectedProvider = chatProvider(session?.mode ?? mode);
   const isLocal = selectedProvider === 'local';
   const isExternal = selectedProvider === 'external';
-  const localModelId = isLocal ? session?.local_model_id ?? null : null;
-  const externalModelId = isExternal ? (session?.external_model_id ?? models?.currentId ?? null) : null;
+  const localModelId = isLocal ? (session ? session.local_model_id ?? null : defaultModel?.provider === 'local' ? defaultModel.modelId : null) : null;
+  const externalModelId = isExternal ? (session ? (session.external_model_id ?? models?.currentId ?? null) : defaultModel?.provider === 'external' ? defaultModel.modelId : null) : null;
   const scope = JSON.stringify([project.id, session?.id, selectedProvider, localModelId]);
   const attachmentScope = useRef(0);
   useLayoutEffect(() => {
@@ -831,7 +838,12 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     const files = isLocal ? [] : attachments;
     if (!session) {
       if (running || sending.current) return;
-      void create(text, files, selectedProvider, localModelId ?? undefined);
+      const initialModelId = selectedProvider === 'local'
+        ? (localModelId ?? undefined)
+        : selectedProvider === 'external'
+          ? (externalModelId ?? undefined)
+          : undefined;
+      void create(text, files, selectedProvider, initialModelId);
       return;
     }
     const ws = socket.current;

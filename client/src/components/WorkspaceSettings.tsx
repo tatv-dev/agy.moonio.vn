@@ -1,7 +1,7 @@
 import { ComposerPopover } from './ComposerPopover';
 import { DefaultProfileButton, ProfileQuotaLine } from './ProfileControls';
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Bot, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, Users, X } from 'lucide-react';
+import { AlertTriangle, Bot, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, Globe, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { ExternalProvidersSettings } from './ExternalProvidersSettings';
@@ -9,7 +9,7 @@ import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
 import { ServerSettings } from './ServerSettings';
 import { UsersSettings } from './UsersSettings';
 import { UnifiedModelMenu, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
-import type { AllowedRoot, AuthUser, DefaultModelPref, Project } from '../lib/types';
+import type { AllowedRoot, AuthUser, ChatProvider, DefaultModelPref, ExternalCatalogModel, LocalCatalogModel, Project } from '../lib/types';
 
 const sections = [
   { id: 'users', label: 'Users', icon: Users, admin: false },
@@ -489,7 +489,10 @@ function DefaultModelCard({
 }) {
   const [agyModels, setAgyModels] = useState<AgyModelsState | undefined>(agyCatalog);
   const [codexModels, setCodexModels] = useState<CodexCatalogModel[]>([]);
-  const [provider, setProvider] = useState<'acp' | 'codex'>(() => (defaultModel?.provider === 'codex' ? 'codex' : 'acp'));
+  const [externalModels, setExternalModels] = useState<ExternalCatalogModel[]>([]);
+  const [localModels, setLocalModels] = useState<LocalCatalogModel[]>([]);
+  const [localCatalogStatus, setLocalCatalogStatus] = useState('');
+  const [provider, setProvider] = useState<ChatProvider>(() => defaultModel?.provider ?? 'acp');
   const [modelId, setModelId] = useState(() => defaultModel?.modelId ?? '');
   const [reasoningId, setReasoningId] = useState(() => defaultModel?.reasoningId ?? '');
   const [busy, setBusy] = useState(false);
@@ -500,21 +503,38 @@ function DefaultModelCard({
   const [loading, setLoading] = useState(false);
   const [catalogError, setCatalogError] = useState('');
   useEffect(() => {
+    const onExternalChanged = () => setRefresh(v => v + 1);
+    window.addEventListener('external-providers-changed', onExternalChanged);
+    return () => window.removeEventListener('external-providers-changed', onExternalChanged);
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
     const options = { cache: 'no-store', signal: controller.signal } as const;
     const agyUrl = '/api/agy/models?load=' + (refresh ? 'refresh' : 'auto') + (projectId ? '&projectId=' + encodeURIComponent(projectId) : '');
     const codexUrl = '/api/codex/models' + (codexProfileId ? '?profileId=' + encodeURIComponent(codexProfileId) : '');
-    setLoading(true); setCatalogError(''); setAgyModels(agyCatalog); setCodexModels([]);
+    setLoading(true); setCatalogError(''); setAgyModels(agyCatalog); setCodexModels([]); setExternalModels([]); setLocalModels([]); setLocalCatalogStatus('');
     const agy = api<{ models: AgyModelsState | null }>(agyUrl, options).then(({ models }) => {
       if (!controller.signal.aborted && models?.options.length) setAgyModels(models);
     });
     const codex = (codexProfileId || codexConnected) && api<{ connected: boolean; models: CodexCatalogModel[] }>(codexUrl, options).then(res => {
       if (!controller.signal.aborted && res.connected) setCodexModels(res.models);
     });
-    void Promise.allSettled([agy, codex]).then(results => {
+    const external = api<{ models: ExternalCatalogModel[] }>('/api/external/models', options).then(res => {
+      if (!controller.signal.aborted) setExternalModels(res.models);
+    });
+    const local = api<{ models: LocalCatalogModel[] }>('/api/local/models', options).then(res => {
+      if (!controller.signal.aborted) {
+        setLocalModels(res.models);
+        if (!res.models.length) setLocalCatalogStatus('No local models configured.');
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setLocalCatalogStatus('Local models are unavailable.');
+    });
+    void Promise.allSettled([agy, codex, external, local]).then(results => {
       if (controller.signal.aborted) return;
       setLoading(false);
-      if (results.some(result => result.status === 'rejected')) setCatalogError('Some models could not be loaded. Refresh to retry.');
+      if (results.slice(0, 3).some(result => result.status === 'rejected')) setCatalogError('Some models could not be loaded. Refresh to retry.');
     });
     return () => controller.abort();
   }, [projectId, codexProfileId, codexConnected, agyCatalog, refresh]);
@@ -532,10 +552,19 @@ function DefaultModelCard({
     (defaultModel.reasoningId ?? '') === reasoningId,
   );
 
-  const modelName = (provider === 'codex' ? codexModels : agyModels?.options)?.find(m => m.id === modelId)?.name;
+  const modelName = (
+    provider === 'codex'
+      ? codexModels
+      : provider === 'external'
+        ? externalModels
+        : provider === 'local'
+          ? localModels
+          : agyModels?.options
+  )?.find(m => m.id === modelId)?.name;
   const reasonName = (provider === 'codex' ? codexReasoningOptions : agyModels?.reasoning?.options)?.find(r => r.id === reasoningId)?.name;
   const label = reasonName ? `${modelName ?? modelId} (${reasonName})` : modelName ?? modelId;
   const triggerName = !modelId ? 'CLI default' : modelName ?? (isSaved && defaultModel?.label || modelId);
+  const providerLabelText = provider === 'codex' ? 'Codex' : provider === 'external' ? 'External' : provider === 'local' ? 'Local' : 'Antigravity';
 
   async function save() {
     const trimmedModel = modelId.trim();
@@ -554,7 +583,7 @@ function DefaultModelCard({
         }),
       });
       onDefaultModelChange(res.defaultModel);
-      setNotice(`Saved: ${provider === 'codex' ? 'Codex' : 'Antigravity'} · ${label}`);
+      setNotice(`Saved: ${providerLabelText} · ${label}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save default model.');
     } finally {
@@ -616,7 +645,7 @@ function DefaultModelCard({
           className="composer-unified-popover"
           disabled={busy}
           trigger={<>
-            {!modelId ? <Terminal size={15} /> : provider === 'codex' ? <Bot size={15} /> : <Sparkles size={15} />}
+            {!modelId ? <Terminal size={15} /> : provider === 'codex' ? <Bot size={15} /> : provider === 'external' ? <Globe size={15} /> : provider === 'local' ? <Cpu size={15} /> : <Sparkles size={15} />}
             <span title={modelName ? label : triggerName}>
               {triggerName}
               {modelName && reasonName && <small className="composer-trigger-sub"> {reasonName}</small>}
@@ -625,13 +654,14 @@ function DefaultModelCard({
           </>}
         >
           {close => (
-            <UnifiedModelMenu cloudOnly selectedProvider={provider} agyModels={menuModels} codexModels={codexModels}
-              localModels={[]} activeLocalModelId={null} localCatalogStatus=""
+            <UnifiedModelMenu selectedProvider={provider} agyModels={menuModels} codexModels={codexModels}
+              externalModels={externalModels} activeExternalModelId={provider === 'external' ? modelId : null}
+              localModels={localModels} activeLocalModelId={provider === 'local' ? modelId : null} localCatalogStatus={localCatalogStatus}
               activeCodexModelId={provider === 'codex' ? modelId : null} activeCodexReasoningId={reasoningId || null}
               loading={loading} canViewQuota={false} quotaRevision={0} quotaUsage={undefined} onQuotaUsage={() => {}}
               onRefresh={() => setRefresh(v => v + 1)} onClose={close}
               onSelectModel={(next, id, level) => {
-                if (busy || next === 'local' || next === 'external' || !id) return;
+                if (busy || !id) return;
                 setProvider(next); setModelId(id); setReasoningId(level ?? ''); setError(''); setNotice('');
               }} />
           )}

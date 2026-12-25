@@ -1,5 +1,5 @@
 export interface DefaultModelPref {
-  provider: 'acp' | 'codex';
+  provider: ChatProvider;
   modelId: string;
   reasoningId?: string | null;
   label?: string;
