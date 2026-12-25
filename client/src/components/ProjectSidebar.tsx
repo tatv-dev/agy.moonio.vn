@@ -21,8 +21,6 @@ import type { FileEntry, GitStatusResult, Project, SearchLocation } from '../lib
 
 interface ProjectSidebarProps {
   activeProject: Project | null;
-  projectsOpen: boolean;
-  onOpenProjects: () => void;
   onOpenFile: (filePath: string, location?: SearchLocation) => void;
   activeFilePath: string | null;
   refreshTrigger?: number;
@@ -49,8 +47,6 @@ function Highlight({ text, query, start }: { text: string; query: string; start?
 
 export function ProjectSidebar({
   activeProject,
-  projectsOpen,
-  onOpenProjects,
   onOpenFile,
   activeFilePath,
   refreshTrigger = 0,
@@ -289,23 +285,24 @@ export function ProjectSidebar({
   }
 
   return <section className="project-sidebar explorer-sidebar" aria-label="Projects and files">
-    <div className="explorer-context">
-      <button type="button" className="explorer-switch" aria-label="Browse projects" aria-expanded={projectsOpen} aria-controls={projectsOpen ? 'project-picker' : undefined} onClick={onOpenProjects}>
-        <span className="explorer-project-icon"><FolderOpen size={16} /></span><span className="explorer-context-text"><small>Project</small><strong>{activeProject?.name ?? 'Choose a project'}</strong></span><ChevronRight size={14} />
-      </button>
-      {activeProject && <p className="explorer-root" title={activeProject.root_path}>{activeProject.root_path}</p>}
-    </div>
     <div className="explorer-body">
       {actionError && <p className="ide-inline-error" role="alert">{actionError}</p>}
-      {!activeProject && <p className="explorer-empty">Choose a project from the Projects panel to browse its files.</p>}
+      {!activeProject && <p className="explorer-empty">Choose a project from the Projects panel in the header to browse its files.</p>}
       {activeProject && <section className="explorer-files" aria-label="Project files">
-        <header className="explorer-files-bar"><strong className="explorer-label">{searchOpen ? 'Project Search' : 'Files'}</strong><div>
-          <button ref={searchToggle} className="ui-button" type="button" aria-label={searchOpen ? 'Close project search' : 'Search project'} title={searchOpen ? 'Close project search' : 'Search project'} aria-pressed={searchOpen} onClick={() => setSearchOpen(value => !value)}><Search size={15} /></button>
-          {!searchOpen && <>
-          <button className="ui-button" type="button" aria-label="New file" title="New file" disabled={creating} onClick={() => showCreation('file')}><FilePlus size={15} /></button>
-          <button className="ui-button" type="button" aria-label="New folder" title="New folder" disabled={creating} onClick={() => showCreation('dir')}><FolderPlus size={15} /></button></>}
-          <button className="ui-button" type="button" aria-label={showHidden ? 'Hide hidden files' : 'Show hidden files'} title={showHidden ? 'Hide hidden files' : 'Show hidden files'} aria-pressed={showHidden} onClick={toggleShowHidden}>{showHidden ? <Eye size={15} /> : <EyeOff size={15} />}</button>
-        </div></header>
+        <header className="explorer-files-bar">
+          <strong className="explorer-label">{searchOpen ? 'Project Search' : 'Files'}</strong>
+          <div className="explorer-files-actions">
+            <button ref={searchToggle} className="ui-button explorer-icon-btn" type="button" aria-label={searchOpen ? 'Close project search' : 'Search project'} title={searchOpen ? 'Close project search' : 'Search project'} aria-pressed={searchOpen} onClick={() => setSearchOpen(value => !value)}><Search size={14} /></button>
+            {!searchOpen && <>
+              <button className="ui-button explorer-icon-btn" type="button" aria-label="New file" title="New file" disabled={creating} onClick={() => showCreation('file')}><FilePlus size={14} /></button>
+              <button className="ui-button explorer-icon-btn" type="button" aria-label="New folder" title="New folder" disabled={creating} onClick={() => showCreation('dir')}><FolderPlus size={14} /></button>
+            </>}
+            <button className="ui-button explorer-hidden-toggle" type="button" aria-label={showHidden ? 'Hide hidden files' : 'Show hidden files'} title={showHidden ? 'Hide dotfiles (showing hidden files)' : 'Show dotfiles (hidden files)'} aria-pressed={showHidden} onClick={toggleShowHidden}>
+              {showHidden ? <Eye size={13} aria-hidden="true" /> : <EyeOff size={13} aria-hidden="true" />}
+              <span>.*</span>
+            </button>
+          </div>
+        </header>
         {searchOpen ? <ProjectSearch key={activeProject.id} projectId={activeProject.id} showHidden={showHidden} renderTree={renderExplorer} onClose={closeSearch} /> : <>
         {creation && <form className="ide-create-entry" onSubmit={handleCreateEntry} onKeyDown={event => { if (event.key === 'Escape' && !creating) setCreation(null); }}>
           <label htmlFor="new-project-entry">New {creation === 'file' ? 'file' : 'folder'}</label>

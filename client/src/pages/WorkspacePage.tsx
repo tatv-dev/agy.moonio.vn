@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Activity, Bot, ChevronDown, ChevronRight, Database, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeft, PanelRight, Send, Server, Settings, Sparkles, Sun, Terminal, UserRound, X } from 'lucide-react';
+import { Activity, Bot, ChevronDown, ChevronRight, Database, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeftClose, PanelLeftOpen, PanelRight, Send, Server, Settings, Sparkles, Sun, Terminal, UserRound, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AllowedRoot, AuthUser, DefaultModelPref, GitStatusResult, OpenTab, Project, SearchLocation, SystemStatus } from '../lib/types';
 import type { AgyModelsState, ChatCodexProfile } from '../components/UnifiedModelMenu';
@@ -510,7 +510,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
   return <div className="workspace-app" data-mobile-view={compactView}>
     <header className="work-top">
       <div className="work-context">
-        <button type="button" className="ui-button ide-desktop" title="Toggle left sidebar" aria-label="Toggle left sidebar" aria-pressed={Boolean(left)} onClick={() => setLeft(prev => !prev)}><PanelLeft size={17} /></button>
+        <button type="button" className="ui-button ide-desktop" title={left ? 'Collapse left panel' : 'Open left panel'} aria-label={left ? 'Collapse left panel' : 'Open left panel'} aria-pressed={Boolean(left)} onClick={() => setLeft(prev => !prev)}>{left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button>
         <div className="work-brand" aria-hidden="true"><span><Bot size={17} /></span></div>
         <ChevronRight className="ide-crumb ide-desktop" size={14} />
         <button type="button" className="ui-button work-project" onClick={openProjects} aria-label="Browse projects" aria-expanded={projectsOpen} aria-controls={projectsOpen ? 'project-picker' : undefined}><FolderOpen size={15} /><span>{activeProject?.name ?? 'Projects'}</span></button>
@@ -535,8 +535,14 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
       <aside id="workspace-sidebar" className="ide-left workspace-sidebar" data-open={left} aria-label="Workspace sidebar" style={{ '--sidebar-width': `${Math.min(sidebarWidth, widthLimit)}px` } as CSSProperties}>
         <div className="workspace-sidebar-stack" ref={sidebarStack} data-git={showGit && Boolean(activeProject)} style={{ '--explorer-share': `${fileShare}fr`, '--git-share': `${100 - fileShare}fr` } as CSSProperties}>
           <section id="workspace-explorer" className="workspace-sidebar-pane workspace-files-pane" aria-label="Explorer">
-            <header className="ide-pane-bar"><strong>Explorer</strong>{activeProject && <button className="ui-button" type="button" aria-label={showGit ? 'Hide source control' : 'Show source control'} title={showGit ? 'Hide source control' : 'Show source control'} aria-pressed={showGit} onClick={toggleGit}><GitBranch size={15} /><span>Git</span></button>}</header>
-            <ProjectSidebar activeProject={activeProject} projectsOpen={projectsOpen} onOpenProjects={openProjects} onOpenFile={(path, location) => void openFile(path, location)} activeFilePath={diff ? diff.path : activeTab} refreshTrigger={filesRevision} gitStatus={explorerGitStatus} onFilesChanged={filesChanged} requestConfirm={requestConfirm} />
+            <header className="ide-pane-bar">
+              <strong>Explorer</strong>
+              <div className="ide-pane-actions">
+                {activeProject && <button className="ui-button" type="button" aria-label={showGit ? 'Hide source control' : 'Show source control'} title={showGit ? 'Hide source control' : 'Show source control'} aria-pressed={showGit} onClick={toggleGit}><GitBranch size={15} /><span>Git</span></button>}
+                <button type="button" className="ui-button ide-desktop" aria-label="Collapse left panel" title="Collapse left panel" onClick={() => setLeft(false)}><PanelLeftClose size={15} /></button>
+              </div>
+            </header>
+            <ProjectSidebar activeProject={activeProject} onOpenFile={(path, location) => void openFile(path, location)} activeFilePath={diff ? diff.path : activeTab} refreshTrigger={filesRevision} gitStatus={explorerGitStatus} onFilesChanged={filesChanged} requestConfirm={requestConfirm} />
           </section>
           {showGit && activeProject && <>
             <SidebarSplitter axis="y" controls="workspace-explorer" label="Resize Explorer and Git panes" min={25} max={75} step={5} value={fileShare} scale={() => 100 / Math.max(1, (sidebarStack.current?.clientHeight ?? 0) - 7)} onChange={setFileShare} />
