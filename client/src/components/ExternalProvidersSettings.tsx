@@ -484,36 +484,36 @@ export function ExternalProvidersSettings() {
                     onChange={(e) => setName(e.target.value)}
                   />
                 </label>
-
-                <label>
-                  API Format
-                  <span className="settings-select-wrap">
-                    <select
-                      className="settings-select"
-                      disabled={busy}
-                      value={apiFormat}
-                      onChange={(e) => setApiFormat(e.target.value as ApiFormat)}
-                    >
-                      <option value="openai-compatible">OpenAI-compatible (/chat/completions)</option>
-                      <option value="anthropic-messages">Anthropic Messages (/messages)</option>
-                    </select>
-                    <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
-                  </span>
-                </label>
-
-                <label>
-                  Base URL
-                  <input
-                    type="url"
-                    required
-                    maxLength={512}
-                    disabled={busy}
-                    placeholder="https://openrouter.ai/api/v1"
-                    value={baseUrl}
-                    onChange={(e) => setBaseUrl(e.target.value)}
-                  />
-                </label>
               </div>
+
+              <label>
+                API Format
+                <span className="settings-select-wrap">
+                  <select
+                    className="settings-select"
+                    disabled={busy}
+                    value={apiFormat}
+                    onChange={(e) => setApiFormat(e.target.value as ApiFormat)}
+                  >
+                    <option value="openai-compatible">OpenAI-compatible (/chat/completions)</option>
+                    <option value="anthropic-messages">Anthropic Messages (/messages)</option>
+                  </select>
+                  <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+                </span>
+              </label>
+
+              <label>
+                Base URL
+                <input
+                  type="url"
+                  required
+                  maxLength={512}
+                  disabled={busy}
+                  placeholder="https://openrouter.ai/api/v1"
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                />
+              </label>
 
               <label>
                 API Key {editingId && '(leave blank to keep existing)'}
