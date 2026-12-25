@@ -79,7 +79,9 @@ interface RestEnvTab {
   filter: string;
 }
 
-function makeBlankTab(): RestOpenTab {
+const HOME_TAB_ID = "home";
+
+function makeBlankTab(initial?: Partial<RestOpenTab>): RestOpenTab {
   return {
     tabId: `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
     savedId: null,
@@ -99,6 +101,7 @@ function makeBlankTab(): RestOpenTab {
     error: "",
     response: null,
     scriptResult: null,
+    ...initial,
   };
 }
 
@@ -126,7 +129,7 @@ export function RestPage({
   });
   const [sidebarWidthLimit, setSidebarWidthLimit] =
     useState(maxRestSidebarWidth);
-  const [aiOpen, setAiOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(() => canChat);
   const [aiTab, setAiTab] = useState<"chat" | "files" | "environments">(() =>
     canChat ? "chat" : "environments",
   );
@@ -283,9 +286,10 @@ export function RestPage({
   );
   const [bulkDeleting, setBulkDeleting] = useState(false);
 
-  const [tabs, setTabs] = useState<RestOpenTab[]>(() => [makeBlankTab()]);
+  const [tabs, setTabs] = useState<RestOpenTab[]>([]);
   const [envTabs, setEnvTabs] = useState<RestEnvTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].tabId);
+  const [activeTabId, setActiveTabId] = useState<string>(HOME_TAB_ID);
+  const [homeMethod, setHomeMethod] = useState<RestOpenTab["method"]>("GET");
 
   const [saveModalTabId, setSaveModalTabId] = useState<string | null>(null);
   const [saveName, setSaveName] = useState("");
@@ -349,16 +353,16 @@ export function RestPage({
   }, [loadWorkspace]);
 
   const activeEnvTab = envTabs.find((t) => t.tabId === activeTabId) ?? null;
-  const activeTab =
-    tabs.find((t) => t.tabId === activeTabId) ??
-    (activeEnvTab ? null : tabs[0]);
+  const activeTab = tabs.find((t) => t.tabId === activeTabId) ?? null;
+  const isHomeActive =
+    activeTabId === HOME_TAB_ID || (!activeTab && !activeEnvTab);
 
   useEffect(() => {
     document.title = activeEnvTab
       ? `${activeEnvTab.name || "New Environment"} · Env · API`
       : activeTab
         ? `${activeTab.name} · API`
-        : "API Client · AGY Control";
+        : "Home · API Client · AGY Control";
   }, [activeEnvTab, activeTab]);
 
   function updateTab(tabId: string, patch: Partial<RestOpenTab>) {
@@ -386,6 +390,29 @@ export function RestPage({
     const blank = makeBlankTab();
     setTabs((prev) => [...prev, blank]);
     setActiveTabId(blank.tabId);
+  }
+
+  function promoteHomeToRequest(
+    url: string,
+    method: RestOpenTab["method"] = homeMethod,
+  ) {
+    const tab = makeBlankTab({
+      method,
+      url,
+      dirty: Boolean(url.trim()),
+    });
+    setTabs((prev) => [...prev, tab]);
+    setActiveTabId(tab.tabId);
+    setHomeMethod("GET");
+    requestAnimationFrame(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        ".rest-editor:not([hidden]) .rest-url-input",
+      );
+      if (input) {
+        input.focus();
+        input.setSelectionRange(url.length, url.length);
+      }
+    });
   }
 
   function openEnvTab(env?: RestEnvironment) {
@@ -436,7 +463,9 @@ export function RestPage({
       const next = prev.filter((t) => t.tabId !== tabId);
       if (activeTabId === tabId) {
         const fallback = next[idx] ?? next[idx - 1];
-        setActiveTabId(fallback?.tabId ?? tabs[tabs.length - 1]?.tabId ?? "");
+        setActiveTabId(
+          fallback?.tabId ?? tabs[tabs.length - 1]?.tabId ?? HOME_TAB_ID,
+        );
       }
       return next;
     });
@@ -548,16 +577,11 @@ export function RestPage({
 
   function closeTab(tabId: string) {
     setTabs((prev) => {
-      if (prev.length <= 1) {
-        const blank = makeBlankTab();
-        setActiveTabId(blank.tabId);
-        return [blank];
-      }
       const idx = prev.findIndex((t) => t.tabId === tabId);
       const next = prev.filter((t) => t.tabId !== tabId);
       if (activeTabId === tabId) {
         const fallback = next[idx] ?? next[idx - 1];
-        setActiveTabId(fallback.tabId);
+        setActiveTabId(fallback?.tabId ?? envTabs[0]?.tabId ?? HOME_TAB_ID);
       }
       return next;
     });
@@ -1011,7 +1035,7 @@ export function RestPage({
       );
       const next = prev.filter((t) => t.envId !== id);
       if (closedActive) {
-        setActiveTabId(next[0]?.tabId ?? tabs[0]?.tabId ?? "");
+        setActiveTabId(next[0]?.tabId ?? tabs[0]?.tabId ?? HOME_TAB_ID);
       }
       return next;
     });
@@ -1371,6 +1395,23 @@ export function RestPage({
           role="tablist"
           aria-label="API requests"
         >
+          <div
+            className="ssh-top-tab-wrap rest-home-tab-wrap"
+            data-active={isHomeActive}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isHomeActive}
+              className="ssh-top-tab rest-home-tab"
+              data-active={isHomeActive}
+              title="Home"
+              onClick={() => setActiveTabId(HOME_TAB_ID)}
+            >
+              <Home size={13} aria-hidden="true" />
+              <span className="rest-tab-label">Home</span>
+            </button>
+          </div>
           {tabs.map((tab) => {
             const isActive = tab.tabId === activeTabId;
             return (
@@ -1852,6 +1893,124 @@ export function RestPage({
         />
 
         <div className="rest-main">
+          {isHomeActive && (
+            <section className="rest-home" aria-label="API Client Home">
+              <div className="rest-home-card">
+                <header className="rest-home-head">
+                  <h1>API Client</h1>
+                  <p>
+                    {collections.length} collections · {requests.length}{" "}
+                    requests · {environments.length} environments
+                  </p>
+                </header>
+
+                <div className="rest-home-url-bar">
+                  <span className="settings-select-wrap rest-method-wrap">
+                    <select
+                      className="settings-select rest-method-select"
+                      data-method={homeMethod}
+                      value={homeMethod}
+                      aria-label="HTTP method"
+                      onChange={(e) =>
+                        setHomeMethod(
+                          e.target.value as RestOpenTab["method"],
+                        )
+                      }
+                    >
+                      {(
+                        [
+                          "GET",
+                          "POST",
+                          "PUT",
+                          "PATCH",
+                          "DELETE",
+                          "HEAD",
+                          "OPTIONS",
+                        ] as const
+                      ).map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      size={14}
+                      className="settings-select-icon"
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <input
+                    type="text"
+                    className="rest-home-url-input"
+                    value=""
+                    placeholder="Enter request URL to start (e.g. https://api.example.com/users)…"
+                    aria-label="Quick request URL"
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        promoteHomeToRequest(e.target.value, homeMethod);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="ui-button work-primary rest-home-new-btn"
+                    onClick={openNewTab}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    <span>New Request</span>
+                  </button>
+                </div>
+
+                <div className="rest-home-actions">
+                  <button
+                    type="button"
+                    className="ui-button settings-secondary settings-compact-btn"
+                    onClick={() => {
+                      setImportError("");
+                      setImportJson("");
+                      setImportOpen(true);
+                    }}
+                  >
+                    <Upload size={13} aria-hidden="true" />
+                    <span>Import Postman JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ui-button settings-secondary settings-compact-btn"
+                    onClick={() => openEnvTab()}
+                  >
+                    <Layers size={13} aria-hidden="true" />
+                    <span>New Environment</span>
+                  </button>
+                </div>
+
+                {history.length > 0 && (
+                  <div className="rest-home-recent">
+                    <h2>Recent requests</h2>
+                    <div className="rest-home-recent-list">
+                      {history.slice(0, 6).map((h) => (
+                        <button
+                          key={h.id}
+                          type="button"
+                          className="rest-home-recent-item"
+                          onClick={() => openHistoryItem(h)}
+                        >
+                          <span
+                            className="rest-method-pill"
+                            data-method={h.method}
+                          >
+                            {h.method}
+                          </span>
+                          <span className="rest-home-recent-url">{h.url}</span>
+                          {h.status != null && <small>{h.status}</small>}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
           {tabs.map((tab) => (
             <RestRequestEditor
               key={tab.tabId}
