@@ -283,15 +283,22 @@ export function ServerSettings({ roots }: { roots: AllowedRoot[]; onOpenAccounts
     }
   }
 
-  async function clear(id: string, label: string) {
+  async function clear(id: string, label: string, history = false) {
     if (checking || loadingCache || clearing) return;
+    if (history && !window.confirm(`Permanently delete chat history for ${label}?\nThis cannot be undone.`)) return;
     setClearing(id); setCacheError(''); setNotice('');
     try {
       const next = await api<CacheStatus>('/api/system/cache/clear', { method: 'POST', body: JSON.stringify({ id }) });
       setCaches(next); setConfirming(undefined);
-      setNotice(`${label} cache cleared.`);
+      if (history) {
+        const remaining = next.caches.find(row => row.id === id)?.entries;
+        window.alert(remaining ? `${label}: ${remaining} files remain after clearing history.` : `Chat history cleared for ${label}.`);
+      } else setNotice(`${label} cache cleared.`);
       if (id === 'runtime-status') setStatus(undefined);
-    } catch (err) { setCacheError(message(err, 'Could not clear the cache.')); }
+    } catch (err) {
+      if (history) window.alert(`${label}: ${message(err, 'Could not clear chat history.')}`);
+      else setCacheError(message(err, 'Could not clear the cache.'));
+    }
     finally { setClearing(undefined); }
   }
 
@@ -669,10 +676,13 @@ export function ServerSettings({ roots }: { roots: AllowedRoot[]; onOpenAccounts
                   <td>{row.entries.toLocaleString()}</td><td>{formatBytes(row.bytes ?? 0)}</td>
                   <td><button type="button" className="ui-button settings-secondary settings-icon-btn" title={'Clear ' + label} aria-label={'Clear ' + label}
                     disabled={!row.entries || checking || loadingCache || !!clearing || confirming === row.id}
-                    onClick={() => { setNotice(''); setCacheError(''); setConfirming(row.id); }}><Trash2 size={14} /></button></td>
+                    onClick={() => {
+                      if (history) return void clear(row.id, label, true);
+                      setNotice(''); setCacheError(''); setConfirming(row.id);
+                    }}><Trash2 size={14} /></button></td>
                 </tr>
                 {confirming === row.id && <tr><td colSpan={4}><div className="settings-inline-confirm">
-                  <p>{history ? 'Permanently delete CLI history for ' + row.label + '?' : 'Clear this diagnostic cache?'}</p>
+                  <p>Clear this diagnostic cache?</p>
                   <div className="settings-actions">
                     <button type="button" className="ui-button popup-btn popup-btn-cancel" aria-label="Cancel" disabled={!!clearing} onClick={() => setConfirming(undefined)}><X size={15} /></button>
                     <button type="button" className="ui-button popup-btn popup-btn-danger" aria-label="Confirm clear" disabled={checking || loadingCache || !!clearing} onClick={() => void clear(row.id, label)}><Check size={15} /></button>
