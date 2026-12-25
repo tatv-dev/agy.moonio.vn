@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
+  Bot,
   Check,
   CheckSquare,
   ChevronDown,
@@ -7,24 +8,33 @@ import {
   Clock,
   Copy,
   Download,
+  FileCode2,
   Folder,
   FolderPlus,
   Home,
   Layers,
   LogOut,
   Moon,
+  PanelRightClose,
+  PanelRightOpen,
   Pencil,
   Plus,
+  Save,
   Sun,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { AgyChatPanel } from '../components/AgyChatPanel';
+import type { AgyQuotaUsage } from '../components/AgyQuota';
+import { ProjectSidebar } from '../components/ProjectSidebar';
 import { applyParamsToUrl } from '../components/rest/curl';
 import { exportPostmanCollection, exportPostmanEnvironment, interpolateVariables, parsePostmanJson } from '../components/rest/postman';
 import { runRestScript } from '../components/rest/scriptRunner';
 import { RestRequestEditor } from '../components/rest/RestRequestEditor';
 import { SidebarSplitter, clamp } from '../components/SidebarSplitter';
+import type { ChatCodexProfile } from '../components/UnifiedModelMenu';
+import { WorkspaceConfirm, type ConfirmAction } from '../components/WorkspaceConfirm';
 import type {
   KeyValueItem,
   RestAuthConfig,
@@ -36,7 +46,7 @@ import type {
   RestResponse,
 } from '../components/rest/types';
 import { api } from '../lib/api';
-import type { AuthUser } from '../lib/types';
+import type { AuthUser, Project } from '../lib/types';
 
 interface RestPageProps {
   user: AuthUser;
@@ -70,6 +80,8 @@ function makeBlankTab(): RestOpenTab {
 
 const minRestSidebarWidth = 200;
 const maxRestSidebarWidth = () => Math.max(280, Math.min(560, Math.floor(window.innerWidth * 0.45)));
+const minRestAiWidth = 320;
+const maxRestAiWidth = () => Math.max(400, Math.min(760, Math.floor(window.innerWidth * 0.58)));
 
 export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps) {
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -77,12 +89,84 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     return clamp(Number.isFinite(v) ? Math.round(v) : 268, minRestSidebarWidth, 560);
   });
   const [sidebarWidthLimit, setSidebarWidthLimit] = useState(maxRestSidebarWidth);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiTab, setAiTab] = useState<'chat' | 'files'>('chat');
+  const [aiWidth, setAiWidth] = useState(() => {
+    const v = Number(localStorage.getItem('agy-rest-ai-width') ?? 420);
+    return clamp(Number.isFinite(v) ? Math.round(v) : 420, minRestAiWidth, 760);
+  });
+  const [aiWidthLimit, setAiWidthLimit] = useState(maxRestAiWidth);
+  const [aiProject, setAiProject] = useState<Project | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiSessionId, setAiSessionId] = useState('');
+  const [aiHistoryOpen, setAiHistoryOpen] = useState(false);
+  const [aiHistoryTarget, setAiHistoryTarget] = useState<HTMLElement | null>(null);
+  const [aiFilesRevision, setAiFilesRevision] = useState(0);
+  const [codexProfiles, setCodexProfiles] = useState<ChatCodexProfile[] | undefined>(undefined);
+  const [aiQuotaUsage, setAiQuotaUsage] = useState<AgyQuotaUsage | undefined>(undefined);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [scriptFile, setScriptFile] = useState<{ path: string; content: string; savedContent: string; saving: boolean } | null>(null);
+
   useEffect(() => {
-    const onResize = () => setSidebarWidthLimit(maxRestSidebarWidth());
+    const onResize = () => {
+      setSidebarWidthLimit(maxRestSidebarWidth());
+      setAiWidthLimit(maxRestAiWidth());
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
   useEffect(() => localStorage.setItem('agy-rest-sidebar-width', String(sidebarWidth)), [sidebarWidth]);
+  useEffect(() => localStorage.setItem('agy-rest-ai-width', String(aiWidth)), [aiWidth]);
+
+  const loadAiWorkspace = useCallback(async () => {
+    setAiLoading(true);
+    setAiError('');
+    try {
+      const res = await api<{ project: Project }>('/api/rest/ai-workspace', { cache: 'no-store' });
+      setAiProject(res.project);
+      api<{ profiles?: ChatCodexProfile[] }>('/api/codex/profiles', { cache: 'no-store' })
+        .then((p) => { if (Array.isArray(p.profiles)) setCodexProfiles(p.profiles); })
+        .catch(() => {});
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Could not open AI scripts workspace.');
+    } finally {
+      setAiLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (aiOpen && !aiProject && !aiLoading && !aiError) {
+      void loadAiWorkspace();
+    }
+  }, [aiOpen, aiProject, aiLoading, aiError, loadAiWorkspace]);
+
+  async function openScriptFile(filePath: string) {
+    if (!aiProject) return;
+    try {
+      const data = await api<{ path: string; content: string }>(
+        `/api/projects/${encodeURIComponent(aiProject.id)}/file?path=${encodeURIComponent(filePath)}`,
+      );
+      setScriptFile({ path: data.path, content: data.content, savedContent: data.content, saving: false });
+    } catch {
+      // Ignore unreadable files
+    }
+  }
+
+  async function saveScriptFile() {
+    if (!aiProject || !scriptFile || scriptFile.saving || scriptFile.content === scriptFile.savedContent) return;
+    setScriptFile((prev) => (prev ? { ...prev, saving: true } : prev));
+    try {
+      await api(`/api/projects/${encodeURIComponent(aiProject.id)}/file`, {
+        method: 'PUT',
+        body: JSON.stringify({ path: scriptFile.path, content: scriptFile.content }),
+      });
+      setScriptFile((prev) => (prev ? { ...prev, savedContent: prev.content, saving: false } : prev));
+      setAiFilesRevision((v) => v + 1);
+    } catch {
+      setScriptFile((prev) => (prev ? { ...prev, saving: false } : prev));
+    }
+  }
 
   const [collections, setCollections] = useState<RestCollection[]>([]);
   const [requests, setRequests] = useState<RestRequest[]>([]);
@@ -970,6 +1054,16 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
           >
             <Layers size={15} />
           </button>
+          <button
+            type="button"
+            className="ui-button settings-secondary"
+            aria-pressed={aiOpen}
+            onClick={() => setAiOpen((v) => !v)}
+            title={aiOpen ? 'Collapse AI & Scripts sidebar' : 'Open AI & Scripts sidebar'}
+          >
+            {aiOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+            <span>AI</span>
+          </button>
           <a href="/" className="ui-button settings-secondary ssh-icon-btn" title="Home" aria-label="Home">
             <Home size={15} />
           </a>
@@ -1189,7 +1283,200 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
             />
           ))}
         </div>
+
+        {aiOpen && (
+          <>
+            <SidebarSplitter
+              axis="x"
+              className="rest-ai-splitter"
+              controls="rest-ai-sidebar"
+              label="Resize AI sidebar"
+              min={minRestAiWidth}
+              max={aiWidthLimit}
+              step={24}
+              scale={-1}
+              value={clamp(aiWidth, minRestAiWidth, aiWidthLimit)}
+              onChange={setAiWidth}
+            />
+            <aside
+              id="rest-ai-sidebar"
+              className="rest-ai-sidebar"
+              style={{ '--rest-ai-width': `${clamp(aiWidth, minRestAiWidth, aiWidthLimit)}px` } as CSSProperties}
+              aria-label="AI assistant and API scripts"
+            >
+              <header className="rest-ai-header">
+                <div className="rest-ai-tabs" role="tablist" aria-label="AI sidebar view">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={aiTab === 'chat'}
+                    className="ssh-conn-btn"
+                    data-active={aiTab === 'chat'}
+                    onClick={() => setAiTab('chat')}
+                  >
+                    <Bot size={13} />
+                    <span>Chat</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={aiTab === 'files'}
+                    className="ssh-conn-btn"
+                    data-active={aiTab === 'files'}
+                    onClick={() => setAiTab('files')}
+                  >
+                    <FileCode2 size={13} />
+                    <span>Scripts</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="ui-button settings-secondary ssh-icon-btn"
+                  aria-label="Close AI sidebar"
+                  title="Close AI sidebar"
+                  onClick={() => setAiOpen(false)}
+                >
+                  <X size={15} />
+                </button>
+              </header>
+
+              <div className="rest-ai-body">
+                {aiLoading ? (
+                  <p className="db-sidebar-empty">Loading AI workspace…</p>
+                ) : aiError ? (
+                  <div className="rest-empty-state">
+                    <p className="chat-error" role="alert">{aiError}</p>
+                    <button type="button" className="ui-button settings-secondary" onClick={() => void loadAiWorkspace()}>
+                      Retry
+                    </button>
+                  </div>
+                ) : aiProject ? (
+                  <>
+                    <div className="rest-ai-pane" hidden={aiTab !== 'chat'}>
+                      <AgyChatPanel
+                        key={aiProject.id}
+                        project={aiProject}
+                        requestConfirm={setConfirmAction}
+                        onOpenProjects={() => setAiTab('files')}
+                        codexProfiles={codexProfiles}
+                        canViewQuota={user.role === 'admin'}
+                        isAdmin={user.role === 'admin'}
+                        currentUserId={user.id}
+                        quotaUsage={aiQuotaUsage}
+                        onQuotaUsage={setAiQuotaUsage}
+                        initialSessionId={aiSessionId}
+                        onSessionChange={(id) => setAiSessionId(id ?? '')}
+                        historyOpen={aiHistoryOpen}
+                        historyTarget={aiHistoryTarget}
+                        onToggleHistory={() => setAiHistoryOpen((v) => !v)}
+                        onCloseHistory={() => setAiHistoryOpen(false)}
+                        onFilesChanged={() => setAiFilesRevision((v) => v + 1)}
+                        defaultModel={user.defaultModel ?? null}
+                        onOpenFile={(filePath) => {
+                          setAiTab('files');
+                          void openScriptFile(filePath);
+                        }}
+                      />
+                      {aiHistoryOpen && (
+                        <div
+                          id="conversation-history"
+                          className="rest-ai-history-drawer"
+                          aria-label="Conversation history"
+                          ref={setAiHistoryTarget}
+                        />
+                      )}
+                    </div>
+
+                    <div className="rest-ai-pane" hidden={aiTab !== 'files'}>
+                      <div className="rest-ai-path" title={aiProject.root_path}>
+                        Folder: <code>{aiProject.root_path}</code>
+                      </div>
+                      <ProjectSidebar
+                        activeProject={aiProject}
+                        onOpenFile={(filePath) => void openScriptFile(filePath)}
+                        activeFilePath={scriptFile?.path ?? null}
+                        refreshTrigger={aiFilesRevision}
+                        gitStatus={null}
+                        onFilesChanged={() => setAiFilesRevision((v) => v + 1)}
+                        requestConfirm={setConfirmAction}
+                      />
+                      {scriptFile && (
+                        <div className="rest-script-editor">
+                          <div className="rest-script-editor-bar">
+                            <strong title={scriptFile.path}>
+                              {scriptFile.path}
+                              {scriptFile.content !== scriptFile.savedContent ? ' *' : ''}
+                            </strong>
+                            <div className="rest-script-editor-actions">
+                              {activeTab && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="ui-button settings-secondary settings-compact-btn"
+                                    title="Apply to active request Pre-script"
+                                    onClick={() => updateTab(activeTab.tabId, { preScript: scriptFile.content })}
+                                  >
+                                    → Pre
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ui-button settings-secondary settings-compact-btn"
+                                    title="Apply to active request Post-script"
+                                    onClick={() => updateTab(activeTab.tabId, { postScript: scriptFile.content })}
+                                  >
+                                    → Post
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                className="ui-button settings-save settings-compact-btn"
+                                disabled={scriptFile.saving || scriptFile.content === scriptFile.savedContent}
+                                title="Save script file"
+                                onClick={() => void saveScriptFile()}
+                              >
+                                <Save size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="ui-button settings-secondary settings-compact-btn"
+                                title="Close script editor"
+                                onClick={() => setScriptFile(null)}
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          </div>
+                          <textarea
+                            className="rest-body-textarea"
+                            value={scriptFile.content}
+                            onChange={(e) =>
+                              setScriptFile((prev) => (prev ? { ...prev, content: e.target.value } : prev))
+                            }
+                            spellCheck={false}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </>
+                ) : null}
+              </div>
+            </aside>
+          </>
+        )}
       </main>
+
+      {confirmAction && (
+        <WorkspaceConfirm
+          action={confirmAction}
+          onCancel={() => setConfirmAction(null)}
+          onConfirm={() => {
+            const run = confirmAction.run;
+            setConfirmAction(null);
+            run();
+          }}
+        />
+      )}
 
       {saveModalTabId && (
         <div className="ssh-modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setSaveModalTabId(null); }}>

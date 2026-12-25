@@ -1,6 +1,11 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAuth } from '../auth/session.js';
+import { getDb } from '../db/index.js';
+import { getAllowedRoots } from '../projects/fs-safe.js';
 import {
   addRestHistory,
   bulkDeleteRest,
@@ -73,6 +78,44 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
   app.get('/api/rest/workspace', { preHandler: requireAuth }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     return listRestWorkspace(req.authUser!.id);
+  });
+
+  app.get('/api/rest/ai-workspace', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const root = getAllowedRoots().find((r) => r.exists);
+    if (!root) {
+      return reply.code(503).send({ error: 'No accessible workspace root configured for API scripts.' });
+    }
+    const scriptsDir = path.join(root.path, 'api-test-scripts');
+    fs.mkdirSync(scriptsDir, { recursive: true });
+    const readmePath = path.join(scriptsDir, 'README.md');
+    if (!fs.existsSync(readmePath)) {
+      fs.writeFileSync(
+        readmePath,
+        '# API Test Scripts\n\nDedicated folder for API Pre-request, Post-response, and test scripts created with AI in `/rest`.\n',
+        'utf8',
+      );
+    }
+    const db = getDb();
+    let project = db.prepare('SELECT * FROM projects WHERE root_path = ?').get(scriptsDir) as
+      | { id: string; name: string; root_path: string; description: string; default_model: string; last_opened_at: number | null; created_at: number }
+      | undefined;
+    const now = Date.now();
+    if (!project) {
+      const id = crypto.randomUUID();
+      db.prepare(
+        'INSERT INTO projects (id, name, root_path, description, default_model, last_opened_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      ).run(id, 'API Test Scripts', scriptsDir, 'Dedicated workspace for API test scripts', 'default', now, now);
+      project = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as typeof project;
+    }
+    if (project && req.authUser!.role !== 'admin') {
+      db.prepare('INSERT OR IGNORE INTO user_project_access (user_id, project_id, created_at) VALUES (?, ?, ?)').run(
+        req.authUser!.id,
+        project.id,
+        now,
+      );
+    }
+    return { project };
   });
 
   app.post('/api/rest/collections', { preHandler: requireAuth }, async (req, reply) => {
