@@ -297,9 +297,24 @@ export function RestPage({
   const [importing, setImporting] = useState(false);
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
-  const [editingEnvId, setEditingEnvId] = useState<string | null>(null);
-  const [envName, setEnvName] = useState("");
-  const [envVars, setEnvVars] = useState<KeyValueItem[]>([]);
+  const [quickEnvVars, setQuickEnvVars] = useState<KeyValueItem[]>([]);
+  const [quickEnvDirty, setQuickEnvDirty] = useState(false);
+  const [quickEnvSaving, setQuickEnvSaving] = useState(false);
+
+  const activeEnv = environments.find((e) => e.id === activeEnvId) ?? null;
+
+  useEffect(() => {
+    if (activeEnv) {
+      setQuickEnvVars(
+        activeEnv.variables.length > 0
+          ? activeEnv.variables.map((v) => ({ ...v }))
+          : [{ key: "", value: "", enabled: true }],
+      );
+    } else {
+      setQuickEnvVars([]);
+    }
+    setQuickEnvDirty(false);
+  }, [activeEnvId, environments]);
 
   const loadWorkspace = useCallback(async () => {
     const res = await api<{
@@ -942,46 +957,20 @@ export function RestPage({
     URL.revokeObjectURL(url);
   }
 
-  function openEnvPanel(env?: RestEnvironment) {
-    if (env) {
-      setEditingEnvId(env.id);
-      setEnvName(env.name);
-      setEnvVars(
-        env.variables.length > 0
-          ? env.variables
-          : [{ key: "", value: "", enabled: true }],
-      );
-    } else {
-      setEditingEnvId(null);
-      setEnvName("");
-      setEnvVars([
-        { key: "baseUrl", value: "https://api.example.com", enabled: true },
-      ]);
-    }
-    setAiTab("environments");
-    setAiOpen(true);
-  }
-
-  async function saveEnvironment() {
-    if (!envName.trim()) return;
-    const cleanVars = envVars.filter((v) => v.key.trim().length > 0);
-    if (editingEnvId) {
-      await api(`/api/rest/environments/${encodeURIComponent(editingEnvId)}`, {
+  async function saveQuickEnvVars() {
+    if (!activeEnv || quickEnvSaving) return;
+    setQuickEnvSaving(true);
+    try {
+      const cleanVars = quickEnvVars.filter((v) => v.key.trim().length > 0);
+      await api(`/api/rest/environments/${encodeURIComponent(activeEnv.id)}`, {
         method: "PUT",
-        body: JSON.stringify({ name: envName.trim(), variables: cleanVars }),
+        body: JSON.stringify({ name: activeEnv.name, variables: cleanVars }),
       });
-    } else {
-      const res = await api<{ environment: RestEnvironment }>(
-        "/api/rest/environments",
-        {
-          method: "POST",
-          body: JSON.stringify({ name: envName.trim(), variables: cleanVars }),
-        },
-      );
-      setActiveEnvId(res.environment.id);
-      setEditingEnvId(res.environment.id);
+      setQuickEnvDirty(false);
+      await loadWorkspace();
+    } finally {
+      setQuickEnvSaving(false);
     }
-    await loadWorkspace();
   }
 
   async function duplicateEnvironment(env: RestEnvironment) {
@@ -1026,24 +1015,6 @@ export function RestPage({
       }
       return next;
     });
-    if (editingEnvId === id) {
-      const next = environments.find((e) => e.id !== id);
-      if (next) {
-        setEditingEnvId(next.id);
-        setEnvName(next.name);
-        setEnvVars(
-          next.variables.length > 0
-            ? next.variables
-            : [{ key: "", value: "", enabled: true }],
-        );
-      } else {
-        setEditingEnvId(null);
-        setEnvName("");
-        setEnvVars([
-          { key: "baseUrl", value: "https://api.example.com", enabled: true },
-        ]);
-      }
-    }
     await loadWorkspace();
   }
 
@@ -1512,14 +1483,12 @@ export function RestPage({
               if (aiOpen && aiTab === "environments") {
                 setAiOpen(false);
               } else {
-                openEnvPanel(
-                  environments.find((e) => e.id === activeEnvId) ??
-                    environments[0],
-                );
+                setAiTab("environments");
+                setAiOpen(true);
               }
             }}
-            title="Manage environments ({{variables}})"
-            aria-label="Manage environments"
+            title="Active environment variables ({{variables}})"
+            aria-label="Active environment variables"
           >
             <Layers size={15} />
           </button>
@@ -2194,20 +2163,7 @@ export function RestPage({
                     aria-selected={aiTab === "environments"}
                     className="ssh-conn-btn"
                     data-active={aiTab === "environments"}
-                    onClick={() => {
-                      if (
-                        !editingEnvId &&
-                        !envName &&
-                        environments.length > 0
-                      ) {
-                        openEnvPanel(
-                          environments.find((e) => e.id === activeEnvId) ??
-                            environments[0],
-                        );
-                      } else {
-                        setAiTab("environments");
-                      }
-                    }}
+                    onClick={() => setAiTab("environments")}
                   >
                     <Layers size={13} />
                     <span>Environments</span>
@@ -2229,210 +2185,141 @@ export function RestPage({
                   className="rest-ai-pane rest-env-pane"
                   hidden={aiTab !== "environments"}
                 >
-                  <div className="rest-env-bar">
-                    <div className="rest-env-chips">
-                      {environments.map((env) => (
-                        <button
-                          key={env.id}
-                          type="button"
-                          className="rest-env-chip"
-                          data-active={editingEnvId === env.id}
-                          onClick={() => openEnvPanel(env)}
-                        >
-                          <span
-                            className="rest-env-dot"
-                            data-active={activeEnvId === env.id}
-                            aria-hidden="true"
-                          />
-                          <span>{env.name}</span>
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        className="ui-button settings-secondary settings-compact-btn"
-                        onClick={() => openEnvPanel()}
-                        title="New environment"
-                      >
-                        <Plus size={12} />
-                        <span>New</span>
-                      </button>
+                  {!activeEnv ? (
+                    <div className="rest-empty-state">
+                      <span className="rest-empty-icon">
+                        <Layers size={18} />
+                      </span>
+                      <strong>No active environment</strong>
+                      <small>
+                        Select an environment in the top bar or manage
+                        environments from the left sidebar.
+                      </small>
                     </div>
-                  </div>
-
-                  <div className="rest-env-editor">
-                    <div className="rest-env-name-row">
-                      <input
-                        type="text"
-                        value={envName}
-                        onChange={(e) => setEnvName(e.target.value)}
-                        placeholder="Environment name (e.g. Production)"
-                        aria-label="Environment name"
-                      />
-                      {editingEnvId && (
-                        <div className="rest-env-actions">
-                          <button
-                            type="button"
-                            className="ui-button settings-secondary settings-compact-btn"
-                            data-active={activeEnvId === editingEnvId}
-                            onClick={() =>
-                              setActiveEnvId(
-                                activeEnvId === editingEnvId
-                                  ? ""
-                                  : editingEnvId,
-                              )
-                            }
-                            title={
-                              activeEnvId === editingEnvId
-                                ? "Deactivate environment"
-                                : "Set as active environment"
-                            }
-                          >
-                            <Check size={12} />
-                            <span>
-                              {activeEnvId === editingEnvId ? "Active" : "Use"}
+                  ) : (
+                    <>
+                      <div className="rest-env-editor">
+                        <div className="rest-env-vars">
+                          <div className="rest-env-vars-head">
+                            <span className="rest-env-active-title">
+                              <span
+                                className="rest-env-dot"
+                                data-active="true"
+                                aria-hidden="true"
+                              />
+                              <strong title={activeEnv.name}>
+                                {activeEnv.name}
+                              </strong>
+                              <small>
+                                (
+                                {
+                                  quickEnvVars.filter((v) => v.key.trim())
+                                    .length
+                                }
+                                )
+                              </small>
                             </span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ui-button settings-secondary ssh-icon-btn"
-                            onClick={() => {
-                              const current = environments.find(
-                                (e) => e.id === editingEnvId,
-                              );
-                              if (current) void duplicateEnvironment(current);
-                            }}
-                            title="Duplicate environment"
-                            aria-label="Duplicate environment"
-                          >
-                            <Copy size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            className="ui-button settings-secondary ssh-icon-btn"
-                            onClick={() => {
-                              const current = environments.find(
-                                (e) => e.id === editingEnvId,
-                              );
-                              if (current) handleExportEnvironment(current);
-                            }}
-                            title="Export Postman JSON"
-                            aria-label="Export environment"
-                          >
-                            <Download size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            className="ui-button settings-danger ssh-icon-btn"
-                            onClick={() => void deleteEnvironment(editingEnvId)}
-                            title="Delete environment"
-                            aria-label="Delete environment"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="rest-env-vars">
-                      <div className="rest-env-vars-head">
-                        <span>
-                          Variables (
-                          {envVars.filter((v) => v.key.trim()).length})
-                        </span>
-                        <button
-                          type="button"
-                          className="ui-button settings-secondary settings-compact-btn"
-                          onClick={() =>
-                            setEnvVars((prev) => [
-                              ...prev,
-                              { key: "", value: "", enabled: true },
-                            ])
-                          }
-                          title="Add variable"
-                        >
-                          <Plus size={12} />
-                          <span>Add</span>
-                        </button>
-                      </div>
-                      <div className="rest-env-vars-list">
-                        {envVars.map((v, idx) => (
-                          <div key={idx} className="rest-env-var-row">
-                            <input
-                              type="checkbox"
-                              checked={v.enabled}
-                              aria-label={`Enable variable ${v.key || idx + 1}`}
-                              onChange={(e) =>
-                                setEnvVars((prev) =>
-                                  prev.map((it, i) =>
-                                    i === idx
-                                      ? { ...it, enabled: e.target.checked }
-                                      : it,
-                                  ),
-                                )
-                              }
-                            />
-                            <input
-                              type="text"
-                              value={v.key}
-                              placeholder="variableKey"
-                              onChange={(e) =>
-                                setEnvVars((prev) =>
-                                  prev.map((it, i) =>
-                                    i === idx
-                                      ? { ...it, key: e.target.value }
-                                      : it,
-                                  ),
-                                )
-                              }
-                            />
-                            <input
-                              type="text"
-                              value={v.value}
-                              placeholder="value"
-                              onChange={(e) =>
-                                setEnvVars((prev) =>
-                                  prev.map((it, i) =>
-                                    i === idx
-                                      ? { ...it, value: e.target.value }
-                                      : it,
-                                  ),
-                                )
-                              }
-                            />
                             <button
                               type="button"
-                              className="ssh-subtab-close"
-                              onClick={() =>
-                                setEnvVars((prev) =>
-                                  prev.filter((_, i) => i !== idx),
-                                )
-                              }
-                              title="Remove variable"
-                              aria-label="Remove variable"
+                              className="ui-button settings-secondary settings-compact-btn"
+                              onClick={() => {
+                                setQuickEnvVars((prev) => [
+                                  ...prev,
+                                  { key: "", value: "", enabled: true },
+                                ]);
+                                setQuickEnvDirty(true);
+                              }}
+                              title="Add variable"
                             >
-                              <Trash2 size={12} />
+                              <Plus size={12} />
+                              <span>Add</span>
                             </button>
                           </div>
-                        ))}
+                          <div className="rest-env-vars-list">
+                            {quickEnvVars.map((v, idx) => (
+                              <div key={idx} className="rest-env-var-row">
+                                <input
+                                  type="checkbox"
+                                  checked={v.enabled}
+                                  aria-label={`Enable variable ${v.key || idx + 1}`}
+                                  onChange={(e) => {
+                                    setQuickEnvVars((prev) =>
+                                      prev.map((it, i) =>
+                                        i === idx
+                                          ? { ...it, enabled: e.target.checked }
+                                          : it,
+                                      ),
+                                    );
+                                    setQuickEnvDirty(true);
+                                  }}
+                                />
+                                <input
+                                  type="text"
+                                  value={v.key}
+                                  placeholder="variableKey"
+                                  onChange={(e) => {
+                                    setQuickEnvVars((prev) =>
+                                      prev.map((it, i) =>
+                                        i === idx
+                                          ? { ...it, key: e.target.value }
+                                          : it,
+                                      ),
+                                    );
+                                    setQuickEnvDirty(true);
+                                  }}
+                                />
+                                <input
+                                  type="text"
+                                  value={v.value}
+                                  placeholder="value"
+                                  onChange={(e) => {
+                                    setQuickEnvVars((prev) =>
+                                      prev.map((it, i) =>
+                                        i === idx
+                                          ? { ...it, value: e.target.value }
+                                          : it,
+                                      ),
+                                    );
+                                    setQuickEnvDirty(true);
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="ssh-subtab-close"
+                                  onClick={() => {
+                                    setQuickEnvVars((prev) =>
+                                      prev.filter((_, i) => i !== idx),
+                                    );
+                                    setQuickEnvDirty(true);
+                                  }}
+                                  title="Remove variable"
+                                  aria-label="Remove variable"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
 
-                  <footer className="rest-env-footer">
-                    <small>
-                      Use <code>&#123;&#123;key&#125;&#125;</code> in URL,
-                      headers, body, or scripts.
-                    </small>
-                    <button
-                      type="button"
-                      className="ui-button settings-save settings-compact-btn"
-                      disabled={!envName.trim()}
-                      onClick={() => void saveEnvironment()}
-                    >
-                      <Save size={12} />
-                      <span>{editingEnvId ? "Save" : "Create"}</span>
-                    </button>
-                  </footer>
+                      <footer className="rest-env-footer">
+                        <small>
+                          Use <code>&#123;&#123;key&#125;&#125;</code> in
+                          requests.
+                        </small>
+                        <button
+                          type="button"
+                          className="ui-button settings-save settings-compact-btn"
+                          disabled={!quickEnvDirty || quickEnvSaving}
+                          onClick={() => void saveQuickEnvVars()}
+                        >
+                          <Save size={12} />
+                          <span>Save</span>
+                        </button>
+                      </footer>
+                    </>
+                  )}
                 </div>
 
                 {canChat &&
