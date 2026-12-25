@@ -86,6 +86,7 @@ for (const entry of raw.ALLOWED_ROOTS.split(',').map((value) => value.trim()).fi
 }
 
 const dbPath = path.isAbsolute(raw.DB_PATH) ? raw.DB_PATH : path.resolve(WORKSPACE_ROOT, raw.DB_PATH);
+const restScriptsDir = path.resolve(WORKSPACE_ROOT, 'api-test-scripts');
 const codexHome = path.join(path.dirname(dbPath), 'codex-profile');
 const codexProfileOwner = path.join(codexHome, '.agy-owner');
 if ((raw.CODEX_BIN && (!path.isAbsolute(raw.CODEX_BIN) || !raw.CODEX_OWNER)) || (!raw.CODEX_OWNER && fs.existsSync(codexHome))) {
@@ -114,6 +115,8 @@ export const config = {
   trustProxy: raw.TRUST_PROXY,
   cookieSecure: raw.COOKIE_SECURE,
   dbPath,
+  workspaceRoot: WORKSPACE_ROOT,
+  restScriptsDir,
   dbEncryptionKey: resolveHexKey(raw.DB_ENCRYPTION_KEY, 'DB_ENCRYPTION_KEY'),
   appMasterKey: resolveHexKey(raw.APP_MASTER_KEY, 'APP_MASTER_KEY'),
   allowedRoots: [...allowedRoots.values()],

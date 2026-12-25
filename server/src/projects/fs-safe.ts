@@ -53,17 +53,28 @@ function resolveRealOrParent(targetPath: string): string {
   }
 }
 
+function getRealRestScriptsDir(): string | null {
+  try {
+    const real = fs.realpathSync(config.restScriptsDir);
+    return path.relative(config.restScriptsDir, real) === '' && fs.statSync(real).isDirectory() ? real : null;
+  } catch {
+    return null;
+  }
+}
+
 export function assertPathInAllowedRoots(targetPath: string): string {
   if (!path.isAbsolute(targetPath) || targetPath.includes('\0')) {
     throw new PathAccessError('Invalid absolute path', 400);
   }
   const candidate = path.resolve(targetPath);
   const roots = getAllowedRoots().filter((r) => r.exists);
-  if (!roots.some((r) => isWithinBase(candidate, r.path))) {
+  const restDir = getRealRestScriptsDir();
+  const allowedDirs = [...roots.map((r) => r.path), ...(restDir ? [restDir] : [])];
+  if (!allowedDirs.some((dir) => isWithinBase(candidate, dir))) {
     throw new PathAccessError('Access denied: path is outside allowed directory partitions');
   }
   const resolved = resolveRealOrParent(targetPath);
-  const allowed = roots.some((r) => isWithinBase(resolved, r.path));
+  const allowed = allowedDirs.some((dir) => isWithinBase(resolved, dir));
   if (!allowed) {
     throw new PathAccessError('Access denied: path is outside allowed directory partitions', 403);
   }
@@ -86,7 +97,9 @@ export function assertPathInProject(projectRoot: string, relOrAbsPath: string): 
   }
   // Also re-verify against allowed roots
   const roots = getAllowedRoots().filter((r) => r.exists);
-  if (!roots.some((r) => isWithinBase(resolved, r.path))) {
+  const restDir = getRealRestScriptsDir();
+  const allowedDirs = [...roots.map((r) => r.path), ...(restDir ? [restDir] : [])];
+  if (!allowedDirs.some((dir) => isWithinBase(resolved, dir))) {
     throw new PathAccessError('Access denied: path is outside allowed directory partitions', 403);
   }
   return resolved;

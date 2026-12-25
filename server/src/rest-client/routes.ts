@@ -4,9 +4,9 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireRestAccess } from '../auth/session.js';
+import { config } from '../config.js';
 import { getDb } from '../db/index.js';
-import { getAllowedRoots } from '../projects/fs-safe.js';
-import { buildRestAiPolicyPrompt, REST_SCRIPTS_DIR_NAME } from './ai-policy.js';
+import { buildRestAiPolicyPrompt } from './ai-policy.js';
 import {
   addRestHistory,
   bulkDeleteRest,
@@ -86,11 +86,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     if (!req.authUser?.permissions.chat) {
       return reply.code(403).send({ error: 'Access denied: CHAT permission is required for AI assistant' });
     }
-    const root = getAllowedRoots().find((r) => r.exists);
-    if (!root) {
-      return reply.code(503).send({ error: 'No accessible workspace root configured for API scripts.' });
-    }
-    const scriptsDir = path.join(root.path, REST_SCRIPTS_DIR_NAME);
+    const scriptsDir = config.restScriptsDir;
     fs.mkdirSync(scriptsDir, { recursive: true });
     const readmePath = path.join(scriptsDir, 'README.md');
     if (!fs.existsSync(readmePath)) {
@@ -105,16 +101,23 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
       fs.writeFileSync(agentsMdPath, `${buildRestAiPolicyPrompt(scriptsDir)}\n`, 'utf8');
     }
     const db = getDb();
-    let project = db.prepare('SELECT * FROM projects WHERE root_path = ?').get(scriptsDir) as
-      | { id: string; name: string; root_path: string; description: string; default_model: string; last_opened_at: number | null; created_at: number }
-      | undefined;
+    type ProjectRow = { id: string; name: string; root_path: string; description: string; default_model: string; last_opened_at: number | null; created_at: number };
+    let project = db.prepare('SELECT * FROM projects WHERE root_path = ?').get(scriptsDir) as ProjectRow | undefined;
     const now = Date.now();
     if (!project) {
-      const id = crypto.randomUUID();
-      db.prepare(
-        'INSERT INTO projects (id, name, root_path, description, default_model, last_opened_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      ).run(id, 'API Test Scripts', scriptsDir, 'Dedicated workspace for API test scripts', 'default', now, now);
-      project = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as typeof project;
+      const legacy = db
+        .prepare("SELECT * FROM projects WHERE name = 'API Test Scripts' AND description = 'Dedicated workspace for API test scripts'")
+        .get() as ProjectRow | undefined;
+      if (legacy) {
+        db.prepare('UPDATE projects SET root_path = ? WHERE id = ?').run(scriptsDir, legacy.id);
+        project = db.prepare('SELECT * FROM projects WHERE id = ?').get(legacy.id) as ProjectRow | undefined;
+      } else {
+        const id = crypto.randomUUID();
+        db.prepare(
+          'INSERT INTO projects (id, name, root_path, description, default_model, last_opened_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ).run(id, 'API Test Scripts', scriptsDir, 'Dedicated workspace for API test scripts', 'default', now, now);
+        project = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as ProjectRow | undefined;
+      }
     }
     if (project && req.authUser!.role !== 'admin') {
       db.prepare('INSERT OR IGNORE INTO user_project_access (user_id, project_id, created_at) VALUES (?, ?, ?)').run(

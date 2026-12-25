@@ -1,10 +1,12 @@
 import path from 'node:path';
+import { config } from '../config.js';
 import { getAllowedRoots } from '../projects/fs-safe.js';
 
 export const REST_SCRIPTS_DIR_NAME = 'api-test-scripts';
 
 export function isRestScriptsWorkspace(projectRoot: string): boolean {
   const resolved = path.resolve(projectRoot);
+  if (resolved === path.resolve(config.restScriptsDir)) return true;
   return getAllowedRoots().some((r) => resolved === path.resolve(r.path, REST_SCRIPTS_DIR_NAME));
 }
 
