@@ -2006,124 +2006,187 @@ export function RestPage({
         />
 
         <div className="rest-main">
-          {isHomeActive && (
-            <section className="rest-home" aria-label="API Client Home">
-              <div className="rest-home-card">
-                <header className="rest-home-head">
-                  <h1>API Client</h1>
-                  <p>
-                    {collections.length} collections · {requests.length}{" "}
-                    requests · {environments.length} environments
-                  </p>
-                </header>
-
-                <div className="rest-home-url-bar">
-                  <span className="settings-select-wrap rest-method-wrap">
-                    <select
-                      className="settings-select rest-method-select"
-                      data-method={homeMethod}
-                      value={homeMethod}
-                      aria-label="HTTP method"
-                      onChange={(e) =>
-                        setHomeMethod(
-                          e.target.value as RestOpenTab["method"],
-                        )
-                      }
-                    >
-                      {(
-                        [
-                          "GET",
-                          "POST",
-                          "PUT",
-                          "PATCH",
-                          "DELETE",
-                          "HEAD",
-                          "OPTIONS",
-                        ] as const
-                      ).map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      size={14}
-                      className="settings-select-icon"
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <input
-                    type="text"
-                    className="rest-home-url-input"
-                    value=""
-                    placeholder="Enter request URL to start (e.g. https://api.example.com/users)…"
-                    aria-label="Quick request URL"
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        promoteHomeToRequest(e.target.value, homeMethod);
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="ui-button work-primary rest-home-new-btn"
-                    onClick={openNewTab}
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                    <span>New Request</span>
-                  </button>
-                </div>
-
-                <div className="rest-home-actions">
-                  <button
-                    type="button"
-                    className="ui-button settings-secondary settings-compact-btn"
-                    onClick={() => {
-                      setImportError("");
-                      setImportJson("");
-                      setImportOpen(true);
-                    }}
-                  >
-                    <Upload size={13} aria-hidden="true" />
-                    <span>Import Postman JSON</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="ui-button settings-secondary settings-compact-btn"
-                    onClick={() => openEnvTab()}
-                  >
-                    <Layers size={13} aria-hidden="true" />
-                    <span>New Environment</span>
-                  </button>
-                </div>
-
-                {history.length > 0 && (
-                  <div className="rest-home-recent">
-                    <h2>Recent requests</h2>
-                    <div className="rest-home-recent-list">
-                      {history.slice(0, 6).map((h) => (
-                        <button
-                          key={h.id}
-                          type="button"
-                          className="rest-home-recent-item"
-                          onClick={() => openHistoryItem(h)}
-                        >
-                          <span
-                            className="rest-method-pill"
-                            data-method={h.method}
-                          >
-                            {h.method}
-                          </span>
-                          <span className="rest-home-recent-url">{h.url}</span>
-                          {h.status != null && <small>{h.status}</small>}
-                        </button>
-                      ))}
+          {isHomeActive && (() => {
+            const seenRecent = new Set<string>();
+            const recentUnique = history.filter((h) => {
+              const key = `${h.method} ${h.url}`;
+              if (seenRecent.has(key)) return false;
+              seenRecent.add(key);
+              return true;
+            }).slice(0, 8);
+            return (
+              <section className="rest-home" aria-label="API Client Home">
+                <div className="rest-home-card">
+                  <header className="rest-home-head">
+                    <h1>API Workspace</h1>
+                    <div className="rest-home-stats">
+                      <span className="rest-home-stat">
+                        <Folder size={12} aria-hidden="true" />
+                        <strong>{collections.length}</strong> Collections
+                      </span>
+                      <span className="rest-home-stat">
+                        <FileCode2 size={12} aria-hidden="true" />
+                        <strong>{requests.length}</strong> Requests
+                      </span>
+                      <span className="rest-home-stat">
+                        <Layers size={12} aria-hidden="true" />
+                        <strong>{environments.length}</strong> Envs
+                      </span>
                     </div>
+                  </header>
+
+                  <div className="rest-home-url-bar">
+                    <span
+                      className="settings-select-wrap rest-home-method"
+                      data-method={homeMethod}
+                    >
+                      <select
+                        className="settings-select"
+                        value={homeMethod}
+                        aria-label="HTTP method"
+                        onChange={(e) =>
+                          setHomeMethod(
+                            e.target.value as RestOpenTab["method"],
+                          )
+                        }
+                      >
+                        {(
+                          [
+                            "GET",
+                            "POST",
+                            "PUT",
+                            "PATCH",
+                            "DELETE",
+                            "HEAD",
+                            "OPTIONS",
+                          ] as const
+                        ).map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        size={14}
+                        className="settings-select-icon"
+                        aria-hidden="true"
+                      />
+                    </span>
+                    <input
+                      type="text"
+                      className="rest-home-url-input"
+                      value=""
+                      placeholder="Enter URL to start a new request (e.g. https://api.example.com/users)…"
+                      aria-label="Quick request URL"
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          promoteHomeToRequest(e.target.value, homeMethod);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="ui-button work-primary rest-home-new-btn"
+                      onClick={openNewTab}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      <span>New</span>
+                    </button>
                   </div>
-                )}
-              </div>
-            </section>
-          )}
+
+                  <div className="rest-home-quick-grid">
+                    <button
+                      type="button"
+                      className="rest-home-action-card"
+                      onClick={openNewTab}
+                    >
+                      <span className="rest-home-action-icon" aria-hidden="true">
+                        <Plus size={15} />
+                      </span>
+                      <span className="rest-home-action-text">
+                        <strong>New Request</strong>
+                        <small>Start a blank HTTP request tab</small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="rest-home-action-card"
+                      onClick={() => {
+                        setImportError("");
+                        setImportJson("");
+                        setImportOpen(true);
+                      }}
+                    >
+                      <span className="rest-home-action-icon" aria-hidden="true">
+                        <Upload size={15} />
+                      </span>
+                      <span className="rest-home-action-text">
+                        <strong>Import Postman</strong>
+                        <small>Collection v2.0 / v2.1 &amp; Env JSON</small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="rest-home-action-card"
+                      onClick={() => openEnvTab()}
+                    >
+                      <span className="rest-home-action-icon" aria-hidden="true">
+                        <Layers size={15} />
+                      </span>
+                      <span className="rest-home-action-text">
+                        <strong>New Environment</strong>
+                        <small>Manage {"{{variables}}"} per stage</small>
+                      </span>
+                    </button>
+                  </div>
+
+                  {recentUnique.length > 0 && (
+                    <div className="rest-home-recent">
+                      <h2>Recent Requests</h2>
+                      <div className="rest-home-recent-card">
+                        {recentUnique.map((h) => {
+                          const tone =
+                            h.status == null
+                              ? undefined
+                              : h.status >= 200 && h.status < 300
+                                ? "success"
+                                : h.status >= 500
+                                  ? "danger"
+                                  : "warning";
+                          return (
+                            <button
+                              key={h.id}
+                              type="button"
+                              className="rest-home-recent-item"
+                              onClick={() => openHistoryItem(h)}
+                            >
+                              <span
+                                className="rest-method-pill"
+                                data-method={h.method}
+                              >
+                                {h.method}
+                              </span>
+                              <span className="rest-home-recent-url">
+                                {h.url}
+                              </span>
+                              {h.status != null && (
+                                <span
+                                  className="rest-status-pill"
+                                  data-tone={tone}
+                                >
+                                  {h.status}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            );
+          })()}
           {tabs.map((tab) => (
             <RestRequestEditor
               key={tab.tabId}
