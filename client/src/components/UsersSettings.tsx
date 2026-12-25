@@ -519,10 +519,9 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                           {u.role === 'admin' ? 'Admin' : 'Scoped user'}
                         </span>
                         {u.isActive && <>
-                          <span className="settings-status" title={agyProfiles.find(p => p.id === u.agyProfileId)?.name ?? 'Workspace default'}>AGY</span>
                           {((u.role === 'admin' && u.username === codexOwner) || codexUserIds.includes(u.id)) && <span className="settings-status">Codex</span>}
                           <span className="settings-status">Local</span>
-                          {(u.role === 'admin' || u.permissions?.chat !== false) && <span className="settings-status">CHAT</span>}
+                          {(u.role === 'admin' || u.permissions?.chat !== false) && <span className="settings-status" title={agyProfiles.find(p => p.id === u.agyProfileId)?.name ?? 'Workspace default'}>CHAT</span>}
                           {(u.role === 'admin' || u.permissions?.rest) && <span className="settings-status">REST</span>}
                           {(u.role === 'admin' || u.permissions?.chatRest) && <span className="settings-status">CHAT_REST</span>}
                           {(u.role === 'admin' || u.permissions?.db) && <span className="settings-status">DB</span>}
