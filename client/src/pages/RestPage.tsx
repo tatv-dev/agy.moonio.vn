@@ -2355,7 +2355,7 @@ export function RestPage({
                           requestConfirm={setConfirmAction}
                           onOpenProjects={() => setAiTab("files")}
                           welcomeTitle="API Test Script Assistant"
-                          welcomeSubtitle="Create and run standalone automated HTTP/REST API test scripts (Node.js, Python, curl) inside api-test-scripts."
+                          welcomeSubtitle="Create and run standalone automated HTTP/REST API test scripts (Node.js, Python, curl) inside rest-scripts."
                           welcomeSuggestions={[
                             "Write a Node.js script to test login and authenticated CRUD endpoints",
                             "Create an API regression test suite with status & JSON schema assertions",
@@ -2393,11 +2393,8 @@ export function RestPage({
                       </div>
 
                       <div className="rest-ai-pane" hidden={aiTab !== "files"}>
-                        <div
-                          className="rest-ai-path"
-                          title={aiProject.root_path}
-                        >
-                          Folder: <code>{aiProject.root_path}</code>
+                        <div className="rest-ai-path">
+                          Folder: <code>rest-scripts/</code>
                         </div>
                         <ProjectSidebar
                           activeProject={aiProject}

@@ -21,4 +21,4 @@ server/data/
 .gitconfig
 .local/
 .npm/
-api-test-scripts/
+rest-scripts/

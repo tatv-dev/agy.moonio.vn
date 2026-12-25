@@ -93,7 +93,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
       if (!fs.existsSync(readmePath)) {
         fs.writeFileSync(
           readmePath,
-          '# API Test Scripts\n\nDedicated folder for standalone automated HTTP/REST API test scripts created and executed with AI in `/rest`.\n',
+          '# REST Scripts\n\nDedicated folder for standalone automated HTTP/REST API test scripts created and executed with AI in `/rest`.\n',
           'utf8',
         );
       }
@@ -107,16 +107,16 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
       const now = Date.now();
       if (!project) {
         const legacy = db
-          .prepare("SELECT * FROM projects WHERE name = 'API Test Scripts' AND description = 'Dedicated workspace for API test scripts'")
+          .prepare("SELECT * FROM projects WHERE name IN ('API Test Scripts', 'REST Scripts') AND description = 'Dedicated workspace for API test scripts'")
           .get() as ProjectRow | undefined;
         if (legacy) {
-          db.prepare('UPDATE projects SET root_path = ? WHERE id = ?').run(scriptsDir, legacy.id);
+          db.prepare('UPDATE projects SET name = ?, root_path = ? WHERE id = ?').run('REST Scripts', scriptsDir, legacy.id);
           project = db.prepare('SELECT * FROM projects WHERE id = ?').get(legacy.id) as ProjectRow | undefined;
         } else {
           const id = crypto.randomUUID();
           db.prepare(
             'INSERT INTO projects (id, name, root_path, description, default_model, last_opened_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          ).run(id, 'API Test Scripts', scriptsDir, 'Dedicated workspace for API test scripts', 'default', now, now);
+          ).run(id, 'REST Scripts', scriptsDir, 'Dedicated workspace for API test scripts', 'default', now, now);
           project = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as ProjectRow | undefined;
         }
       }
