@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
-  Check, ChevronDown, Eye, EyeOff, Globe, Pencil, Plus, Power, RefreshCw, Terminal, Trash2, Zap,
+  Check, ChevronDown, ChevronRight, Eye, EyeOff, Globe, Pencil, Plus, Power, RefreshCw, Terminal, Trash2, Zap,
 } from 'lucide-react';
 import { api } from '../lib/api';
 
@@ -126,6 +126,7 @@ export function ExternalProvidersSettings() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const [expanded, setExpanded] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [preset, setPreset] = useState('openrouter');
@@ -174,6 +175,7 @@ export function ExternalProvidersSettings() {
     setCurlText('');
     setError('');
     setNotice('');
+    setExpanded(true);
     setFormOpen(true);
   }
 
@@ -191,6 +193,7 @@ export function ExternalProvidersSettings() {
     setCurlText('');
     setError('');
     setNotice('');
+    setExpanded(true);
     setFormOpen(true);
   }
 
@@ -366,267 +369,321 @@ export function ExternalProvidersSettings() {
   }
 
   const selectedSet = new Set(parseModelsList());
+  const enabledCount = providers.filter((p) => p.enabled).length;
 
   return (
-    <section className="settings-card" aria-labelledby="external-providers-heading">
-      <div className="settings-card-toolbar">
-        <header className="settings-card-heading">
-          <Globe size={17} />
+    <section className="settings-card external-card" aria-labelledby="external-providers-heading">
+      <div className="settings-card-toolbar external-card-header">
+        <button
+          type="button"
+          className="external-card-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <Globe size={17} aria-hidden="true" />
           <h3 id="external-providers-heading">External coding providers</h3>
-        </header>
-        {!formOpen && (
+          <span
+            className="settings-status"
+            data-tone={enabledCount > 0 ? 'positive' : undefined}
+          >
+            {loading && !providers.length
+              ? '…'
+              : providers.length > 0
+                ? `${enabledCount}/${providers.length}`
+                : '0'}
+          </span>
+        </button>
+        <div className="external-card-controls">
+          {!formOpen && (
+            <button
+              type="button"
+              className="ui-button settings-secondary settings-compact-btn"
+              aria-label="Add external provider"
+              title="Add external provider"
+              onClick={openCreate}
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span>Add</span>
+            </button>
+          )}
           <button
             type="button"
-            className="ui-button settings-secondary settings-icon-btn"
-            aria-label="Add external provider"
-            title="Add external provider"
-            onClick={openCreate}
+            className="ui-button settings-secondary settings-compact-btn external-expand-btn"
+            aria-expanded={expanded}
+            aria-label={expanded ? 'Collapse external providers' : 'Expand external providers'}
+            title={expanded ? 'Collapse' : 'Expand'}
+            onClick={() => setExpanded((v) => !v)}
           >
-            <Plus size={16} aria-hidden="true" />
+            {expanded ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
           </button>
-        )}
+        </div>
       </div>
-      <p>
-        Connect OpenRouter, Anthropic, OpenAI, FlyRouter, DeepSeek, Ollama, or any custom endpoint with encrypted API key storage and built-in coding tools.
-      </p>
 
-      {error && <p className="chat-error" role="alert">{error}</p>}
-      {notice && <p className="settings-status" data-tone="positive" role="status">{notice}</p>}
+      {expanded && (
+        <div className="external-card-body">
+          {error && <p className="chat-error" role="alert">{error}</p>}
+          {notice && <p className="settings-status" data-tone="positive" role="status">{notice}</p>}
 
-      {formOpen && (
-        <form className="settings-form settings-password-form" onSubmit={save}>
-          <div className="settings-actions">
-            <button
-              type="button"
-              className="ui-button settings-secondary"
-              onClick={() => setCurlOpen((v) => !v)}
-            >
-              <Terminal size={14} aria-hidden="true" />
-              {curlOpen ? 'Hide cURL import' : 'Import cURL'}
-            </button>
-          </div>
-
-          {curlOpen && (
-            <div className="external-curl-box">
-              <textarea
-                rows={4}
-                placeholder={'curl https://api.example.com/v1/chat/completions -H "Authorization: Bearer sk-..." -d \'{"model":"..."}\''}
-                value={curlText}
-                onChange={(e) => setCurlText(e.target.value)}
-              />
-              <div className="settings-actions">
-                <button type="button" className="ui-button settings-secondary" onClick={applyCurl}>
-                  Parse &amp; Fill
+          {formOpen && (
+            <form className="settings-form external-form" onSubmit={save}>
+              <div className="external-form-head">
+                <strong>{editingId ? 'Edit provider' : 'New provider'}</strong>
+                <button
+                  type="button"
+                  className="ui-button settings-secondary settings-compact-btn"
+                  onClick={() => setCurlOpen((v) => !v)}
+                >
+                  <Terminal size={13} aria-hidden="true" />
+                  {curlOpen ? 'Hide cURL' : 'Import cURL'}
                 </button>
               </div>
-            </div>
-          )}
 
-          <label>
-            Preset
-            <span className="settings-select-wrap">
-              <select
-                className="settings-select"
-                disabled={busy}
-                value={preset}
-                onChange={(e) => applyPreset(e.target.value)}
-              >
-                {presets.map((p) => (
-                  <option key={p.id} value={p.id}>{p.label}</option>
-                ))}
-              </select>
-              <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
-            </span>
-          </label>
-
-          <label>
-            Name
-            <input
-              type="text"
-              required
-              maxLength={60}
-              disabled={busy}
-              placeholder="My Provider"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-
-          <label>
-            API Format
-            <span className="settings-select-wrap">
-              <select
-                className="settings-select"
-                disabled={busy}
-                value={apiFormat}
-                onChange={(e) => setApiFormat(e.target.value as ApiFormat)}
-              >
-                <option value="openai-compatible">OpenAI-compatible (/chat/completions)</option>
-                <option value="anthropic-messages">Anthropic Messages (/messages)</option>
-              </select>
-              <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
-            </span>
-          </label>
-
-          <label>
-            Base URL
-            <input
-              type="url"
-              required
-              maxLength={512}
-              disabled={busy}
-              placeholder="https://openrouter.ai/api/v1"
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-            />
-          </label>
-
-          <label>
-            API Key {editingId && '(leave blank to keep existing)'}
-            <div className="password-input-wrap">
-              <input
-                type={showKey ? 'text' : 'password'}
-                maxLength={1024}
-                disabled={busy}
-                placeholder={editingId ? '•••••••• (unchanged)' : 'sk-...'}
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-              />
-              <button
-                type="button"
-                className="password-toggle-btn"
-                aria-label={showKey ? 'Hide API key' : 'Show API key'}
-                onClick={() => setShowKey((v) => !v)}
-              >
-                {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
-              </button>
-            </div>
-          </label>
-
-          <label>
-            Model IDs (comma-separated)
-            <input
-              type="text"
-              required
-              disabled={busy}
-              placeholder="anthropic/claude-sonnet-4, deepseek/deepseek-chat"
-              value={modelsText}
-              onChange={(e) => setModelsText(e.target.value)}
-            />
-          </label>
-
-          <div className="settings-actions">
-            <button
-              type="button"
-              className="ui-button settings-secondary"
-              disabled={busy || fetchingModels || !baseUrl.trim()}
-              onClick={() => void handleFetchModels()}
-            >
-              <RefreshCw size={14} className={fetchingModels ? 'ssh-spin' : undefined} aria-hidden="true" />
-              {fetchingModels ? 'Fetching…' : 'Fetch models'}
-            </button>
-            <button
-              type="button"
-              className="ui-button settings-secondary"
-              disabled={busy || testing || !baseUrl.trim()}
-              onClick={() => void handleTest()}
-            >
-              <Zap size={14} aria-hidden="true" />
-              {testing ? 'Testing…' : 'Test'}
-            </button>
-          </div>
-
-          {discoveredModels.length > 0 && (
-            <div className="external-provider-models" role="group" aria-label="Discovered models">
-              {discoveredModels.slice(0, 40).map((id) => {
-                const active = selectedSet.has(id);
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    className="ui-button external-model-chip"
-                    aria-pressed={active}
-                    onClick={() => toggleDiscoveredModel(id)}
-                  >
-                    {active && <Check size={12} aria-hidden="true" />}
-                    <span>{id}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="settings-actions">
-            <button type="submit" className="ui-button settings-save" disabled={busy}>
-              <Check size={16} aria-hidden="true" />
-              {busy ? 'Saving…' : editingId ? 'Update provider' : 'Add provider'}
-            </button>
-            <button
-              type="button"
-              className="ui-button settings-secondary"
-              disabled={busy}
-              onClick={() => { setFormOpen(false); setEditingId(null); }}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
-      {loading && !providers.length ? (
-        <p role="status">Loading providers…</p>
-      ) : providers.length === 0 ? (
-        <p>No external providers configured yet.</p>
-      ) : (
-        <ul className="skills-list">
-          {providers.map((item) => (
-            <li className="skills-item" key={item.id}>
-              <div className="skills-item-info">
-                <div className="skills-item-title">
-                  <strong>{item.name}</strong>
-                  <span className="settings-status" data-tone={item.enabled ? 'positive' : 'warning'}>
-                    {item.enabled ? 'Enabled' : 'Disabled'}
-                  </span>
-                  <span className="settings-status">{item.models.length} model{item.models.length === 1 ? '' : 's'}</span>
+              {curlOpen && (
+                <div className="external-curl-box">
+                  <textarea
+                    rows={4}
+                    placeholder={'curl https://api.example.com/v1/chat/completions -H "Authorization: Bearer sk-..." -d \'{"model":"..."}\''}
+                    value={curlText}
+                    onChange={(e) => setCurlText(e.target.value)}
+                  />
+                  <div className="settings-actions">
+                    <button type="button" className="ui-button settings-secondary settings-compact-btn" onClick={applyCurl}>
+                      Parse &amp; Fill
+                    </button>
+                  </div>
                 </div>
-                <small title={item.baseUrl}>{item.apiFormat} · {item.baseUrl}{item.hasApiKey ? ` · ${item.maskedKey}` : ''}</small>
-                <small>{item.models.join(', ')}</small>
+              )}
+
+              <div className="external-form-grid">
+                <label>
+                  Preset
+                  <span className="settings-select-wrap">
+                    <select
+                      className="settings-select"
+                      disabled={busy}
+                      value={preset}
+                      onChange={(e) => applyPreset(e.target.value)}
+                    >
+                      {presets.map((p) => (
+                        <option key={p.id} value={p.id}>{p.label}</option>
+                      ))}
+                    </select>
+                    <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+                  </span>
+                </label>
+
+                <label>
+                  Name
+                  <input
+                    type="text"
+                    required
+                    maxLength={60}
+                    disabled={busy}
+                    placeholder="My Provider"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+
+                <label>
+                  API Format
+                  <span className="settings-select-wrap">
+                    <select
+                      className="settings-select"
+                      disabled={busy}
+                      value={apiFormat}
+                      onChange={(e) => setApiFormat(e.target.value as ApiFormat)}
+                    >
+                      <option value="openai-compatible">OpenAI-compatible (/chat/completions)</option>
+                      <option value="anthropic-messages">Anthropic Messages (/messages)</option>
+                    </select>
+                    <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
+                  </span>
+                </label>
+
+                <label>
+                  Base URL
+                  <input
+                    type="url"
+                    required
+                    maxLength={512}
+                    disabled={busy}
+                    placeholder="https://openrouter.ai/api/v1"
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                  />
+                </label>
               </div>
-              <div className="skills-item-actions">
+
+              <label>
+                API Key {editingId && '(leave blank to keep existing)'}
+                <div className="password-input-wrap">
+                  <input
+                    type={showKey ? 'text' : 'password'}
+                    maxLength={1024}
+                    disabled={busy}
+                    placeholder={editingId ? '•••••••• (unchanged)' : 'sk-...'}
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle-btn"
+                    aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                    onClick={() => setShowKey((v) => !v)}
+                  >
+                    {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+              </label>
+
+              <label>
+                Model IDs (comma-separated)
+                <input
+                  type="text"
+                  required
+                  disabled={busy}
+                  placeholder="anthropic/claude-sonnet-4, deepseek/deepseek-chat"
+                  value={modelsText}
+                  onChange={(e) => setModelsText(e.target.value)}
+                />
+              </label>
+
+              <div className="settings-actions">
                 <button
                   type="button"
-                  className="ui-button"
-                  aria-label={item.enabled ? `Disable ${item.name}` : `Enable ${item.name}`}
-                  title={item.enabled ? 'Disable' : 'Enable'}
-                  disabled={busy}
-                  onClick={() => void toggleEnabled(item)}
+                  className="ui-button settings-secondary settings-compact-btn"
+                  disabled={busy || fetchingModels || !baseUrl.trim()}
+                  onClick={() => void handleFetchModels()}
                 >
-                  <Power size={13} />
+                  <RefreshCw size={13} className={fetchingModels ? 'ssh-spin' : undefined} aria-hidden="true" />
+                  {fetchingModels ? 'Fetching…' : 'Fetch models'}
                 </button>
                 <button
                   type="button"
-                  className="ui-button"
-                  aria-label={`Edit ${item.name}`}
-                  title="Edit"
-                  disabled={busy}
-                  onClick={() => openEdit(item)}
+                  className="ui-button settings-secondary settings-compact-btn"
+                  disabled={busy || testing || !baseUrl.trim()}
+                  onClick={() => void handleTest()}
                 >
-                  <Pencil size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="ui-button settings-danger"
-                  aria-label={`Delete ${item.name}`}
-                  title="Delete"
-                  disabled={busy}
-                  onClick={() => void remove(item)}
-                >
-                  <Trash2 size={13} />
+                  <Zap size={13} aria-hidden="true" />
+                  {testing ? 'Testing…' : 'Test'}
                 </button>
               </div>
-            </li>
-          ))}
-        </ul>
+
+              {discoveredModels.length > 0 && (
+                <div className="external-provider-models" role="group" aria-label="Discovered models">
+                  {discoveredModels.slice(0, 40).map((id) => {
+                    const active = selectedSet.has(id);
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className="ui-button external-model-chip"
+                        aria-pressed={active}
+                        onClick={() => toggleDiscoveredModel(id)}
+                      >
+                        {active && <Check size={12} aria-hidden="true" />}
+                        <span>{id}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="external-form-footer">
+                <button type="submit" className="ui-button settings-save" disabled={busy}>
+                  <Check size={16} aria-hidden="true" />
+                  {busy ? 'Saving…' : editingId ? 'Update provider' : 'Add provider'}
+                </button>
+                <button
+                  type="button"
+                  className="ui-button settings-secondary"
+                  disabled={busy}
+                  onClick={() => { setFormOpen(false); setEditingId(null); }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {loading && !providers.length ? (
+            <p className="external-empty" role="status">Loading providers…</p>
+          ) : providers.length === 0 ? (
+            <p className="external-empty">No external providers configured yet.</p>
+          ) : (
+            <ul className="external-provider-list">
+              {providers.map((item) => (
+                <li
+                  className="external-provider-card"
+                  data-enabled={item.enabled ? 'true' : 'false'}
+                  key={item.id}
+                >
+                  <div className="external-provider-head">
+                    <div className="external-provider-title">
+                      <span
+                        className="external-status-dot"
+                        data-enabled={item.enabled ? 'true' : 'false'}
+                        aria-hidden="true"
+                      />
+                      <strong>{item.name}</strong>
+                      <span className="external-format-badge" title={item.apiFormat}>
+                        {item.apiFormat === 'anthropic-messages' ? 'Anthropic' : 'OpenAI'}
+                      </span>
+                    </div>
+                    <div className="external-provider-actions">
+                      <button
+                        type="button"
+                        className="ui-button settings-compact-btn"
+                        data-active={item.enabled ? 'true' : 'false'}
+                        aria-label={item.enabled ? `Disable ${item.name}` : `Enable ${item.name}`}
+                        title={item.enabled ? 'Disable' : 'Enable'}
+                        disabled={busy}
+                        onClick={() => void toggleEnabled(item)}
+                      >
+                        <Power size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="ui-button settings-compact-btn"
+                        aria-label={`Edit ${item.name}`}
+                        title="Edit"
+                        disabled={busy}
+                        onClick={() => openEdit(item)}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="ui-button settings-compact-btn settings-danger"
+                        aria-label={`Delete ${item.name}`}
+                        title="Delete"
+                        disabled={busy}
+                        onClick={() => void remove(item)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="external-provider-meta">
+                    <span className="external-provider-url" title={item.baseUrl}>{item.baseUrl}</span>
+                    {item.hasApiKey && <code className="external-provider-key">{item.maskedKey}</code>}
+                  </div>
+                  <div className="external-provider-tags" title={item.models.join(', ')}>
+                    {item.models.slice(0, 6).map((m) => (
+                      <span className="external-model-tag" key={m}>{m}</span>
+                    ))}
+                    {item.models.length > 6 && (
+                      <span className="external-model-tag external-model-more">
+                        +{item.models.length - 6}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </section>
   );
