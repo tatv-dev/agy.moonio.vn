@@ -87,46 +87,52 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
       return reply.code(403).send({ error: 'Access denied: CHAT permission is required for AI assistant' });
     }
     const scriptsDir = config.restScriptsDir;
-    fs.mkdirSync(scriptsDir, { recursive: true });
-    const readmePath = path.join(scriptsDir, 'README.md');
-    if (!fs.existsSync(readmePath)) {
-      fs.writeFileSync(
-        readmePath,
-        '# API Test Scripts\n\nDedicated folder for standalone automated HTTP/REST API test scripts created and executed with AI in `/rest`.\n',
-        'utf8',
-      );
-    }
-    const agentsMdPath = path.join(scriptsDir, 'AGENTS.md');
-    if (!fs.existsSync(agentsMdPath)) {
-      fs.writeFileSync(agentsMdPath, `${buildRestAiPolicyPrompt(scriptsDir)}\n`, 'utf8');
-    }
-    const db = getDb();
-    type ProjectRow = { id: string; name: string; root_path: string; description: string; default_model: string; last_opened_at: number | null; created_at: number };
-    let project = db.prepare('SELECT * FROM projects WHERE root_path = ?').get(scriptsDir) as ProjectRow | undefined;
-    const now = Date.now();
-    if (!project) {
-      const legacy = db
-        .prepare("SELECT * FROM projects WHERE name = 'API Test Scripts' AND description = 'Dedicated workspace for API test scripts'")
-        .get() as ProjectRow | undefined;
-      if (legacy) {
-        db.prepare('UPDATE projects SET root_path = ? WHERE id = ?').run(scriptsDir, legacy.id);
-        project = db.prepare('SELECT * FROM projects WHERE id = ?').get(legacy.id) as ProjectRow | undefined;
-      } else {
-        const id = crypto.randomUUID();
-        db.prepare(
-          'INSERT INTO projects (id, name, root_path, description, default_model, last_opened_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        ).run(id, 'API Test Scripts', scriptsDir, 'Dedicated workspace for API test scripts', 'default', now, now);
-        project = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as ProjectRow | undefined;
+    try {
+      fs.mkdirSync(scriptsDir, { recursive: true });
+      const readmePath = path.join(scriptsDir, 'README.md');
+      if (!fs.existsSync(readmePath)) {
+        fs.writeFileSync(
+          readmePath,
+          '# API Test Scripts\n\nDedicated folder for standalone automated HTTP/REST API test scripts created and executed with AI in `/rest`.\n',
+          'utf8',
+        );
       }
+      const agentsMdPath = path.join(scriptsDir, 'AGENTS.md');
+      if (!fs.existsSync(agentsMdPath)) {
+        fs.writeFileSync(agentsMdPath, `${buildRestAiPolicyPrompt(scriptsDir)}\n`, 'utf8');
+      }
+      const db = getDb();
+      type ProjectRow = { id: string; name: string; root_path: string; description: string; default_model: string; last_opened_at: number | null; created_at: number };
+      let project = db.prepare('SELECT * FROM projects WHERE root_path = ?').get(scriptsDir) as ProjectRow | undefined;
+      const now = Date.now();
+      if (!project) {
+        const legacy = db
+          .prepare("SELECT * FROM projects WHERE name = 'API Test Scripts' AND description = 'Dedicated workspace for API test scripts'")
+          .get() as ProjectRow | undefined;
+        if (legacy) {
+          db.prepare('UPDATE projects SET root_path = ? WHERE id = ?').run(scriptsDir, legacy.id);
+          project = db.prepare('SELECT * FROM projects WHERE id = ?').get(legacy.id) as ProjectRow | undefined;
+        } else {
+          const id = crypto.randomUUID();
+          db.prepare(
+            'INSERT INTO projects (id, name, root_path, description, default_model, last_opened_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          ).run(id, 'API Test Scripts', scriptsDir, 'Dedicated workspace for API test scripts', 'default', now, now);
+          project = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as ProjectRow | undefined;
+        }
+      }
+      if (project && req.authUser!.role !== 'admin') {
+        db.prepare('INSERT OR IGNORE INTO user_project_access (user_id, project_id, created_at) VALUES (?, ?, ?)').run(
+          req.authUser!.id,
+          project.id,
+          now,
+        );
+      }
+      return { project };
+    } catch (err) {
+      return reply.code(500).send({
+        error: err instanceof Error ? err.message : 'Failed to initialize API scripts workspace.',
+      });
     }
-    if (project && req.authUser!.role !== 'admin') {
-      db.prepare('INSERT OR IGNORE INTO user_project_access (user_id, project_id, created_at) VALUES (?, ?, ?)').run(
-        req.authUser!.id,
-        project.id,
-        now,
-      );
-    }
-    return { project };
   });
 
   app.post('/api/rest/collections', { preHandler: requireRestAccess }, async (req, reply) => {
