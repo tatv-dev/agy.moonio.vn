@@ -31,6 +31,8 @@ const minSidebarWidth = 244;
 const maxSidebarWidth = () => Math.max(minSidebarWidth, Math.min(560, Math.floor(window.innerWidth * 0.43)));
 const minChatWidth = 280;
 const maxChatWidth = () => Math.max(minChatWidth, Math.min(860, Math.floor(window.innerWidth * 0.65)));
+const minTerminalHeight = 140;
+const maxTerminalHeight = () => Math.max(minTerminalHeight, Math.min(720, Math.floor(window.innerHeight * 0.72)));
 function preference(key: string, fallback: number, min: number, max: number) {
   const stored = Number(localStorage.getItem(key) ?? fallback);
   return clamp(Number.isFinite(stored) ? Math.round(stored) : fallback, min, max);
@@ -76,6 +78,8 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [inspectorWidthLimit, setInspectorWidthLimit] = useState(() => Math.max(460, Math.min(960, Math.round(window.innerWidth * 0.72))));
   const [chatWidth, setChatWidth] = useState(() => preference('agy-chat-width', 400, minChatWidth, 860));
   const [chatWidthLimit, setChatWidthLimit] = useState(maxChatWidth);
+  const [terminalHeight, setTerminalHeight] = useState(() => preference('agy-terminal-height', 260, minTerminalHeight, 720));
+  const [terminalHeightLimit, setTerminalHeightLimit] = useState(maxTerminalHeight);
   const [fileShare, setFileShare] = useState(() => preference('agy-sidebar-split', 52, 25, 75));
   const sidebarStack = useRef<HTMLDivElement>(null);
   const [filesRevision, setFilesRevision] = useState(0);
@@ -108,10 +112,10 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const inspector = right === 'settings';
   const accountsOpen = right === 'accounts';
   const skillsOpen = right === 'skills';
-  const resizableRightOpen = inspector || accountsOpen || skillsOpen;
   const historyOpen = right === 'history' && Boolean(activeProject);
   const servicesOpen = right === 'services' && Boolean(activeProject) && admin;
   const tasksOpen = right === 'tasks' && Boolean(activeProject) && admin;
+  const resizableRightOpen = inspector || accountsOpen || skillsOpen || servicesOpen || tasksOpen;
   const chatDocked = center === 'editor' && right === 'chat';
   const activeProjectId = activeProject?.id;
   const agyCatalog = agyCatalogEntry?.projectId === activeProjectId ? agyCatalogEntry?.models : undefined;
@@ -186,6 +190,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
       setWidthLimit(maxSidebarWidth());
       setInspectorWidthLimit(Math.max(460, Math.min(960, Math.round(window.innerWidth * 0.72))));
       setChatWidthLimit(maxChatWidth());
+      setTerminalHeightLimit(maxTerminalHeight());
     };
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
@@ -194,6 +199,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
   useEffect(() => localStorage.setItem('agy-sidebar-width', String(sidebarWidth)), [sidebarWidth]);
   useEffect(() => localStorage.setItem('agy-inspector-width', String(inspectorWidth)), [inspectorWidth]);
   useEffect(() => localStorage.setItem('agy-chat-width', String(chatWidth)), [chatWidth]);
+  useEffect(() => localStorage.setItem('agy-terminal-height', String(terminalHeight)), [terminalHeight]);
   useEffect(() => localStorage.setItem('agy-sidebar-split', String(fileShare)), [fileShare]);
 
   async function loadProjects() {
@@ -420,7 +426,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
 
   function closeInspector() {
     setRight(center === 'editor' ? 'chat' : null);
-    setCompactView(prev => prev === 'inspector' || prev === 'accounts' || prev === 'skills' ? center : prev);
+    setCompactView(prev => prev === 'inspector' || prev === 'accounts' || prev === 'skills' || prev === 'services' || prev === 'tasks' ? center : prev);
   }
 
   function toggleAccounts() {
@@ -571,24 +577,12 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
           {center === 'editor' && <Suspense fallback={<p className="work-loading">Loading editor…</p>}><EditorPanel projectId={activeProject.id} theme={theme} tabs={tabs} activeTabPath={activeTab} diffView={diff} savingPath={savingPath} searchTarget={searchTarget} onSearchTargetRevealed={setSearchTarget} onCloseDiff={() => setDiff(null)} onSelectTab={p => { setDiff(null); setActiveTab(p); }} onCloseTab={closeFile} onChangeContent={(path, content) => setTabs(prev => prev.map(tab => tab.path === path ? { ...tab, content } : tab))} onSaveTab={saveFile} /></Suspense>}
         </section>}
         {historyOpen && <aside id="conversation-history" className="ide-right ide-history" aria-label="Conversation history" ref={setHistoryTarget} />}
-        {servicesOpen && activeProject && <aside id="project-services" className="ide-right ide-services" aria-label="Project services">
-          <header className="ide-pane-bar"><strong>Services</strong><button type="button" className="ui-button" aria-label="Close services" onClick={closeServices}><X size={16} /></button></header>
-          <div className="ide-fill ide-inspector-content">
-            <ProjectServicesPanel project={activeProject} />
-          </div>
-        </aside>}
-        {tasksOpen && activeProject && <aside id="project-tasks" className="ide-right ide-tasks" aria-label="Background tasks">
-          <header className="ide-pane-bar"><strong>Background tasks</strong><button type="button" className="ui-button" aria-label="Close background tasks" onClick={closeTasks}><X size={16} /></button></header>
-          <div className="ide-fill ide-inspector-content">
-            <ProjectTasksPanel project={activeProject} onCountChange={setTaskCount} />
-          </div>
-        </aside>}
         {resizableRightOpen && <>
           <SidebarSplitter
             axis="x"
             className="ide-inspector-splitter"
             controls="workspace-inspector"
-            label={`Resize ${accountsOpen ? 'accounts' : skillsOpen ? 'skills' : 'settings'} panel`}
+            label={`Resize ${accountsOpen ? 'accounts' : skillsOpen ? 'skills' : servicesOpen ? 'services' : tasksOpen ? 'background tasks' : 'settings'} panel`}
             min={360}
             max={inspectorWidthLimit}
             step={24}
@@ -596,10 +590,10 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
             value={clamp(inspectorWidth, 360, inspectorWidthLimit)}
             onChange={setInspectorWidth}
           />
-          <aside id="workspace-inspector" className="ide-right ide-inspector-pane" aria-label={accountsOpen ? 'Accounts' : skillsOpen ? 'Skills' : 'Workspace inspector'}>
+          <aside id="workspace-inspector" className="ide-right ide-inspector-pane" aria-label={accountsOpen ? 'Accounts' : skillsOpen ? 'Skills' : servicesOpen ? 'Project services' : tasksOpen ? 'Background tasks' : 'Workspace inspector'}>
             <header className="ide-pane-bar ide-inspector-bar">
-              <strong>{accountsOpen ? 'Accounts' : skillsOpen ? 'Skills' : 'Settings'}</strong>
-              <button type="button" className="ui-button" aria-label={`Close ${accountsOpen ? 'accounts' : skillsOpen ? 'skills' : 'inspector'}`} onClick={closeInspector}><X size={16} /></button>
+              <strong>{accountsOpen ? 'Accounts' : skillsOpen ? 'Skills' : servicesOpen ? 'Services' : tasksOpen ? 'Background tasks' : 'Settings'}</strong>
+              <button type="button" className="ui-button" aria-label={`Close ${accountsOpen ? 'accounts' : skillsOpen ? 'skills' : servicesOpen ? 'services' : tasksOpen ? 'background tasks' : 'inspector'}`} onClick={closeInspector}><X size={16} /></button>
             </header>
             <div className="ide-fill ide-inspector-content">
               {accountsOpen ? (
@@ -619,15 +613,39 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
                 <div className="ide-settings-content settings-stack">
                   <SkillsSettings projectId={activeProjectId ?? undefined} isAdmin={admin} onChanged={() => setSkillsRevision(v => v + 1)} />
                 </div>
+              ) : servicesOpen && activeProject ? (
+                <ProjectServicesPanel project={activeProject} />
+              ) : tasksOpen && activeProject ? (
+                <ProjectTasksPanel project={activeProject} onCountChange={setTaskCount} />
               ) : (
                 <WorkspaceSettings key={settingsTab} user={user} roots={roots} projects={projects} initialTab={settingsTab} onOpenAccounts={handleOpenAccounts} />
               )}
             </div>
           </aside>
         </>}
-        {activeProject && terminalProject === activeProject.id && <section className="ide-bottom" data-open={terminalOpen} aria-label="Terminal dock">
-          <div className="ide-fill"><Suspense fallback={<p className="work-loading">Loading terminal…</p>}><TerminalDrawer key={activeProject.id} project={activeProject} theme={theme} onClose={closeTerminal} /></Suspense></div>
-        </section>}
+        {activeProject && terminalProject === activeProject.id && (
+          <section
+            id="workspace-terminal"
+            className="ide-bottom"
+            data-open={terminalOpen}
+            aria-label="Terminal dock"
+            style={{ '--terminal-height': `${clamp(terminalHeight, minTerminalHeight, terminalHeightLimit)}px` } as CSSProperties}
+          >
+            <SidebarSplitter
+              axis="y"
+              className="ide-terminal-splitter"
+              controls="workspace-terminal"
+              label="Resize terminal dock"
+              min={minTerminalHeight}
+              max={terminalHeightLimit}
+              step={20}
+              scale={-1}
+              value={clamp(terminalHeight, minTerminalHeight, terminalHeightLimit)}
+              onChange={setTerminalHeight}
+            />
+            <div className="ide-fill"><Suspense fallback={<p className="work-loading">Loading terminal…</p>}><TerminalDrawer key={activeProject.id} project={activeProject} theme={theme} onClose={closeTerminal} /></Suspense></div>
+          </section>
+        )}
       </main>
     </div>
     {projectsOpen && (
@@ -658,7 +676,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         <button className="ui-button" type="button" aria-pressed={skillsOpen} title="Manage and sync skills" onClick={toggleSkills}><Sparkles size={13} /> Skills</button>
         {admin && <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={tasksOpen} title="View background tasks for this project" onClick={toggleTasks}><Activity size={13} /> Tasks{taskCount !== null ? ` (${taskCount})` : ''}</button>}
         {admin && <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={servicesOpen} title="Inspect Nginx, Supervisor, and Systemd configs for this project" onClick={toggleServices}><Server size={13} /> Services</button>}
-        <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={terminalOpen} onClick={() => terminalOpen ? closeTerminal() : openTerminal()}><Terminal size={13} /> {terminalOpen ? 'Hide terminal' : 'Show terminal'}</button>
+        <button className="ui-button" type="button" disabled={!activeProject} aria-pressed={terminalOpen} title={terminalOpen ? 'Hide terminal' : 'Show terminal'} onClick={() => terminalOpen ? closeTerminal() : openTerminal()}><Terminal size={13} /> Terminal</button>
       </div>
     </footer>
     <nav className="ide-compact-nav" aria-label="Workspace views">

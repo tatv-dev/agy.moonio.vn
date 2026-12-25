@@ -285,7 +285,8 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .ide-settings-nav { display: flex; flex: none; flex-wrap: wrap; gap: 0 12px; padding: 0 9px; border-bottom: 1px solid var(--border); }
 .ide-settings-content { flex: 1; overflow: auto; padding: 12px; overflow-wrap: anywhere; }
 .quota-refresh { justify-self: start; border-color: var(--border); }
-.ide-bottom { grid-area: 2 / 1; height: clamp(150px, 31dvh, 350px); max-height: 42dvh; border-top: 1px solid var(--border); }
+.ide-bottom { grid-area: 2 / 1; height: var(--terminal-height, 260px); max-height: 75dvh; border-top: 0; }
+.ide-terminal-splitter { flex: 0 0 6px; border-top: 1px solid var(--border); border-bottom: 0; }
 .terminal-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); }
 .terminal-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0; }
 .terminal-header-title { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text); }
@@ -345,16 +346,14 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
   .work-top { padding: 0 7px; }
   .work-top .ui-button { min-height: 44px; }
   .work-actions { flex: none; }
-  .ide-left, .ide-left[data-open="false"], .ide-workbench, .ide-chat, .ide-chat[data-open="false"], .ide-editor, .ide-editor[data-open="false"], .ide-bottom, .ide-bottom[data-open="false"], .ide-right, .ide-inspector-splitter, .ide-chat-splitter { display: none; }
+  .ide-left, .ide-left[data-open="false"], .ide-workbench, .ide-chat, .ide-chat[data-open="false"], .ide-editor, .ide-editor[data-open="false"], .ide-bottom, .ide-bottom[data-open="false"], .ide-right, .ide-inspector-splitter, .ide-chat-splitter, .ide-terminal-splitter { display: none; }
   .workspace-app:is([data-mobile-view="explorer"], [data-mobile-view="git"]) .ide-left { display: flex; flex: 1; border-right: 0; }
   .workspace-app:is([data-mobile-view="chat"], [data-mobile-view="editor"], [data-mobile-view="terminal"], [data-mobile-view="inspector"], [data-mobile-view="accounts"], [data-mobile-view="skills"], [data-mobile-view="history"], [data-mobile-view="services"], [data-mobile-view="tasks"]) .ide-workbench { display: flex; }
   .workspace-app[data-mobile-view="chat"] .ide-chat,
   .workspace-app[data-mobile-view="editor"] .ide-editor,
   .workspace-app[data-mobile-view="terminal"] .ide-bottom,
-  .workspace-app:is([data-mobile-view="inspector"], [data-mobile-view="accounts"], [data-mobile-view="skills"]) .ide-right,
-  .workspace-app[data-mobile-view="history"] .ide-history,
-  .workspace-app[data-mobile-view="services"] .ide-services,
-  .workspace-app[data-mobile-view="tasks"] .ide-tasks { display: flex; flex-direction: column; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; max-height: none; border: 0; }
+  .workspace-app:is([data-mobile-view="inspector"], [data-mobile-view="accounts"], [data-mobile-view="skills"], [data-mobile-view="services"], [data-mobile-view="tasks"]) .ide-right,
+  .workspace-app[data-mobile-view="history"] .ide-history { display: flex; flex-direction: column; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; max-height: none; border: 0; }
   .projects-popover-backdrop { background: rgb(0 0 0 / .45); }
   .projects-popover { left: 10px !important; right: 10px !important; top: 58px !important; width: auto !important; max-height: calc(100dvh - 76px) !important; }
   .ide-compact-nav { display: grid; flex: none; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: var(--surface); border-top: 1px solid var(--border); padding: 3px 4px calc(3px + env(safe-area-inset-bottom)); }
