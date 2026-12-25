@@ -8,7 +8,7 @@ type RuntimeStatus = { checkedAt: number | string; runtimes: RuntimeCheck[] };
 type CliUpdateInfo = { id: 'agy' | 'codex'; currentVersion: string | null; latestVersion: string | null; updateAvailable: boolean; error?: string };
 type RuntimeUpdatesResponse = { checkedAt: string; updates: { agy: CliUpdateInfo; codex: CliUpdateInfo } };
 type CliUpdateResult = { id: 'agy' | 'codex'; ok: boolean; previousVersion: string | null; version: string | null; detail: string };
-type CacheStatus = { caches: { id: string; label: string; location?: string; entries: number; bytes?: number }[] };
+type CacheStatus = { caches: { id: string; label: string; location?: string; provider?: string; locations?: string[]; entries: number; bytes?: number }[] };
 
 function formatBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -644,25 +644,45 @@ export function ServerSettings({ roots }: { roots: AllowedRoot[]; onOpenAccounts
 
     <section className="settings-card" aria-labelledby="cache-heading">
       <header className="settings-card-heading"><Database size={17} /><h3 id="cache-heading">Server cache</h3></header>
-      <p>Temporary diagnostics and CLI chat history caches (AGY CLI &amp; Codex CLI) are listed here. Clearing them does not remove account credentials or project files.</p>
       {loadingCache && <p role="status">Loading cache information…</p>}
       {notice && <p className="settings-positive" role="status">{notice}</p>}
       {cacheError && <p className="chat-error" role="alert">{cacheError}</p>}
       {cacheError && !caches && <div className="settings-actions"><button type="button" className="ui-button settings-secondary" disabled={loadingCache} onClick={() => { setCacheError(''); setLoadingCache(true); setCacheCycle(v => v + 1); }}>Retry</button></div>}
-      {caches && <ul className="settings-audit-list">{caches.caches.map(cache => <li key={cache.id}>
-        <div className="settings-card-toolbar">
-          <div>
-            <strong>{cache.label}</strong>
-            <p>{cache.entries === 1 ? '1 cached entry' : `${cache.entries} cached entries`}{cache.bytes !== undefined ? ` · ${formatBytes(cache.bytes)}` : ''}</p>
-            {cache.location && <span className="settings-table-sub"><code>{cache.location}</code></span>}
+      {caches && ['AGY CLI', 'Codex CLI', 'Diagnostics'].map(group => {
+        const rows = caches.caches.filter(row => (row.provider ?? 'Diagnostics') === group);
+        if (!rows.length) return null;
+        const history = group !== 'Diagnostics';
+        return <div className="cache-group" key={group}>
+          <div className="cache-caption"><strong>{group}{history && ' chat history'}</strong>
+            <span>{formatBytes(rows.reduce((sum, row) => sum + (row.bytes ?? 0), 0))}</span>
           </div>
-          {confirming !== cache.id && <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label={`Clear ${cache.label} cache`} title={`Clear ${cache.label} cache`} disabled={!cache.entries || checking || loadingCache || !!clearing} onClick={() => { setNotice(''); setCacheError(''); setConfirming(cache.id); }}><Trash2 size={14} aria-hidden="true" /></button>}
-        </div>
-        {confirming === cache.id && <div className="settings-inline-confirm"><p>Clear this cache? The next check will rebuild it.</p><div className="settings-actions">
-          <button type="button" className="ui-button popup-btn popup-btn-cancel" title="Cancel" aria-label="Cancel" disabled={!!clearing} onClick={() => setConfirming(undefined)}><X size={15} aria-hidden="true" /></button>
-          <button type="button" className="ui-button popup-btn popup-btn-danger" title="Confirm clear" aria-label="Confirm clear" disabled={checking || loadingCache || !!clearing} onClick={() => void clear(cache.id, cache.label)}><Check size={15} aria-hidden="true" /></button>
-        </div></div>}
-      </li>)}</ul>}
+          <table aria-label={group + ' cache'}>
+            <thead><tr><th>{history ? 'Profile' : 'Check'}</th><th>{history ? 'Files' : 'Entries'}</th><th>Size</th><th aria-label="Actions" /></tr></thead>
+            {rows.map(row => {
+              const label = group + ' / ' + row.label;
+              return <tbody key={row.id}>
+                <tr>
+                  <td>{row.locations ? <details>
+                    <summary>{row.label}</summary>
+                    {row.locations.map(location => <code key={location}>{location}</code>)}
+                  </details> : row.label}</td>
+                  <td>{row.entries.toLocaleString()}</td><td>{formatBytes(row.bytes ?? 0)}</td>
+                  <td><button type="button" className="ui-button settings-secondary settings-icon-btn" title={'Clear ' + label} aria-label={'Clear ' + label}
+                    disabled={!row.entries || checking || loadingCache || !!clearing || confirming === row.id}
+                    onClick={() => { setNotice(''); setCacheError(''); setConfirming(row.id); }}><Trash2 size={14} /></button></td>
+                </tr>
+                {confirming === row.id && <tr><td colSpan={4}><div className="settings-inline-confirm">
+                  <p>{history ? 'Permanently delete CLI history for ' + row.label + '?' : 'Clear this diagnostic cache?'}</p>
+                  <div className="settings-actions">
+                    <button type="button" className="ui-button popup-btn popup-btn-cancel" aria-label="Cancel" disabled={!!clearing} onClick={() => setConfirming(undefined)}><X size={15} /></button>
+                    <button type="button" className="ui-button popup-btn popup-btn-danger" aria-label="Confirm clear" disabled={checking || loadingCache || !!clearing} onClick={() => void clear(row.id, label)}><Check size={15} /></button>
+                  </div>
+                </div></td></tr>}
+              </tbody>;
+            })}
+          </table>
+        </div>;
+      })}
     </section>
   </>;
 }

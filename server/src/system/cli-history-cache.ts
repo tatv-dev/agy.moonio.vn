@@ -1,3 +1,6 @@
+import { listAgyProfiles } from '../antigravity/agy-profiles.js';
+import { profileHome, type CodexProfile } from '../codex/profiles.js';
+import { getDb } from '../db/index.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,7 +40,7 @@ function dedupePaths(candidates: Array<string | null | undefined>): string[] {
   return out;
 }
 
-function getAgyHistoryTargets(): { existing: string[]; primary: string } {
+function getAgyHistoryTargets() {
   const dataDir = path.dirname(path.resolve(config.dbPath));
   const profilesDir = path.join(dataDir, 'agy-profiles');
   const profileHomes: string[] = [];
@@ -53,32 +56,18 @@ function getAgyHistoryTargets(): { existing: string[]; primary: string } {
 
   const runAsHome = resolveUserHome(getCliRunAs('agy'));
   const homeRoots = dedupePaths([...profileHomes, runAsHome, os.homedir(), config.workspaceRoot]);
-  const candidates: string[] = [];
-  for (const root of homeRoots) {
-    candidates.push(
-      path.join(root, '.gemini', 'antigravity-cli', 'brain'),
-      path.join(root, '.gemini', 'antigravity-cli', 'conversations'),
-      path.join(root, '.gemini', 'antigravity-cli', 'implicit'),
-      path.join(root, '.gemini', 'antigravity', 'brain'),
-      path.join(root, '.gemini', 'antigravity', 'conversations'),
-      path.join(root, '.gemini', 'antigravity', 'implicit'),
-      path.join(root, '.gemini', 'tmp'),
-    );
-  }
-
-  const unique = dedupePaths(candidates);
-  const existing = unique.filter((p) => {
-    try {
-      return fs.existsSync(p);
-    } catch {
-      return false;
-    }
+  const names = new Map(listAgyProfiles().map(p => [p.id, p.name]));
+  return homeRoots.map(root => {
+    const label = profileHomes.includes(root) ? names.get(path.basename(root)) ?? path.basename(root)
+      : root === (runAsHome || os.homedir()) ? 'Default (HOME)' : root === config.workspaceRoot ? 'Workspace' : 'Service HOME';
+    const paths = ['antigravity-cli', 'antigravity'].flatMap(dir =>
+      ['brain', 'conversations', 'implicit'].map(name => path.join(root, '.gemini', dir, name)));
+    paths.push(path.join(root, '.gemini', 'tmp'));
+    return historyGroup('AGY CLI', root, label, paths);
   });
-  const primary = existing[0] ?? path.join(profileHomes[0] || runAsHome || os.homedir(), '.gemini', 'antigravity-cli', 'brain');
-  return { existing, primary };
 }
 
-function getCodexHistoryTargets(): { existing: string[]; primary: string } {
+function getCodexHistoryTargets() {
   const dataDir = path.dirname(path.resolve(config.dbPath));
   const extraHomes: string[] = [];
   try {
@@ -94,35 +83,40 @@ function getCodexHistoryTargets(): { existing: string[]; primary: string } {
   }
 
   const runAsHome = resolveUserHome(getCliRunAs('codex'));
+  const profiles = getDb().prepare('SELECT id, name FROM codex_profiles').all() as Pick<CodexProfile, 'id' | 'name'>[];
+  const names = new Map(profiles.map(p => [path.resolve(profileHome(p.id)), p.name]));
   const codexHomes = dedupePaths([
-    config.codex.home,
+    path.resolve(config.codex.home), ...names.keys(),
     ...extraHomes,
     runAsHome ? path.join(runAsHome, '.codex') : null,
     path.join(os.homedir(), '.codex'),
     path.join(config.workspaceRoot, '.codex'),
   ]);
 
-  const candidates: string[] = [];
-  for (const home of codexHomes) {
-    candidates.push(
-      path.join(home, 'sessions'),
-      path.join(home, 'archived_sessions'),
-      path.join(home, 'log'),
-      path.join(home, 'logs'),
-      path.join(home, 'history.jsonl'),
-    );
-  }
-
-  const unique = dedupePaths(candidates);
-  const existing = unique.filter((p) => {
-    try {
-      return fs.existsSync(p);
-    } catch {
-      return false;
-    }
+  return codexHomes.map(home => {
+    const label = names.get(home) ?? (home === path.resolve(config.codex.home) ? 'Default'
+      : home === path.join(config.workspaceRoot, '.codex') ? 'Workspace'
+      : path.basename(home) === '.codex' ? 'HOME (' + path.basename(path.dirname(home)) + ')' : path.basename(home));
+    return historyGroup('Codex CLI', home, label,
+      ['sessions', 'archived_sessions', 'log', 'logs', 'history.jsonl'].map(name => path.join(home, name)));
   });
-  const primary = existing[0] ?? path.join(config.codex.home, 'sessions');
-  return { existing, primary };
+}
+
+function historyGroup(provider: string, home: string, label: string, paths: string[]) {
+  const locations = paths.filter(target => {
+    try {
+      return fs.realpathSync(target) === path.resolve(target);
+    } catch { return false; }
+  });
+  return {
+    id: provider + ':' + home, provider, label, locations,
+    measure: () => measureTargets(locations),
+    clear: () => clearTargets(locations),
+  };
+}
+
+export function historyCaches() {
+  return [...getAgyHistoryTargets(), ...getCodexHistoryTargets()].filter(group => group.locations.length);
 }
 
 function measureTargets(targets: string[]): { entries: number; bytes: number } {
@@ -196,35 +190,3 @@ function clearTargets(targets: string[]): number {
   }
   return cleared;
 }
-
-export const agyCliHistoryCache = {
-  entries(): number {
-    return measureTargets(getAgyHistoryTargets().existing).entries;
-  },
-  bytes(): number {
-    return measureTargets(getAgyHistoryTargets().existing).bytes;
-  },
-  location(): string {
-    const { existing, primary } = getAgyHistoryTargets();
-    return existing.length > 0 ? existing.join(' · ') : primary;
-  },
-  clear(): number {
-    return clearTargets(getAgyHistoryTargets().existing);
-  },
-};
-
-export const codexCliHistoryCache = {
-  entries(): number {
-    return measureTargets(getCodexHistoryTargets().existing).entries;
-  },
-  bytes(): number {
-    return measureTargets(getCodexHistoryTargets().existing).bytes;
-  },
-  location(): string {
-    const { existing, primary } = getCodexHistoryTargets();
-    return existing.length > 0 ? existing.join(' · ') : primary;
-  },
-  clear(): number {
-    return clearTargets(getCodexHistoryTargets().existing);
-  },
-};
