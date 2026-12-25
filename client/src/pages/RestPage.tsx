@@ -714,14 +714,13 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
     await loadWorkspace();
   }
 
+  const term = filterText.trim().toLowerCase();
   const filteredEnvironments = environments.filter(
     (e) =>
       !term ||
       e.name.toLowerCase().includes(term) ||
       e.variables.some((v) => v.key.toLowerCase().includes(term) || v.value.toLowerCase().includes(term)),
   );
-
-  const term = filterText.trim().toLowerCase();
   const filteredRequests = requests.filter(
     (r) => !term || r.name.toLowerCase().includes(term) || r.url.toLowerCase().includes(term) || r.method.toLowerCase().includes(term),
   );

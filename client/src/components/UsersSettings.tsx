@@ -1,6 +1,6 @@
 import { PasswordForm } from './SecuritySettings';
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import { Bot, Check, ChevronDown, Database, Eye, EyeOff, KeyRound, Pencil, Plus, Send, Server, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, Database, Eye, EyeOff, FolderOpen, KeyRound, Pencil, Plus, Send, Server, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import type { AuthUser, Project, ToolPermissions } from '../lib/types';
 
@@ -106,8 +106,11 @@ function AllowedPathsEditor({
   }
 
   return (
-    <fieldset className="users-project-picker">
-      <legend>Allowed project folders (paths)</legend>
+    <div className="users-section-box">
+      <div className="users-section-head">
+        <span className="users-section-title">Allowed project folders (paths)</span>
+        {paths.length > 0 && <span className="users-section-count">{paths.length}</span>}
+      </div>
       <div className="users-path-add">
         <input
           type="text"
@@ -125,11 +128,11 @@ function AllowedPathsEditor({
         />
         <button
           type="button"
-          className="ui-button settings-secondary"
+          className="ui-button settings-secondary settings-compact-btn"
           disabled={disabled || !draft.trim()}
           onClick={addPath}
         >
-          <Plus size={14} /> Add
+          <Plus size={13} /> Add
         </button>
       </div>
       {suggestions.length > 0 && (
@@ -138,11 +141,12 @@ function AllowedPathsEditor({
         </datalist>
       )}
       {paths.length === 0 ? (
-        <p className="explorer-empty">No folder paths added yet. Enter an absolute folder path and click Add.</p>
+        <p className="users-section-empty">No folder paths added yet. Enter an absolute folder path and click Add.</p>
       ) : (
         <ul className="users-path-list">
           {paths.map((p) => (
             <li key={p} className="users-path-item">
+              <FolderOpen size={13} className="users-path-icon" aria-hidden="true" />
               <code title={p}>{p}</code>
               <button
                 type="button"
@@ -159,9 +163,21 @@ function AllowedPathsEditor({
           ))}
         </ul>
       )}
-    </fieldset>
+    </div>
   );
 }
+
+const TOOL_PERMISSION_ITEMS: Array<{
+  key: keyof ToolPermissions;
+  label: string;
+  desc: string;
+  icon: typeof Bot;
+}> = [
+  { key: 'chat', label: 'CHAT', desc: 'Workspace & AI', icon: Bot },
+  { key: 'rest', label: 'REST', desc: 'API Client', icon: Send },
+  { key: 'db', label: 'DB', desc: 'Database Manager', icon: Database },
+  { key: 'ssh', label: 'SSH', desc: 'SSH & SFTP', icon: Server },
+];
 
 function ToolPermissionsEditor({
   permissions,
@@ -173,51 +189,38 @@ function ToolPermissionsEditor({
   disabled?: boolean;
 }) {
   return (
-    <fieldset className="users-project-picker">
-      <legend>Tool access permissions</legend>
-      <div className="users-tool-perms">
-        <label className="users-tool-perm-check">
-          <input
-            type="checkbox"
-            checked={permissions.chat}
-            disabled={disabled}
-            onChange={(e) => onChange({ ...permissions, chat: e.target.checked })}
-          />
-          <Bot size={13} aria-hidden="true" />
-          <span>CHAT (Workspace &amp; AI)</span>
-        </label>
-        <label className="users-tool-perm-check">
-          <input
-            type="checkbox"
-            checked={permissions.rest}
-            disabled={disabled}
-            onChange={(e) => onChange({ ...permissions, rest: e.target.checked })}
-          />
-          <Send size={13} aria-hidden="true" />
-          <span>REST (API Client)</span>
-        </label>
-        <label className="users-tool-perm-check">
-          <input
-            type="checkbox"
-            checked={permissions.db}
-            disabled={disabled}
-            onChange={(e) => onChange({ ...permissions, db: e.target.checked })}
-          />
-          <Database size={13} aria-hidden="true" />
-          <span>DB (Database Manager)</span>
-        </label>
-        <label className="users-tool-perm-check">
-          <input
-            type="checkbox"
-            checked={permissions.ssh}
-            disabled={disabled}
-            onChange={(e) => onChange({ ...permissions, ssh: e.target.checked })}
-          />
-          <Server size={13} aria-hidden="true" />
-          <span>SSH (SSH &amp; SFTP)</span>
-        </label>
+    <div className="users-section-box">
+      <div className="users-section-head">
+        <span className="users-section-title">Tool access permissions</span>
       </div>
-    </fieldset>
+      <div className="users-perm-grid">
+        {TOOL_PERMISSION_ITEMS.map(({ key, label, desc, icon: Icon }) => {
+          const active = permissions[key];
+          return (
+            <button
+              key={key}
+              type="button"
+              role="switch"
+              aria-checked={active}
+              className={`users-perm-tile${active ? ' is-active' : ''}`}
+              disabled={disabled}
+              onClick={() => onChange({ ...permissions, [key]: !active })}
+            >
+              <span className="users-perm-icon" aria-hidden="true">
+                <Icon size={14} />
+              </span>
+              <span className="users-perm-text">
+                <strong>{label}</strong>
+                <span>{desc}</span>
+              </span>
+              <span className="users-perm-check" aria-hidden="true">
+                {active && <Check size={12} />}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
