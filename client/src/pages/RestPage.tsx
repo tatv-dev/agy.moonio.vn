@@ -320,18 +320,90 @@ export function RestPage({
     setQuickEnvDirty(false);
   }, [activeEnvId, environments]);
 
+  const deviceStateHydratedRef = useRef(false);
+  const lastSavedStateJsonRef = useRef("");
+
   const loadWorkspace = useCallback(async () => {
     const res = await api<{
       collections: RestCollection[];
       requests: RestRequest[];
       history: RestHistoryItem[];
       environments: RestEnvironment[];
+      deviceState?: {
+        activeEnvId: string;
+        activeTabId: string;
+        tabs: Array<
+          Omit<RestOpenTab, "sending" | "error" | "response" | "scriptResult">
+        >;
+        envTabs: Array<Omit<RestEnvTab, "saving" | "filter">>;
+        updatedAt: number;
+      } | null;
     }>("/api/rest/workspace", { cache: "no-store" });
     setCollections(res.collections);
     setRequests(res.requests);
     setHistory(res.history);
     const nextEnvs = res.environments ?? [];
     setEnvironments(nextEnvs);
+    if (!deviceStateHydratedRef.current) {
+      deviceStateHydratedRef.current = true;
+      const ds = res.deviceState;
+      if (ds) {
+        const nextActiveEnvId = nextEnvs.some((e) => e.id === ds.activeEnvId)
+          ? ds.activeEnvId
+          : "";
+        const restoredTabs: RestOpenTab[] = (ds.tabs ?? []).map((t) => ({
+          ...t,
+          sending: false,
+          error: "",
+          response: null,
+          scriptResult: null,
+        }));
+        const restoredEnvTabs: RestEnvTab[] = (ds.envTabs ?? [])
+          .filter((et) => !et.envId || nextEnvs.some((e) => e.id === et.envId))
+          .map((et) => ({
+            ...et,
+            saving: false,
+            filter: "",
+          }));
+        const tabExists =
+          ds.activeTabId === HOME_TAB_ID ||
+          restoredTabs.some((t) => t.tabId === ds.activeTabId) ||
+          restoredEnvTabs.some((et) => et.tabId === ds.activeTabId);
+        const nextActiveTabId = tabExists ? ds.activeTabId : HOME_TAB_ID;
+        lastSavedStateJsonRef.current = JSON.stringify({
+          activeEnvId: nextActiveEnvId,
+          activeTabId: nextActiveTabId,
+          tabs: restoredTabs.slice(0, 30).map((t) => ({
+            tabId: t.tabId,
+            savedId: t.savedId,
+            collectionId: t.collectionId,
+            name: t.name,
+            method: t.method,
+            url: t.url,
+            params: t.params,
+            headers: t.headers,
+            auth: t.auth,
+            bodyType: t.bodyType,
+            bodyContent: t.bodyContent,
+            preScript: t.preScript,
+            postScript: t.postScript,
+            dirty: t.dirty,
+          })),
+          envTabs: restoredEnvTabs.slice(0, 20).map((et) => ({
+            tabId: et.tabId,
+            envId: et.envId,
+            name: et.name,
+            variables: et.variables,
+            dirty: et.dirty,
+          })),
+        });
+        setActiveEnvId(nextActiveEnvId);
+        setTabs(restoredTabs);
+        setEnvTabs(restoredEnvTabs);
+        setActiveTabId(nextActiveTabId);
+        return;
+      }
+    }
     setEnvTabs((prev) =>
       prev.map((et) => {
         if (et.dirty || !et.envId) return et;
@@ -351,6 +423,47 @@ export function RestPage({
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (!deviceStateHydratedRef.current) return;
+    const payload = {
+      activeEnvId,
+      activeTabId,
+      tabs: tabs.slice(0, 30).map((t) => ({
+        tabId: t.tabId,
+        savedId: t.savedId,
+        collectionId: t.collectionId,
+        name: t.name,
+        method: t.method,
+        url: t.url,
+        params: t.params,
+        headers: t.headers,
+        auth: t.auth,
+        bodyType: t.bodyType,
+        bodyContent: t.bodyContent,
+        preScript: t.preScript,
+        postScript: t.postScript,
+        dirty: t.dirty,
+      })),
+      envTabs: envTabs.slice(0, 20).map((et) => ({
+        tabId: et.tabId,
+        envId: et.envId,
+        name: et.name,
+        variables: et.variables,
+        dirty: et.dirty,
+      })),
+    };
+    const serialized = JSON.stringify(payload);
+    if (serialized === lastSavedStateJsonRef.current) return;
+    const timer = window.setTimeout(() => {
+      lastSavedStateJsonRef.current = serialized;
+      void api("/api/rest/device-state", {
+        method: "PUT",
+        body: serialized,
+      }).catch(() => {});
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [activeEnvId, activeTabId, tabs, envTabs]);
 
   const activeEnvTab = envTabs.find((t) => t.tabId === activeTabId) ?? null;
   const activeTab = tabs.find((t) => t.tabId === activeTabId) ?? null;

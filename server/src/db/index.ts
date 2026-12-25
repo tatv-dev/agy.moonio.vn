@@ -318,6 +318,18 @@ function runMigrations(db: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_rest_environments_user ON rest_environments(user_id);
 
+    CREATE TABLE IF NOT EXISTS rest_device_state (
+      user_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      active_env_id TEXT NOT NULL DEFAULT '',
+      active_tab_id TEXT NOT NULL DEFAULT 'home',
+      tabs_enc TEXT NOT NULL DEFAULT '',
+      env_tabs_enc TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, device_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS external_providers (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL COLLATE NOCASE UNIQUE,

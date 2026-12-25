@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { decryptSecret, encryptSecret } from '../auth/crypto.js';
 import { getDb } from '../db/index.js';
 
 export type KeyValueItem = {
@@ -569,4 +570,97 @@ export function updateRestEnvironment(
 export function deleteRestEnvironment(userId: string, id: string): boolean {
   const info = getDb().prepare('DELETE FROM rest_environments WHERE id = ? AND user_id = ?').run(id, userId);
   return info.changes > 0;
+}
+
+export type RestSavedTabSnapshot = {
+  tabId: string;
+  savedId: string | null;
+  collectionId: string | null;
+  name: string;
+  method: string;
+  url: string;
+  params: KeyValueItem[];
+  headers: KeyValueItem[];
+  auth: RestAuthConfig;
+  bodyType: RestBodyType;
+  bodyContent: string;
+  preScript: string;
+  postScript: string;
+  dirty: boolean;
+};
+
+export type RestSavedEnvTabSnapshot = {
+  tabId: string;
+  envId: string | null;
+  name: string;
+  variables: KeyValueItem[];
+  dirty: boolean;
+};
+
+export type RestDeviceStateDTO = {
+  activeEnvId: string;
+  activeTabId: string;
+  tabs: RestSavedTabSnapshot[];
+  envTabs: RestSavedEnvTabSnapshot[];
+  updatedAt: number;
+};
+
+function encryptJson(value: unknown): string {
+  return JSON.stringify(encryptSecret(JSON.stringify(value)));
+}
+
+function decryptJson<T>(raw: string, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as { ciphertext: string; iv: string; authTag: string };
+    return JSON.parse(decryptSecret(parsed.ciphertext, parsed.iv, parsed.authTag)) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function getRestDeviceState(userId: string, deviceId: string): RestDeviceStateDTO | null {
+  const row = getDb()
+    .prepare(
+      'SELECT active_env_id, active_tab_id, tabs_enc, env_tabs_enc, updated_at FROM rest_device_state WHERE user_id = ? AND device_id = ?',
+    )
+    .get(userId, deviceId) as
+    | { active_env_id: string; active_tab_id: string; tabs_enc: string; env_tabs_enc: string; updated_at: number }
+    | undefined;
+  if (!row) return null;
+  return {
+    activeEnvId: row.active_env_id ?? '',
+    activeTabId: row.active_tab_id || 'home',
+    tabs: decryptJson<RestSavedTabSnapshot[]>(row.tabs_enc, []),
+    envTabs: decryptJson<RestSavedEnvTabSnapshot[]>(row.env_tabs_enc, []),
+    updatedAt: row.updated_at,
+  };
+}
+
+export function saveRestDeviceState(
+  userId: string,
+  deviceId: string,
+  input: Omit<RestDeviceStateDTO, 'updatedAt'>,
+): void {
+  const now = Date.now();
+  getDb()
+    .prepare(
+      `INSERT INTO rest_device_state (user_id, device_id, active_env_id, active_tab_id, tabs_enc, env_tabs_enc, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, device_id) DO UPDATE SET
+         active_env_id = excluded.active_env_id,
+         active_tab_id = excluded.active_tab_id,
+         tabs_enc = excluded.tabs_enc,
+         env_tabs_enc = excluded.env_tabs_enc,
+         updated_at = excluded.updated_at`,
+    )
+    .run(
+      userId,
+      deviceId,
+      input.activeEnvId,
+      input.activeTabId || 'home',
+      encryptJson(input.tabs),
+      encryptJson(input.envTabs),
+      now,
+    );
 }

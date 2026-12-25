@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireRestAccess } from '../auth/session.js';
 import { config } from '../config.js';
@@ -18,13 +18,33 @@ import {
   deleteRestEnvironment,
   deleteRestRequest,
   duplicateRestRequest,
+  getRestDeviceState,
   importRestCollection,
   listRestWorkspace,
+  saveRestDeviceState,
   updateRestCollection,
   updateRestEnvironment,
   updateRestRequest,
   type ImportedRestFolder,
 } from './store.js';
+
+const DEVICE_COOKIE_NAME = 'agy_device_id';
+
+function getOrSetDeviceId(req: FastifyRequest, reply: FastifyReply): string {
+  const existing = req.cookies?.[DEVICE_COOKIE_NAME];
+  if (typeof existing === 'string' && /^[a-f0-9-]{16,64}$/i.test(existing)) {
+    return existing;
+  }
+  const created = crypto.randomUUID();
+  reply.setCookie(DEVICE_COOKIE_NAME, created, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: config.cookieSecure,
+    maxAge: 365 * 24 * 60 * 60,
+  });
+  return created;
+}
 
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 
@@ -75,10 +95,57 @@ const SendSchema = z.object({
   timeoutMs: z.coerce.number().int().min(1000).max(60_000).default(30_000),
 });
 
+const SavedTabSchema = z.object({
+  tabId: z.string().min(1).max(64),
+  savedId: z.string().max(64).nullable().default(null),
+  collectionId: z.string().max(64).nullable().default(null),
+  name: z.string().max(120).default('Untitled Request'),
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']).default('GET'),
+  url: z.string().max(4096).default(''),
+  params: z.array(KeyValueSchema).max(100).default([]),
+  headers: z.array(KeyValueSchema).max(100).default([]),
+  auth: AuthSchema.default({ type: 'none' }),
+  bodyType: z.enum(['none', 'json', 'raw', 'urlencoded']).default('none'),
+  bodyContent: z.string().max(500_000).default(''),
+  preScript: z.string().max(100_000).default(''),
+  postScript: z.string().max(100_000).default(''),
+  dirty: z.boolean().default(false),
+});
+
+const SavedEnvTabSchema = z.object({
+  tabId: z.string().min(1).max(64),
+  envId: z.string().max(64).nullable().default(null),
+  name: z.string().max(120).default(''),
+  variables: z.array(KeyValueSchema).max(200).default([]),
+  dirty: z.boolean().default(false),
+});
+
+const DeviceStateSchema = z.object({
+  activeEnvId: z.string().max(64).default(''),
+  activeTabId: z.string().max(64).default('home'),
+  tabs: z.array(SavedTabSchema).max(30).default([]),
+  envTabs: z.array(SavedEnvTabSchema).max(20).default([]),
+});
+
 export async function registerRestClientRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/rest/workspace', { preHandler: requireRestAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return listRestWorkspace(req.authUser!.id);
+    const deviceId = getOrSetDeviceId(req, reply);
+    return {
+      ...listRestWorkspace(req.authUser!.id),
+      deviceState: getRestDeviceState(req.authUser!.id, deviceId),
+    };
+  });
+
+  app.put('/api/rest/device-state', { preHandler: requireRestAccess }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const parsed = DeviceStateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || 'Invalid device state' });
+    }
+    const deviceId = getOrSetDeviceId(req, reply);
+    saveRestDeviceState(req.authUser!.id, deviceId, parsed.data);
+    return { ok: true };
   });
 
   app.get('/api/rest/ai-workspace', { preHandler: requireRestAccess }, async (req, reply) => {
