@@ -39,6 +39,7 @@ function runMigrations(db: Database.Database): void {
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'admin',
       is_active INTEGER NOT NULL DEFAULT 1,
+      allow_chat INTEGER NOT NULL DEFAULT 1,
       allow_rest INTEGER NOT NULL DEFAULT 0,
       allow_db INTEGER NOT NULL DEFAULT 0,
       allow_ssh INTEGER NOT NULL DEFAULT 0,
@@ -400,6 +401,9 @@ function runMigrations(db: Database.Database): void {
   }
   if (!userCols.some((c) => c.name === 'default_model_json')) {
     db.exec('ALTER TABLE users ADD COLUMN default_model_json TEXT');
+  }
+  if (!userCols.some((c) => c.name === 'allow_chat')) {
+    db.exec('ALTER TABLE users ADD COLUMN allow_chat INTEGER NOT NULL DEFAULT 1');
   }
   if (!userCols.some((c) => c.name === 'allow_rest')) {
     db.exec('ALTER TABLE users ADD COLUMN allow_rest INTEGER NOT NULL DEFAULT 0');

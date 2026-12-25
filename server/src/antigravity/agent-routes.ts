@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
+import { logAudit, requireAdmin, requireChatAccess } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import { canUserAccessProject, listUserAllowedPaths, listUserProjectIds } from '../projects/access.js';
 import { acpManager } from './acp-bridge.js';
@@ -45,7 +45,7 @@ function getLiveStatus(sessionId: string, mode: string) {
 export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/local/models', {
     onRequest: async (_req, reply) => { reply.header('Cache-Control', 'no-store'); },
-    preHandler: requireAuth,
+    preHandler: requireChatAccess,
   }, async (_req, reply) => {
     try {
       return { models: await listLocalModels() };
@@ -54,7 +54,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get('/api/agy/models', { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get('/api/agy/models', { preHandler: requireChatAccess, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const query = z.object({ projectId: z.string().min(1).optional(), load: z.enum(['auto', 'refresh']).optional() }).safeParse(req.query);
     if (!query.success) return reply.code(400).send({ error: 'Invalid project ID' });
@@ -78,7 +78,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get('/api/projects/:id/sessions', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/projects/:id/sessions', { preHandler: requireChatAccess }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const project = getProjectById(id);
     if (!project) return reply.code(404).send({ error: 'Project not found' });
@@ -164,7 +164,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { sessions };
   });
 
-  app.post('/api/projects/:id/sessions', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/projects/:id/sessions', { preHandler: requireChatAccess }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const project = getProjectById(id);
     if (!project) return reply.code(404).send({ error: 'Project not found' });
@@ -212,7 +212,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { session };
   });
 
-  app.get('/api/sessions/:sessionId', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/sessions/:sessionId', { preHandler: requireChatAccess }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
     const isAdmin = req.authUser!.role === 'admin';
@@ -231,7 +231,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { session };
   });
 
-  app.post('/api/sessions/:sessionId/provider', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/sessions/:sessionId/provider', { preHandler: requireChatAccess }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const parsed = SwitchProviderSchema.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid provider mode' });
@@ -333,7 +333,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { session };
   });
 
-  app.post('/api/sessions/:sessionId/fork', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/sessions/:sessionId/fork', { preHandler: requireChatAccess }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
     const isAdmin = req.authUser!.role === 'admin';
@@ -423,7 +423,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  app.get('/api/sessions/:sessionId/messages', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/sessions/:sessionId/messages', { preHandler: requireChatAccess }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
     const isAdmin = req.authUser!.role === 'admin';
@@ -480,7 +480,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return limit === undefined ? { messages } : { messages, olderCursor };
   });
 
-  app.get('/api/projects/:projectId/terminals', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/projects/:projectId/terminals', { preHandler: requireChatAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { projectId } = req.params as { projectId: string };
     if (!canUserAccessProject(req.authUser!, projectId)) {
@@ -490,7 +490,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { terminals: ptyManager.list(req.authUser!.id, projectId) };
   });
 
-  app.delete('/api/projects/:projectId/terminals/:terminalId', { preHandler: requireAuth }, async (req, reply) => {
+  app.delete('/api/projects/:projectId/terminals/:terminalId', { preHandler: requireChatAccess }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const { projectId, terminalId } = req.params as { projectId: string; terminalId: string };
     if (!canUserAccessProject(req.authUser!, projectId)) {

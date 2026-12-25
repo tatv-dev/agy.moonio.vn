@@ -83,10 +83,20 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
 
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     if (url.pathname === '/ws/acp') {
+      if (!user.permissions.chat) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       acpWss.handleUpgrade(req, socket, head, (ws) => {
         handleAcpSocket(ws, url, user);
       });
     } else if (url.pathname === '/ws/pty') {
+      if (!user.permissions.chat) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       ptyWss.handleUpgrade(req, socket, head, (ws) => {
         handlePtySocket(ws, url, user, req.socket.remoteAddress || null);
       });

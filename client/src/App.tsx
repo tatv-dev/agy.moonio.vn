@@ -83,9 +83,11 @@ export function App() {
     );
   }
 
+  const canChat = user.role === 'admin' || user.permissions?.chat !== false;
   const canSsh = user.role === 'admin' || Boolean(user.permissions?.ssh);
   const canDb = user.role === 'admin' || Boolean(user.permissions?.db);
   const canRest = user.role === 'admin' || Boolean(user.permissions?.rest);
+  const fallbackRoute = canChat ? '/' : canRest ? '/rest' : canDb ? '/db' : canSsh ? '/ssh' : null;
 
   const isSshRoute = window.location.pathname === '/ssh' || window.location.pathname.startsWith('/ssh/');
   if (isSshRoute) {
@@ -96,7 +98,11 @@ export function App() {
           style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
         >
           <p>You do not have permission to access SSH Manager.</p>
-          <a href="/" className="ui-button settings-secondary">Back to Workspace</a>
+          {fallbackRoute ? (
+            <a href={fallbackRoute} className="ui-button settings-secondary">Open allowed workspace</a>
+          ) : (
+            <button type="button" className="ui-button settings-secondary" onClick={() => void handleLogout()}>Sign out</button>
+          )}
         </div>
       );
     }
@@ -130,7 +136,11 @@ export function App() {
           style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
         >
           <p>You do not have permission to access Database Manager.</p>
-          <a href="/" className="ui-button settings-secondary">Back to Workspace</a>
+          {fallbackRoute ? (
+            <a href={fallbackRoute} className="ui-button settings-secondary">Open allowed workspace</a>
+          ) : (
+            <button type="button" className="ui-button settings-secondary" onClick={() => void handleLogout()}>Sign out</button>
+          )}
         </div>
       );
     }
@@ -164,7 +174,11 @@ export function App() {
           style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
         >
           <p>You do not have permission to access API Client.</p>
-          <a href="/" className="ui-button settings-secondary">Back to Workspace</a>
+          {fallbackRoute ? (
+            <a href={fallbackRoute} className="ui-button settings-secondary">Open allowed workspace</a>
+          ) : (
+            <button type="button" className="ui-button settings-secondary" onClick={() => void handleLogout()}>Sign out</button>
+          )}
         </div>
       );
     }
@@ -186,6 +200,31 @@ export function App() {
           onLogout={handleLogout}
         />
       </Suspense>
+    );
+  }
+
+  if (!canChat) {
+    if (fallbackRoute && window.location.pathname !== fallbackRoute) {
+      window.location.replace(fallbackRoute);
+      return (
+        <div
+          className="h-screen flex items-center justify-center text-xs font-mono"
+          style={{ backgroundColor: 'var(--bg)', color: 'var(--muted)' }}
+        >
+          Redirecting…
+        </div>
+      );
+    }
+    return (
+      <div
+        className="h-screen flex flex-col items-center justify-center gap-3 text-sm"
+        style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
+      >
+        <p>No workspace modules are enabled for your account.</p>
+        <button type="button" className="ui-button settings-secondary" onClick={() => void handleLogout()}>
+          Sign out
+        </button>
+      </div>
     );
   }
 

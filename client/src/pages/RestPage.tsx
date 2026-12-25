@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Database,
   Download,
   FileCode2,
   Folder,
@@ -20,6 +21,7 @@ import {
   Pencil,
   Plus,
   Save,
+  Server,
   Sun,
   Trash2,
   Upload,
@@ -84,6 +86,9 @@ const minRestAiWidth = 320;
 const maxRestAiWidth = () => Math.max(400, Math.min(760, Math.floor(window.innerWidth * 0.58)));
 
 export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps) {
+  const canChat = user.role === 'admin' || user.permissions?.chat !== false;
+  const canDb = user.role === 'admin' || Boolean(user.permissions?.db);
+  const canSsh = user.role === 'admin' || Boolean(user.permissions?.ssh);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const v = Number(localStorage.getItem('agy-rest-sidebar-width') ?? 268);
     return clamp(Number.isFinite(v) ? Math.round(v) : 268, minRestSidebarWidth, 560);
@@ -1054,19 +1059,33 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
           >
             <Layers size={15} />
           </button>
-          <button
-            type="button"
-            className="ui-button settings-secondary"
-            aria-pressed={aiOpen}
-            onClick={() => setAiOpen((v) => !v)}
-            title={aiOpen ? 'Collapse AI & Scripts sidebar' : 'Open AI & Scripts sidebar'}
-          >
-            {aiOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
-            <span>AI</span>
-          </button>
-          <a href="/" className="ui-button settings-secondary ssh-icon-btn" title="Home" aria-label="Home">
-            <Home size={15} />
-          </a>
+          {canChat && (
+            <button
+              type="button"
+              className="ui-button settings-secondary"
+              aria-pressed={aiOpen}
+              onClick={() => setAiOpen((v) => !v)}
+              title={aiOpen ? 'Collapse AI & Scripts sidebar' : 'Open AI & Scripts sidebar'}
+            >
+              {aiOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+              <span>AI</span>
+            </button>
+          )}
+          {canSsh && (
+            <a href="/ssh" className="ui-button settings-secondary ssh-icon-btn" title="SSH Manager" aria-label="SSH Manager">
+              <Server size={15} />
+            </a>
+          )}
+          {canDb && (
+            <a href="/db" className="ui-button settings-secondary ssh-icon-btn" title="Database Manager" aria-label="Database Manager">
+              <Database size={15} />
+            </a>
+          )}
+          {canChat && (
+            <a href="/" className="ui-button settings-secondary ssh-icon-btn" title="Home" aria-label="Home">
+              <Home size={15} />
+            </a>
+          )}
           <button type="button" className="ui-button theme-button" aria-label="Toggle theme" title="Toggle theme" onClick={onToggleTheme}>
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
@@ -1284,7 +1303,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
           ))}
         </div>
 
-        {aiOpen && (
+        {canChat && aiOpen && (
           <>
             <SidebarSplitter
               axis="x"

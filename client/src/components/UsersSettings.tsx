@@ -1,6 +1,6 @@
 import { PasswordForm } from './SecuritySettings';
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import { Check, ChevronDown, Database, Eye, EyeOff, KeyRound, Pencil, Plus, Send, Server, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, Database, Eye, EyeOff, KeyRound, Pencil, Plus, Send, Server, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import type { AuthUser, Project, ToolPermissions } from '../lib/types';
 
@@ -179,6 +179,16 @@ function ToolPermissionsEditor({
         <label className="users-tool-perm-check">
           <input
             type="checkbox"
+            checked={permissions.chat}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...permissions, chat: e.target.checked })}
+          />
+          <Bot size={13} aria-hidden="true" />
+          <span>CHAT (Workspace &amp; AI)</span>
+        </label>
+        <label className="users-tool-perm-check">
+          <input
+            type="checkbox"
             checked={permissions.rest}
             disabled={disabled}
             onChange={(e) => onChange({ ...permissions, rest: e.target.checked })}
@@ -226,7 +236,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'viewer' | 'admin'>('viewer');
   const [createAgyProfileId, setCreateAgyProfileId] = useState('');
-  const [createPermissions, setCreatePermissions] = useState<ToolPermissions>({ rest: false, db: false, ssh: false });
+  const [createPermissions, setCreatePermissions] = useState<ToolPermissions>({ chat: true, rest: false, db: false, ssh: false });
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [createPathDraft, setCreatePathDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -236,7 +246,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
   const [editRole, setEditRole] = useState<'viewer' | 'admin'>('viewer');
   const [passwordId, setPasswordId] = useState<string | null>(null);
   const [editAgyProfileId, setEditAgyProfileId] = useState('');
-  const [editPermissions, setEditPermissions] = useState<ToolPermissions>({ rest: false, db: false, ssh: false });
+  const [editPermissions, setEditPermissions] = useState<ToolPermissions>({ chat: true, rest: false, db: false, ssh: false });
   const [editPaths, setEditPaths] = useState<string[]>([]);
   const [editPathDraft, setEditPathDraft] = useState('');
 
@@ -282,7 +292,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
           password,
           role,
           agyProfileId: createAgyProfileId || null,
-          permissions: role === 'admin' ? { rest: true, db: true, ssh: true } : createPermissions,
+          permissions: role === 'admin' ? { chat: true, rest: true, db: true, ssh: true } : createPermissions,
           allowedPaths: finalPaths,
         }),
       });
@@ -291,7 +301,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
       setPassword('');
       setRole('viewer');
       setCreateAgyProfileId('');
-      setCreatePermissions({ rest: false, db: false, ssh: false });
+      setCreatePermissions({ chat: true, rest: false, db: false, ssh: false });
       setSelectedPaths([]);
       setCreatePathDraft('');
       setCreating(false);
@@ -311,7 +321,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
     setEditRole(u.role);
     setPasswordId(null);
     setEditAgyProfileId(u.agyProfileId ?? '');
-    setEditPermissions(u.permissions ?? { rest: false, db: false, ssh: false });
+    setEditPermissions(u.permissions ?? { chat: true, rest: false, db: false, ssh: false });
     const legacyPaths = u.projectIds
       .map((pid) => projectMap.get(pid)?.root_path)
       .filter((p): p is string => Boolean(p));
@@ -334,7 +344,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
         body: JSON.stringify({
           role: editRole,
           agyProfileId: editAgyProfileId || null,
-          permissions: editRole === 'admin' ? { rest: true, db: true, ssh: true } : editPermissions,
+          permissions: editRole === 'admin' ? { chat: true, rest: true, db: true, ssh: true } : editPermissions,
           projectIds: [],
           allowedPaths: finalPaths,
         }),
@@ -459,14 +469,16 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                   onChange={setCreatePermissions}
                   disabled={busy}
                 />
-                <AllowedPathsEditor
-                  paths={selectedPaths}
-                  draft={createPathDraft}
-                  onDraftChange={setCreatePathDraft}
-                  onChange={setSelectedPaths}
-                  suggestions={pathSuggestions}
-                  disabled={busy}
-                />
+                {createPermissions.chat && (
+                  <AllowedPathsEditor
+                    paths={selectedPaths}
+                    draft={createPathDraft}
+                    onDraftChange={setCreatePathDraft}
+                    onChange={setSelectedPaths}
+                    suggestions={pathSuggestions}
+                    disabled={busy}
+                  />
+                )}
               </>
             )}
 
@@ -506,6 +518,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                           <span className="settings-status" title={agyProfiles.find(p => p.id === u.agyProfileId)?.name ?? 'Workspace default'}>AGY</span>
                           {((u.role === 'admin' && u.username === codexOwner) || codexUserIds.includes(u.id)) && <span className="settings-status">Codex</span>}
                           <span className="settings-status">Local</span>
+                          {(u.role === 'admin' || u.permissions?.chat !== false) && <span className="settings-status">CHAT</span>}
                           {(u.role === 'admin' || u.permissions?.rest) && <span className="settings-status">REST</span>}
                           {(u.role === 'admin' || u.permissions?.db) && <span className="settings-status">DB</span>}
                           {(u.role === 'admin' || u.permissions?.ssh) && <span className="settings-status">SSH</span>}
@@ -599,14 +612,16 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                             onChange={setEditPermissions}
                             disabled={busy}
                           />
-                          <AllowedPathsEditor
-                            paths={editPaths}
-                            draft={editPathDraft}
-                            onDraftChange={setEditPathDraft}
-                            onChange={setEditPaths}
-                            suggestions={pathSuggestions}
-                            disabled={busy}
-                          />
+                          {editPermissions.chat && (
+                            <AllowedPathsEditor
+                              paths={editPaths}
+                              draft={editPathDraft}
+                              onDraftChange={setEditPathDraft}
+                              onChange={setEditPaths}
+                              suggestions={pathSuggestions}
+                              disabled={busy}
+                            />
+                          )}
                         </>
                       )}
 
