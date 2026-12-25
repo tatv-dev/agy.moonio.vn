@@ -2,6 +2,7 @@ import os from 'node:os';
 import type { FastifyInstance } from 'fastify';
 import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
 import { diagnosticCache } from './diagnostic-cache.js';
+import { agyCliHistoryCache, codexCliHistoryCache } from './cli-history-cache.js';
 import { checkAgyRuntime, checkAgyVersion, checkCliUpdate, checkCodexRuntime, updateCli } from './runtime-status.js';
 import {
   AGY_QUOTA_TTL_MS,
@@ -44,12 +45,14 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
   const caches = [
     { id: 'agy-version', label: 'AGY CLI version check', location: 'In-memory (process RAM)', cache: agyVersion },
     { id: 'runtime-status', label: 'Provider readiness check', location: 'In-memory (process RAM)', cache: runtimeReadiness },
+    { id: 'agy-cli-history', label: 'AGY CLI chat history cache', location: () => agyCliHistoryCache.location(), cache: agyCliHistoryCache },
+    { id: 'codex-cli-history', label: 'Codex CLI chat history cache', location: () => codexCliHistoryCache.location(), cache: codexCliHistoryCache },
   ];
   const cacheState = () => ({
     caches: caches.map(({ id, label, location, cache }) => ({
       id,
       label,
-      location,
+      location: typeof location === 'function' ? location() : location,
       entries: cache.entries(),
       bytes: cache.bytes(),
     })),

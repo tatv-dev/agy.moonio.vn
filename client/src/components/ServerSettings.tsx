@@ -644,7 +644,7 @@ export function ServerSettings({ roots }: { roots: AllowedRoot[]; onOpenAccounts
 
     <section className="settings-card" aria-labelledby="cache-heading">
       <header className="settings-card-heading"><Database size={17} /><h3 id="cache-heading">Server cache</h3></header>
-      <p>Only temporary diagnostics stored by AGY Control are listed here. Clearing them does not remove conversations, account credentials, or project files.</p>
+      <p>Temporary diagnostics and CLI chat history caches (AGY CLI &amp; Codex CLI) are listed here. Clearing them does not remove account credentials or project files.</p>
       {loadingCache && <p role="status">Loading cache information…</p>}
       {notice && <p className="settings-positive" role="status">{notice}</p>}
       {cacheError && <p className="chat-error" role="alert">{cacheError}</p>}
