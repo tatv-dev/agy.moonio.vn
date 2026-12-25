@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { ArrowLeftRight, ArrowRight, Check, ChevronDown, Pencil, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Check, ChevronDown, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 
 export type SkillSource = 'workspace' | 'project' | 'gemini' | 'codex';
@@ -19,6 +19,13 @@ export interface SkillTargetInfo {
   available: boolean;
   label: string;
   path?: string;
+}
+
+interface GroupedSkill {
+  slug: string;
+  primary: WorkspaceSkill;
+  sources: SkillSource[];
+  bySource: Partial<Record<SkillSource, WorkspaceSkill>>;
 }
 
 const SOURCE_ORDER: SkillSource[] = ['workspace', 'project', 'gemini', 'codex'];
@@ -51,6 +58,7 @@ export function SkillsSettings({
   const [skills, setSkills] = useState<WorkspaceSkill[]>([]);
   const [targets, setTargets] = useState<Partial<Record<SkillSource, SkillTargetInfo>>>({});
   const [filter, setFilter] = useState<'all' | SkillSource>('all');
+  const [syncOpen, setSyncOpen] = useState(false);
   const [syncFrom, setSyncFrom] = useState<SkillSource>('gemini');
   const [syncTo, setSyncTo] = useState<SkillSource>('workspace');
   const [loading, setLoading] = useState(true);
@@ -88,9 +96,33 @@ export function SkillsSettings({
     void load();
   }, [load]);
 
+  const groupedSkills = useMemo<GroupedSkill[]>(() => {
+    const bySlug = new Map<string, Partial<Record<SkillSource, WorkspaceSkill>>>();
+    for (const item of skills) {
+      let bucket = bySlug.get(item.slug);
+      if (!bucket) {
+        bucket = {};
+        bySlug.set(item.slug, bucket);
+      }
+      if (!bucket[item.source]) bucket[item.source] = item;
+    }
+    const rows: GroupedSkill[] = [];
+    for (const [skillSlug, bySource] of bySlug) {
+      const sources = SOURCE_ORDER.filter((src) => Boolean(bySource[src]));
+      if (!sources.length) continue;
+      let primary = bySource[sources[0]]!;
+      if (!primary.description) {
+        const withDesc = sources.map((src) => bySource[src]!).find((s) => Boolean(s.description));
+        if (withDesc) primary = { ...primary, description: withDesc.description };
+      }
+      rows.push({ slug: skillSlug, primary, sources, bySource });
+    }
+    return rows;
+  }, [skills]);
+
   const counts = useMemo(() => {
     const map: Record<'all' | SkillSource, number> = {
-      all: skills.length,
+      all: groupedSkills.length,
       workspace: 0,
       project: 0,
       gemini: 0,
@@ -100,7 +132,7 @@ export function SkillsSettings({
       map[item.source] = (map[item.source] ?? 0) + 1;
     }
     return map;
-  }, [skills]);
+  }, [groupedSkills.length, skills]);
 
   const slugsBySource = useMemo(() => {
     const map: Record<SkillSource, Set<string>> = {
@@ -115,10 +147,17 @@ export function SkillsSettings({
     return map;
   }, [skills]);
 
-  const visibleSkills = useMemo(
-    () => (filter === 'all' ? skills : skills.filter((s) => s.source === filter)),
-    [filter, skills],
-  );
+  const visibleRows = useMemo<GroupedSkill[]>(() => {
+    if (filter === 'all') return groupedSkills;
+    return skills
+      .filter((s) => s.source === filter)
+      .map((s) => ({
+        slug: s.slug,
+        primary: s,
+        sources: [s.source],
+        bySource: { [s.source]: s },
+      }));
+  }, [filter, groupedSkills, skills]);
 
   const availableTargets = useMemo(
     () => SOURCE_ORDER.filter((src) => (src === 'project' ? Boolean(targets.project?.available) : true)),
@@ -244,67 +283,73 @@ export function SkillsSettings({
   }
 
   return (
-    <section className="settings-card" aria-labelledby="skills-heading">
-      <div className="settings-card-toolbar">
-        <header className="settings-card-heading">
-          <Sparkles size={17} />
-          <h3 id="skills-heading">Skills</h3>
-        </header>
-        <div className="settings-actions">
+    <section className="skills-panel" aria-label="Skills">
+      <div className="skills-toolbar">
+        <div className="skills-filters" role="group" aria-label="Filter skills by source">
           <button
             type="button"
-            className="ui-button settings-secondary settings-icon-btn"
+            className="ui-button skills-filter-pill"
+            aria-pressed={filter === 'all'}
+            onClick={() => setFilter('all')}
+          >
+            All <span>{counts.all}</span>
+          </button>
+          {SOURCE_ORDER.map((src) => (
+            <button
+              key={src}
+              type="button"
+              className="ui-button skills-filter-pill"
+              aria-pressed={filter === src}
+              disabled={src === 'project' && !targets.project?.available && counts.project === 0}
+              title={targets[src]?.path ?? SKILL_SOURCE_LABELS[src]}
+              onClick={() => setFilter(src)}
+            >
+              <span className="skill-source-dot" data-source={src} aria-hidden="true" />
+              {SKILL_SOURCE_LABELS[src]} <span>{counts[src]}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="skills-toolbar-actions">
+          {isAdmin && (
+            <button
+              type="button"
+              className="ui-button settings-secondary settings-compact-btn"
+              aria-expanded={syncOpen}
+              aria-pressed={syncOpen}
+              title="Bulk sync between skill folders"
+              onClick={() => setSyncOpen((v) => !v)}
+            >
+              <ArrowLeftRight size={13} aria-hidden="true" />
+              <span>Sync</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="ui-button settings-secondary settings-compact-btn"
             aria-label="Rescan skill folders"
             title="Rescan skill folders"
             disabled={loading || busy}
             onClick={() => void load()}
           >
-            <RefreshCw size={15} className={loading ? 'ssh-spin' : undefined} aria-hidden="true" />
+            <RefreshCw size={14} className={loading ? 'ssh-spin' : undefined} aria-hidden="true" />
           </button>
           {isAdmin && !formOpen && (
             <button
               type="button"
-              className="ui-button settings-secondary settings-icon-btn"
+              className="ui-button settings-secondary settings-compact-btn"
               aria-label="New skill"
               title="New skill"
               onClick={openCreate}
             >
-              <Plus size={16} aria-hidden="true" />
+              <Plus size={14} aria-hidden="true" />
+              <span>New</span>
             </button>
           )}
         </div>
       </div>
-      <p>
-        Create reusable instructions and call them in chat with <code>/slug</code> or <code>@slug</code>.
-        Scans Workspace DB, open project <code>.agents/skills</code>, Gemini, and Codex skill folders.
-      </p>
 
-      <div className="skills-filters" role="group" aria-label="Filter skills by source">
-        <button
-          type="button"
-          className="ui-button skills-filter-pill"
-          aria-pressed={filter === 'all'}
-          onClick={() => setFilter('all')}
-        >
-          All <span>{counts.all}</span>
-        </button>
-        {SOURCE_ORDER.map((src) => (
-          <button
-            key={src}
-            type="button"
-            className="ui-button skills-filter-pill"
-            aria-pressed={filter === src}
-            disabled={src === 'project' && !targets.project?.available && counts.project === 0}
-            title={targets[src]?.path ?? SKILL_SOURCE_LABELS[src]}
-            onClick={() => setFilter(src)}
-          >
-            <span className="skill-source-dot" data-source={src} aria-hidden="true" />
-            {SKILL_SOURCE_LABELS[src]} <span>{counts[src]}</span>
-          </button>
-        ))}
-      </div>
-
-      {isAdmin && (
+      {isAdmin && syncOpen && (
         <div className="skills-sync-bar">
           <div className="skills-sync-row">
             <div className="settings-select-wrap">
@@ -349,17 +394,17 @@ export function SkillsSettings({
             </div>
             <button
               type="button"
-              className="ui-button settings-secondary"
+              className="ui-button settings-secondary settings-compact-btn"
               disabled={busy || syncFrom === syncTo || counts[syncFrom] === 0}
               onClick={() => void syncSkills(syncFrom, syncTo)}
             >
-              <ArrowLeftRight size={14} aria-hidden="true" />
+              <ArrowLeftRight size={13} aria-hidden="true" />
               Sync all
             </button>
           </div>
           {targets[syncTo]?.path && (
             <small className="skills-sync-path" title={targets[syncTo]?.path}>
-              Target folder: <code>{targets[syncTo]?.path}</code>
+              Target: <code>{targets[syncTo]?.path}</code>
             </small>
           )}
         </div>
@@ -438,79 +483,81 @@ export function SkillsSettings({
       )}
 
       {loading && !skills.length ? (
-        <p role="status">Loading skills…</p>
-      ) : visibleSkills.length === 0 ? (
-        <p>No skills found for this source.</p>
+        <p className="skills-empty" role="status">Loading skills…</p>
+      ) : visibleRows.length === 0 ? (
+        <p className="skills-empty">No skills found for this source.</p>
       ) : (
         <ul className="skills-list">
-          {visibleSkills.map((skill) => (
-            <li className="skills-item" key={skill.id}>
-              <div className="skills-item-info">
-                <div className="skills-item-title">
-                  <code>/{skill.slug}</code>
-                  <strong>{skill.name}</strong>
-                  <span
-                    className="skill-source-badge"
-                    data-source={skill.source}
-                    title={skill.filePath ?? 'Workspace SQLite DB'}
-                  >
-                    {SKILL_SOURCE_LABELS[skill.source]}
-                  </span>
+          {visibleRows.map((row) => {
+            const dbSkill = row.bySource.workspace;
+            const showName = row.primary.name.trim().toLowerCase() !== row.slug.trim().toLowerCase();
+            const missingTargets = isAdmin
+              ? availableTargets.filter((target) => !slugsBySource[target].has(row.slug))
+              : [];
+            return (
+              <li className="skills-item" key={filter === 'all' ? row.slug : row.primary.id}>
+                <div className="skills-item-info">
+                  <div className="skills-item-title">
+                    <code>/{row.slug}</code>
+                    {showName && <strong>{row.primary.name}</strong>}
+                  </div>
+                  {row.primary.description && (
+                    <small className="skills-item-desc" title={row.primary.description}>
+                      {row.primary.description}
+                    </small>
+                  )}
+                  <div className="skills-item-footer">
+                    {row.sources.map((src) => (
+                      <span
+                        key={src}
+                        className="skill-source-badge"
+                        data-source={src}
+                        title={row.bySource[src]?.filePath ?? 'Workspace SQLite DB'}
+                      >
+                        {SKILL_SOURCE_LABELS[src]}
+                      </span>
+                    ))}
+                    {missingTargets.map((target) => (
+                      <button
+                        key={target}
+                        type="button"
+                        className="ui-button skills-sync-chip"
+                        disabled={busy}
+                        title={`Copy /${row.slug} from ${SKILL_SOURCE_LABELS[row.primary.source]} to ${SKILL_SOURCE_LABELS[target]}`}
+                        onClick={() => void syncSkills(row.primary.source, target, row.slug)}
+                      >
+                        + {SKILL_SOURCE_LABELS[target]}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                {skill.description && <small>{skill.description}</small>}
-                {isAdmin && (
-                  <div className="skills-item-sync">
-                    {availableTargets
-                      .filter((target) => target !== skill.source)
-                      .map((target) => {
-                        const existsInTarget = slugsBySource[target].has(skill.slug);
-                        return (
-                          <button
-                            key={target}
-                            type="button"
-                            className="ui-button skills-sync-chip"
-                            disabled={busy}
-                            title={
-                              existsInTarget
-                                ? `Overwrite /${skill.slug} in ${SKILL_SOURCE_LABELS[target]}`
-                                : `Copy /${skill.slug} to ${SKILL_SOURCE_LABELS[target]}`
-                            }
-                            onClick={() => void syncSkills(skill.source, target, skill.slug)}
-                          >
-                            → {SKILL_SOURCE_LABELS[target]}
-                            {existsInTarget && <Check size={11} aria-hidden="true" />}
-                          </button>
-                        );
-                      })}
+                {isAdmin && dbSkill && (
+                  <div className="skills-item-actions">
+                    <button
+                      type="button"
+                      className="ui-button"
+                      aria-label={`Edit ${dbSkill.name}`}
+                      title="Edit"
+                      disabled={busy}
+                      onClick={() => openEdit(dbSkill)}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="ui-button settings-danger"
+                      aria-label={`Delete ${dbSkill.name}`}
+                      title="Delete"
+                      disabled={busy}
+                      onClick={() => void remove(dbSkill)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
                   </div>
                 )}
-              </div>
-              {isAdmin && skill.source === 'workspace' && (
-                <div className="skills-item-actions">
-                  <button
-                    type="button"
-                    className="ui-button"
-                    aria-label={`Edit ${skill.name}`}
-                    title="Edit"
-                    disabled={busy}
-                    onClick={() => openEdit(skill)}
-                  >
-                    <Pencil size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="ui-button settings-danger"
-                    aria-label={`Delete ${skill.name}`}
-                    title="Delete"
-                    disabled={busy}
-                    onClick={() => void remove(skill)}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              )}
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
