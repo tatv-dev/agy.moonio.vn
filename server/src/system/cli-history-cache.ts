@@ -52,18 +52,18 @@ function getAgyHistoryTargets(): { existing: string[]; primary: string } {
   }
 
   const runAsHome = resolveUserHome(getCliRunAs('agy'));
-  const homeRoots = dedupePaths([runAsHome, os.homedir(), config.workspaceRoot, ...profileHomes]);
+  const homeRoots = dedupePaths([...profileHomes, runAsHome, os.homedir(), config.workspaceRoot]);
   const candidates: string[] = [];
   for (const root of homeRoots) {
     candidates.push(
+      path.join(root, '.gemini', 'antigravity-cli', 'brain'),
+      path.join(root, '.gemini', 'antigravity-cli', 'conversations'),
+      path.join(root, '.gemini', 'antigravity-cli', 'implicit'),
       path.join(root, '.gemini', 'antigravity', 'brain'),
       path.join(root, '.gemini', 'antigravity', 'conversations'),
       path.join(root, '.gemini', 'antigravity', 'implicit'),
       path.join(root, '.gemini', 'tmp'),
     );
-  }
-  for (const pHome of profileHomes) {
-    candidates.push(path.join(pHome, '.cache'));
   }
 
   const unique = dedupePaths(candidates);
@@ -74,7 +74,7 @@ function getAgyHistoryTargets(): { existing: string[]; primary: string } {
       return false;
     }
   });
-  const primary = existing[0] ?? path.join(runAsHome || os.homedir(), '.gemini', 'antigravity', 'brain');
+  const primary = existing[0] ?? path.join(profileHomes[0] || runAsHome || os.homedir(), '.gemini', 'antigravity-cli', 'brain');
   return { existing, primary };
 }
 
