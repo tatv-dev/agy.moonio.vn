@@ -528,11 +528,18 @@ export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChan
         <button
           type="submit"
           className="ui-button work-primary ssh-icon-btn rest-send-btn"
+          data-sending={tab.sending || undefined}
           disabled={tab.sending || !tab.url.trim()}
           title={tab.sending ? 'Sending…' : 'Send request (Ctrl+Enter)'}
           aria-label="Send request"
         >
-          <Send size={15} className={tab.sending ? 'ssh-spin' : ''} />
+          {tab.sending ? (
+            <span className="rest-send-dots" aria-hidden="true">
+              <span /><span /><span />
+            </span>
+          ) : (
+            <Send size={15} />
+          )}
         </button>
 
         <button
@@ -956,6 +963,7 @@ export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChan
         />
 
         <section className="rest-pane rest-response-pane">
+          {tab.sending && <div className="rest-progress-bar" role="progressbar" aria-label="Sending request" />}
           <div className="rest-res-header">
             <div className="rest-res-tabs" role="tablist">
               <button
