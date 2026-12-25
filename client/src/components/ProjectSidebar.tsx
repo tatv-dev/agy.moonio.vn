@@ -29,6 +29,7 @@ interface ProjectSidebarProps {
   gitStatus: GitStatusResult | null;
   onFilesChanged: () => void;
   requestConfirm: RequestConfirm;
+  allowToggleHidden?: boolean;
 }
 
 function entriesEqual(a: FileEntry[] | undefined, b: FileEntry[]): boolean {
@@ -55,6 +56,7 @@ export function ProjectSidebar({
   gitStatus,
   onFilesChanged,
   requestConfirm,
+  allowToggleHidden = true,
 }: ProjectSidebarProps) {
   const decorations = useMemo(() => gitStatus?.isRepo ? gitDecorations(gitStatus.files) : null, [gitStatus]);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -311,10 +313,12 @@ export function ProjectSidebar({
               <button className="ui-button explorer-icon-btn" type="button" aria-label="New file" title="New file" disabled={creating} onClick={() => showCreation('file')}><FilePlus size={14} /></button>
               <button className="ui-button explorer-icon-btn" type="button" aria-label="New folder" title="New folder" disabled={creating} onClick={() => showCreation('dir')}><FolderPlus size={14} /></button>
             </>}
-            <button className="ui-button explorer-hidden-toggle" type="button" aria-label={showHidden ? 'Hide hidden files' : 'Show hidden files'} title={showHidden ? 'Hide dotfiles (showing hidden files)' : 'Show dotfiles (hidden files)'} aria-pressed={showHidden} onClick={toggleShowHidden}>
-              {showHidden ? <Eye size={13} aria-hidden="true" /> : <EyeOff size={13} aria-hidden="true" />}
-              <span>.*</span>
-            </button>
+            {allowToggleHidden && (
+              <button className="ui-button explorer-hidden-toggle" type="button" aria-label={showHidden ? 'Hide hidden files' : 'Show hidden files'} title={showHidden ? 'Hide dotfiles (showing hidden files)' : 'Show dotfiles (hidden files)'} aria-pressed={showHidden} onClick={toggleShowHidden}>
+                {showHidden ? <Eye size={13} aria-hidden="true" /> : <EyeOff size={13} aria-hidden="true" />}
+                <span>.*</span>
+              </button>
+            )}
           </div>
         </header>
         {searchOpen ? <ProjectSearch key={activeProject.id} projectId={activeProject.id} showHidden={showHidden} renderTree={renderExplorer} onClose={closeSearch} /> : <>

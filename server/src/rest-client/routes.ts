@@ -1,12 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireRestAccess } from '../auth/session.js';
 import { config } from '../config.js';
 import { getDb } from '../db/index.js';
-import { buildRestAiPolicyPrompt } from './ai-policy.js';
 import {
   addRestHistory,
   bulkDeleteRest,
@@ -156,18 +154,6 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     const scriptsDir = config.restScriptsDir;
     try {
       fs.mkdirSync(scriptsDir, { recursive: true });
-      const readmePath = path.join(scriptsDir, 'README.md');
-      if (!fs.existsSync(readmePath)) {
-        fs.writeFileSync(
-          readmePath,
-          '# REST Scripts\n\nDedicated folder for standalone automated HTTP/REST API test scripts created and executed with AI in `/rest`.\n',
-          'utf8',
-        );
-      }
-      const agentsMdPath = path.join(scriptsDir, 'AGENTS.md');
-      if (!fs.existsSync(agentsMdPath)) {
-        fs.writeFileSync(agentsMdPath, `${buildRestAiPolicyPrompt(scriptsDir)}\n`, 'utf8');
-      }
       const db = getDb();
       type ProjectRow = { id: string; name: string; root_path: string; description: string; default_model: string; last_opened_at: number | null; created_at: number };
       let project = db.prepare('SELECT * FROM projects WHERE root_path = ?').get(scriptsDir) as ProjectRow | undefined;
