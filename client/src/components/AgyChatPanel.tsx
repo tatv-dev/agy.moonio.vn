@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import {
-  ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Cpu, FileText, History,
+  ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Cpu, FileText, GitFork, History,
   Paperclip, Pencil, Plus, RefreshCw, ShieldCheck, Sparkles, Square, Trash2, X, Zap,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
@@ -929,6 +929,30 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     }
   }
 
+  async function forkSession() {
+    if (!session || busy || running || isLocal || isViewingOtherUser) return;
+    setBusy(true); setError(''); setModelError('');
+    try {
+      const data = await api<{ session: AgentSession; nativeFork: boolean }>(
+        `/api/sessions/${encodeURIComponent(session.id)}/fork`,
+        { method: 'POST', body: '{}' },
+      );
+      setSessions(previous => [data.session, ...previous.filter(item => item.id !== data.session.id)]);
+      setMode(chatProvider(data.session.mode));
+      setSession(data.session);
+      setProviderNotice(
+        data.nativeFork
+          ? 'Forked conversation using native ACP context.'
+          : 'Forked conversation with full history context.',
+      );
+      requestAnimationFrame(() => input.current?.focus());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not fork conversation.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function handleSelectUnifiedModel(targetProvider: Provider, modelId: string, reasoningId?: string) {
     if (busy || restoringSession.current) return;
     if (targetProvider === 'codex' && !codexConnected) { onOpenAccounts?.(); return; }
@@ -1087,6 +1111,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     <header className="chat-header">
       <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {providerLabel(selectedProvider)}{isCodex && codexProfile && ' · ' + codexProfile.name}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
+        {session && !isLocal && !isViewingOtherUser && messages.length > 0 && (
+          <button type="button" className="ui-button" aria-label="Fork conversation" title="Fork conversation from here" onClick={() => void forkSession()} disabled={!canStartNew || running}><GitFork size={16} /><span className="chat-action-label">Fork</span></button>
+        )}
         <button type="button" className="ui-button" aria-label="Conversation history" aria-expanded={historyOpen} aria-controls={historyOpen ? 'conversation-history' : undefined} onClick={onToggleHistory}><History size={16} /><span className="chat-action-label">History</span>{runningBgCount > 0 && <span className="history-bg-badge" title={`${runningBgCount} running in background`}>{runningBgCount}</span>}</button>
         <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { setProviderNotice(''); startDraft(preferredProvider); input.current?.focus(); }} disabled={!canStartNew}><Plus size={17} /><span className="chat-action-label">New</span></button>
       </div>

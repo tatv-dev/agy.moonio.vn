@@ -8,7 +8,7 @@ import { getDb } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { parseModels, type ModelState } from './acp-models.js';
 import { maybeAutoTitleSession, updateSessionTitle } from './session-title.js';
-import { consumeSessionHandoff } from './session-handoff.js';
+import { clearSessionHandoff, consumeSessionHandoff, markSessionHandoff } from './session-handoff.js';
 import { getAgyProfileEnv, getProjectAgyProfileId } from './agy-profiles.js';
 
 export type AgentMode = 'acp' | 'headless';
@@ -74,6 +74,7 @@ class AcpSessionRuntime extends EventEmitter {
   private rpcSeq = 1;
   private pending = new Map<number, PendingRpc>();
   private initialized = false;
+  private loadingSession = false;
   private starting: Promise<void> | null = null;
   private turnActive = false;
   private selectionChanging = false;
@@ -410,24 +411,86 @@ class AcpSessionRuntime extends EventEmitter {
       }
     });
 
-    await this.sendRpcRequest('initialize', {
+    const initResult = await this.sendRpcRequest('initialize', {
       protocolVersion: 1,
       clientCapabilities: {
         fs: { readTextFile: false, writeTextFile: false },
       },
     });
-    await this.sendRpcRequest('session/new', {
-      cwd: validRoot,
-      mcpServers: [],
-    }, value => {
-      const sessionRes = value as { sessionId?: string } | undefined;
-      if (!sessionRes?.sessionId || this.disposed || this.proc !== proc) throw new Error('AGY CLI did not open an ACP session.');
-      this.acpSessionId = sessionRes.sessionId;
-      this.initialized = true;
-      this.models = parseModels(sessionRes);
-    });
+    const loadSupported =
+      (initResult as { agentCapabilities?: { loadSession?: boolean } } | undefined)?.agentCapabilities?.loadSession !== false;
+
+    let loaded = false;
+    if (this.sessionId && loadSupported) {
+      const db = getDb();
+      const row = db
+        .prepare('SELECT acp_session_id FROM agent_sessions WHERE id = ?')
+        .get(this.sessionId) as { acp_session_id: string | null } | undefined;
+      const savedAcpSessionId = row?.acp_session_id;
+      if (savedAcpSessionId) {
+        this.loadingSession = true;
+        try {
+          await this.sendRpcRequest(
+            'session/load',
+            { sessionId: savedAcpSessionId, cwd: validRoot, mcpServers: [] },
+            (value) => {
+              if (this.disposed || this.proc !== proc) throw new Error('AGY CLI session was closed.');
+              this.acpSessionId = savedAcpSessionId;
+              this.initialized = true;
+              const nextModels = parseModels(value, this.models);
+              if (nextModels.options.length > 0 || nextModels.reasoning) {
+                this.models = nextModels;
+              }
+              loaded = true;
+            },
+          );
+          clearSessionHandoff(this.sessionId);
+        } catch {
+          loaded = false;
+          const hasPrior = Boolean(
+            db
+              .prepare("SELECT 1 FROM agent_messages WHERE agent_session_id = ? AND role IN ('user', 'assistant') LIMIT 1")
+              .get(this.sessionId),
+          );
+          if (hasPrior) markSessionHandoff(this.sessionId);
+        } finally {
+          this.loadingSession = false;
+        }
+      }
+    }
+
+    if (!loaded) {
+      await this.sendRpcRequest('session/new', {
+        cwd: validRoot,
+        mcpServers: [],
+      }, value => {
+        const sessionRes = value as { sessionId?: string } | undefined;
+        if (!sessionRes?.sessionId || this.disposed || this.proc !== proc) throw new Error('AGY CLI did not open an ACP session.');
+        this.acpSessionId = sessionRes.sessionId;
+        this.initialized = true;
+        this.models = parseModels(sessionRes);
+      });
+    }
     this.updateDbStatus(this.turnActive ? 'running' : 'idle', this.acpSessionId);
     this.emitModels();
+  }
+
+  async forkAcpSession(): Promise<string | null> {
+    if (this.mode !== 'acp' || this.disposed) return null;
+    try {
+      await this.ensureAcpStarted();
+      if (!this.acpSessionId) return null;
+      const validRoot = assertPathInAllowedRoots(this.projectRoot);
+      const res = await this.sendRpcRequest('session/fork', {
+        sessionId: this.acpSessionId,
+        cwd: validRoot,
+        mcpServers: [],
+      });
+      const forkedId = (res as { sessionId?: unknown } | undefined)?.sessionId;
+      return typeof forkedId === 'string' && forkedId.length > 0 ? forkedId : null;
+    } catch {
+      return null;
+    }
   }
 
   private handleRpcMessage(msg: {
@@ -465,6 +528,9 @@ class AcpSessionRuntime extends EventEmitter {
       } else if (kind === 'session_info_update' && typeof update.title === 'string') {
         const nextTitle = updateSessionTitle(this.sessionId, update.title);
         if (nextTitle) this.emitEvent('session_title', { title: nextTitle });
+      } else if (this.loadingSession) {
+        // Skip replayed history chunks during session/load; SQLite already holds persisted messages.
+        return;
       } else if (kind === 'agent_message_chunk' || kind === 'agent_message') {
         const text = String(content?.text ?? update.text ?? '');
         if (text) {

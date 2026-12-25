@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { requireAdmin, requireAuth } from '../auth/session.js';
+import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import { canUserAccessProject, listUserAllowedPaths, listUserProjectIds } from '../projects/access.js';
 import { acpManager } from './acp-bridge.js';
@@ -179,6 +179,78 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     return { session };
   });
 
+  app.post('/api/sessions/:sessionId/fork', { preHandler: requireAuth }, async (req, reply) => {
+    const { sessionId } = req.params as { sessionId: string };
+    const db = getDb();
+    const isAdmin = req.authUser!.role === 'admin';
+    const source = db
+      .prepare(`SELECT id, project_id, user_id, title, mode, local_model_id FROM agent_sessions WHERE id = ?${isAdmin ? '' : ' AND user_id = ?'}`)
+      .get(...(isAdmin ? [sessionId] : [sessionId, req.authUser!.id])) as
+      | { id: string; project_id: string; user_id: string; title: string; mode: string; local_model_id: string | null }
+      | undefined;
+
+    if (!source) return reply.code(404).send({ error: 'Session not found' });
+    if (!canUserAccessProject(req.authUser!, source.project_id)) {
+      return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    }
+    if (getLiveStatus(sessionId, source.mode) === 'running') {
+      return reply.code(409).send({ error: 'Wait for the current turn to finish before forking.' });
+    }
+
+    let forkedAcpSessionId: string | null = null;
+    if (source.mode === 'acp' && source.user_id === req.authUser!.id) {
+      forkedAcpSessionId = await acpManager.getOrCreate(sessionId, source.user_id)?.forkAcpSession().catch(() => null) ?? null;
+    }
+
+    const newId = crypto.randomUUID();
+    const now = Date.now();
+    const baseTitle = source.title.replace(/\s*\(fork\)$/i, '').trim() || 'Conversation';
+    const forkTitle = `${baseTitle.slice(0, 72)} (fork)`;
+    const messages = db
+      .prepare('SELECT role, content_json, created_at FROM agent_messages WHERE agent_session_id = ? ORDER BY created_at ASC, rowid ASC')
+      .all(sessionId) as Array<{ role: string; content_json: string; created_at: number }>;
+
+    const codexBinding = source.mode === 'codex'
+      ? (db.prepare('SELECT account_key, profile_id FROM codex_sessions WHERE session_id = ?').get(sessionId) as
+          | { account_key: string; profile_id: string }
+          | undefined)
+      : undefined;
+
+    db.transaction(() => {
+      db.prepare(
+        'INSERT INTO agent_sessions (id, project_id, user_id, title, mode, acp_session_id, local_model_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(newId, source.project_id, req.authUser!.id, forkTitle, source.mode, forkedAcpSessionId, source.local_model_id, 'idle', now, now);
+
+      const insertMsg = db.prepare(
+        'INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at) VALUES (?, ?, ?, ?, ?)',
+      );
+      for (const msg of messages) {
+        insertMsg.run(crypto.randomUUID(), newId, msg.role, msg.content_json, msg.created_at);
+      }
+
+      if (source.mode === 'codex' && codexBinding && resolveProfile(req.authUser!, codexBinding.profile_id)) {
+        db.prepare('INSERT OR REPLACE INTO codex_sessions (session_id, account_key, profile_id, thread_id, model_id) VALUES (?, ?, ?, NULL, NULL)')
+          .run(newId, codexBinding.account_key, codexBinding.profile_id);
+      }
+    })();
+
+    const hasConversationTurns = messages.some((m) => m.role === 'user' || m.role === 'assistant');
+    if (!forkedAcpSessionId && hasConversationTurns && source.mode !== 'local') {
+      markSessionHandoff(newId);
+    }
+
+    logAudit(req.authUser!.id, 'session_fork', `${sessionId}->${newId}`, req.ip);
+    const created = db
+      .prepare(
+        `SELECT s.*, (SELECT profile_id FROM codex_sessions WHERE session_id = s.id) AS codexProfileId, u.username AS owner_username, u.role AS owner_role
+         FROM agent_sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.id = ?`,
+      )
+      .get(newId);
+    return { session: created, nativeFork: Boolean(forkedAcpSessionId) };
+  });
+
   app.get('/api/sessions/:sessionId', { preHandler: requireAuth }, async (req, reply) => {
     const { sessionId } = req.params as { sessionId: string };
     const db = getDb();
@@ -285,6 +357,78 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
 
     const session = db.prepare('SELECT *, (SELECT profile_id FROM codex_sessions WHERE session_id = agent_sessions.id) AS codexProfileId FROM agent_sessions WHERE id = ?').get(sessionId);
     return { session };
+  });
+
+  app.post('/api/sessions/:sessionId/fork', { preHandler: requireAuth }, async (req, reply) => {
+    const { sessionId } = req.params as { sessionId: string };
+    const db = getDb();
+    const isAdmin = req.authUser!.role === 'admin';
+    const source = db
+      .prepare(`SELECT id, project_id, user_id, title, mode, local_model_id FROM agent_sessions WHERE id = ?${isAdmin ? '' : ' AND user_id = ?'}`)
+      .get(...(isAdmin ? [sessionId] : [sessionId, req.authUser!.id])) as
+      | { id: string; project_id: string; user_id: string; title: string; mode: string; local_model_id: string | null }
+      | undefined;
+
+    if (!source) return reply.code(404).send({ error: 'Session not found' });
+    if (!canUserAccessProject(req.authUser!, source.project_id)) {
+      return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    }
+    if (getLiveStatus(sessionId, source.mode) === 'running') {
+      return reply.code(409).send({ error: 'Wait for the current turn to finish before forking.' });
+    }
+
+    let forkedAcpSessionId: string | null = null;
+    if (source.mode === 'acp' && source.user_id === req.authUser!.id) {
+      forkedAcpSessionId = await acpManager.getOrCreate(sessionId, source.user_id)?.forkAcpSession().catch(() => null) ?? null;
+    }
+
+    const newId = crypto.randomUUID();
+    const now = Date.now();
+    const baseTitle = source.title.replace(/\s*\(fork\)$/i, '').trim() || 'Conversation';
+    const forkTitle = `${baseTitle.slice(0, 72)} (fork)`;
+    const messages = db
+      .prepare('SELECT role, content_json, created_at FROM agent_messages WHERE agent_session_id = ? ORDER BY created_at ASC, rowid ASC')
+      .all(sessionId) as Array<{ role: string; content_json: string; created_at: number }>;
+
+    const codexBinding = source.mode === 'codex'
+      ? (db.prepare('SELECT account_key, profile_id FROM codex_sessions WHERE session_id = ?').get(sessionId) as
+          | { account_key: string; profile_id: string }
+          | undefined)
+      : undefined;
+
+    db.transaction(() => {
+      db.prepare(
+        'INSERT INTO agent_sessions (id, project_id, user_id, title, mode, acp_session_id, local_model_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(newId, source.project_id, req.authUser!.id, forkTitle, source.mode, forkedAcpSessionId, source.local_model_id, 'idle', now, now);
+
+      const insertMsg = db.prepare(
+        'INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at) VALUES (?, ?, ?, ?, ?)',
+      );
+      for (const msg of messages) {
+        insertMsg.run(crypto.randomUUID(), newId, msg.role, msg.content_json, msg.created_at);
+      }
+
+      if (source.mode === 'codex' && codexBinding && resolveProfile(req.authUser!, codexBinding.profile_id)) {
+        db.prepare('INSERT OR REPLACE INTO codex_sessions (session_id, account_key, profile_id, thread_id, model_id) VALUES (?, ?, ?, NULL, NULL)')
+          .run(newId, codexBinding.account_key, codexBinding.profile_id);
+      }
+    })();
+
+    const hasConversationTurns = messages.some((m) => m.role === 'user' || m.role === 'assistant');
+    if (!forkedAcpSessionId && hasConversationTurns && source.mode !== 'local') {
+      markSessionHandoff(newId);
+    }
+
+    logAudit(req.authUser!.id, 'session_fork', `${sessionId}->${newId}`, req.ip);
+    const created = db
+      .prepare(
+        `SELECT s.*, (SELECT profile_id FROM codex_sessions WHERE session_id = s.id) AS codexProfileId, u.username AS owner_username, u.role AS owner_role
+         FROM agent_sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.id = ?`,
+      )
+      .get(newId);
+    return { session: created, nativeFork: Boolean(forkedAcpSessionId) };
   });
 
   app.delete('/api/sessions/:sessionId', { preHandler: requireAdmin }, async (req, reply) => {
