@@ -166,8 +166,14 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   }
 
   function openHistoryItem(item: RestHistoryItem) {
+    const targetTabId = `hist-${item.id}`;
+    const existing = tabs.find((t) => t.tabId === targetTabId);
+    if (existing) {
+      setActiveTabId(existing.tabId);
+      return;
+    }
     const next: RestOpenTab = {
-      tabId: `hist-${Date.now().toString(36)}`,
+      tabId: targetTabId,
       savedId: null,
       collectionId: null,
       name: item.url.replace(/^https?:\/\//i, '').slice(0, 32) || 'History Request',
@@ -465,7 +471,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
   return (
     <div className="ssh-app">
       <header className="ssh-tabstrip">
-        <div className="ssh-tabs-scroll" role="tablist" aria-label="API requests">
+        <div className="ssh-tabs-scroll rest-tabs-bar" role="tablist" aria-label="API requests">
           {tabs.map((tab) => {
             const isActive = tab.tabId === activeTabId;
             return (
@@ -476,10 +482,11 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
                   aria-selected={isActive}
                   className="ssh-top-tab"
                   data-active={isActive}
+                  title={`${tab.method} ${tab.url || tab.name}`}
                   onClick={() => setActiveTabId(tab.tabId)}
                 >
                   <span className="rest-method-pill" data-method={tab.method}>{tab.method}</span>
-                  <span>{tab.name}{tab.dirty ? ' *' : ''}</span>
+                  <span className="rest-tab-label">{tab.name}{tab.dirty ? ' *' : ''}</span>
                 </button>
                 <button type="button" className="ssh-subtab-close" aria-label={`Close ${tab.name}`} onClick={() => closeTab(tab.tabId)}>
                   <X size={12} />
@@ -487,7 +494,7 @@ export function RestPage({ user, theme, onToggleTheme, onLogout }: RestPageProps
               </div>
             );
           })}
-          <button type="button" className="ui-button settings-secondary ssh-icon-btn" onClick={openNewTab} title="New request tab" aria-label="New request tab">
+          <button type="button" className="ui-button settings-secondary ssh-icon-btn rest-tab-add" onClick={openNewTab} title="New request tab" aria-label="New request tab">
             <Plus size={14} />
           </button>
         </div>
