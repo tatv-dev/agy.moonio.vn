@@ -302,7 +302,7 @@ export function ServerSettings({ roots }: { roots: AllowedRoot[]; onOpenAccounts
         <div className="settings-actions">
           <button
             type="button"
-            className="ui-button settings-secondary"
+            className="ui-button settings-secondary settings-header-btn"
             disabled={checking || checkingUpdates || !!updatingId}
             onClick={() => void checkUpdates()}
           >

@@ -483,7 +483,8 @@ button.chat-tool-loc:hover { border-color: var(--accent); background: var(--hove
 .ui-button.popup-btn-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 42%, var(--border)); }
 .ui-button.popup-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); border-color: var(--danger); color: var(--danger); }
 .ui-button.popup-btn:disabled { opacity: .45; cursor: default; }
-.settings-icon-btn { inline-size: 32px; min-height: 30px; padding: 3px; justify-content: center; }
+.settings-header-btn { min-height: 30px; padding: 3px 10px; font-size: 12.5px; gap: 6px; }
+.settings-icon-btn { inline-size: 30px; min-height: 30px; padding: 0; justify-content: center; }
 .history-item-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: 11px; }
 .history-user-tag { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); }
 .history-user-tag[data-other="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
