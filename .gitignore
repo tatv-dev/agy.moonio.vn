@@ -11,3 +11,13 @@ data/codex-profile-*/
 *.log
 .DS_Store
 .agents/
+*.tsbuildinfo
+data/
+server/data/
+.cache/
+.codex/
+.config/
+.gemini/
+.gitconfig
+.local/
+.npm/

@@ -223,7 +223,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
       preScript: z.string().max(100_000).default(''),
       postScript: z.string().max(100_000).default(''),
     });
-    const ImportFolderSchema: z.ZodType<ImportedRestFolder> = z.lazy(() =>
+    const ImportFolderSchema: z.ZodType<ImportedRestFolder, z.ZodTypeDef, unknown> = z.lazy(() =>
       z.object({
         name: z.string().trim().min(1).max(120),
         requests: z.array(ImportRequestItemSchema).max(500).default([]),
