@@ -379,16 +379,18 @@ export class ExternalSessionRuntime extends EventEmitter {
 
       const handoff = consumeSessionHandoff(this.sessionId);
       const history = this.loadConversationHistory();
-      if (handoff && history.length > 0 && history[history.length - 1].role === 'user') {
-        history[history.length - 1] = { role: 'user', text: `${handoff}${history[history.length - 1].text}` };
+      const lastBeforeHandoff = history[history.length - 1];
+      if (handoff && lastBeforeHandoff?.role === 'user') {
+        history[history.length - 1] = { role: 'user', text: `${handoff}${lastBeforeHandoff.text}` };
       }
 
       const attachmentText = item.attachments
         .filter((a) => a.kind === 'text')
         .map((a) => `\n\n--- Attached file: ${a.name} ---\n${a.data}`)
         .join('');
-      if (attachmentText && history.length > 0 && history[history.length - 1].role === 'user') {
-        history[history.length - 1] = { role: 'user', text: `${history[history.length - 1].text}${attachmentText}` };
+      const lastBeforeAttachment = history[history.length - 1];
+      if (attachmentText && lastBeforeAttachment?.role === 'user') {
+        history[history.length - 1] = { role: 'user', text: `${lastBeforeAttachment.text}${attachmentText}` };
       }
 
       const systemPrompt = [
