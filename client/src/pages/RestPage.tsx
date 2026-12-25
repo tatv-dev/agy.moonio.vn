@@ -69,6 +69,16 @@ interface RestPageProps {
   onLogout: () => void;
 }
 
+interface RestEnvTab {
+  tabId: string;
+  envId: string | null;
+  name: string;
+  variables: KeyValueItem[];
+  dirty: boolean;
+  saving: boolean;
+  filter: string;
+}
+
 function makeBlankTab(): RestOpenTab {
   return {
     tabId: `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
@@ -274,6 +284,7 @@ export function RestPage({
   const [bulkDeleting, setBulkDeleting] = useState(false);
 
   const [tabs, setTabs] = useState<RestOpenTab[]>(() => [makeBlankTab()]);
+  const [envTabs, setEnvTabs] = useState<RestEnvTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].tabId);
 
   const [saveModalTabId, setSaveModalTabId] = useState<string | null>(null);
@@ -300,20 +311,40 @@ export function RestPage({
     setCollections(res.collections);
     setRequests(res.requests);
     setHistory(res.history);
-    setEnvironments(res.environments ?? []);
+    const nextEnvs = res.environments ?? [];
+    setEnvironments(nextEnvs);
+    setEnvTabs((prev) =>
+      prev.map((et) => {
+        if (et.dirty || !et.envId) return et;
+        const fresh = nextEnvs.find((e) => e.id === et.envId);
+        if (!fresh) return et;
+        return {
+          ...et,
+          name: fresh.name,
+          variables: fresh.variables.length
+            ? fresh.variables.map((v) => ({ ...v }))
+            : [{ key: "", value: "", enabled: true }],
+        };
+      }),
+    );
   }, []);
 
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
 
-  const activeTab = tabs.find((t) => t.tabId === activeTabId) ?? tabs[0];
+  const activeEnvTab = envTabs.find((t) => t.tabId === activeTabId) ?? null;
+  const activeTab =
+    tabs.find((t) => t.tabId === activeTabId) ??
+    (activeEnvTab ? null : tabs[0]);
 
   useEffect(() => {
-    document.title = activeTab
-      ? `${activeTab.name} · API`
-      : "API Client · AGY Control";
-  }, [activeTab]);
+    document.title = activeEnvTab
+      ? `${activeEnvTab.name || "New Environment"} · Env · API`
+      : activeTab
+        ? `${activeTab.name} · API`
+        : "API Client · AGY Control";
+  }, [activeEnvTab, activeTab]);
 
   function updateTab(tabId: string, patch: Partial<RestOpenTab>) {
     setTabs((prev) =>
@@ -340,6 +371,93 @@ export function RestPage({
     const blank = makeBlankTab();
     setTabs((prev) => [...prev, blank]);
     setActiveTabId(blank.tabId);
+  }
+
+  function openEnvTab(env?: RestEnvironment) {
+    if (env) {
+      const existing = envTabs.find((t) => t.envId === env.id);
+      if (existing) {
+        setActiveTabId(existing.tabId);
+        return;
+      }
+    }
+    const newTab: RestEnvTab = {
+      tabId: `env-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      envId: env?.id ?? null,
+      name: env?.name ?? "",
+      variables: env?.variables?.length
+        ? env.variables.map((v) => ({ ...v }))
+        : [{ key: "baseUrl", value: "https://api.example.com", enabled: true }],
+      dirty: !env,
+      saving: false,
+      filter: "",
+    };
+    setEnvTabs((prev) => [...prev, newTab]);
+    setActiveTabId(newTab.tabId);
+  }
+
+  function updateEnvTab(tabId: string, patch: Partial<RestEnvTab>) {
+    setEnvTabs((prev) =>
+      prev.map((t) =>
+        t.tabId === tabId
+          ? {
+              ...t,
+              ...patch,
+              dirty:
+                patch.dirty !== undefined
+                  ? patch.dirty
+                  : patch.name !== undefined || patch.variables !== undefined
+                    ? true
+                    : t.dirty,
+            }
+          : t,
+      ),
+    );
+  }
+
+  function closeEnvTab(tabId: string) {
+    setEnvTabs((prev) => {
+      const idx = prev.findIndex((t) => t.tabId === tabId);
+      const next = prev.filter((t) => t.tabId !== tabId);
+      if (activeTabId === tabId) {
+        const fallback = next[idx] ?? next[idx - 1];
+        setActiveTabId(fallback?.tabId ?? tabs[tabs.length - 1]?.tabId ?? "");
+      }
+      return next;
+    });
+  }
+
+  async function saveEnvTab(tabId: string) {
+    const target = envTabs.find((t) => t.tabId === tabId);
+    if (!target || !target.name.trim() || target.saving) return;
+    updateEnvTab(tabId, { saving: true, dirty: target.dirty });
+    try {
+      const cleanVars = target.variables.filter((v) => v.key.trim().length > 0);
+      if (target.envId) {
+        await api(`/api/rest/environments/${encodeURIComponent(target.envId)}`, {
+          method: "PUT",
+          body: JSON.stringify({ name: target.name.trim(), variables: cleanVars }),
+        });
+        updateEnvTab(tabId, { saving: false, dirty: false });
+      } else {
+        const res = await api<{ environment: RestEnvironment }>(
+          "/api/rest/environments",
+          {
+            method: "POST",
+            body: JSON.stringify({ name: target.name.trim(), variables: cleanVars }),
+          },
+        );
+        setActiveEnvId(res.environment.id);
+        updateEnvTab(tabId, {
+          envId: res.environment.id,
+          saving: false,
+          dirty: false,
+        });
+      }
+      await loadWorkspace();
+    } catch {
+      updateEnvTab(tabId, { saving: false, dirty: target.dirty });
+    }
   }
 
   function openSavedRequest(req: RestRequest) {
@@ -889,6 +1007,14 @@ export function RestPage({
       method: "DELETE",
     });
     if (activeEnvId === id) setActiveEnvId("");
+    setEnvTabs((prev) => {
+      const closedActive = prev.some((t) => t.envId === id && t.tabId === activeTabId);
+      const next = prev.filter((t) => t.envId !== id);
+      if (closedActive) {
+        setActiveTabId(next[0]?.tabId ?? tabs[0]?.tabId ?? "");
+      }
+      return next;
+    });
     if (editingEnvId === id) {
       const next = environments.find((e) => e.id !== id);
       if (next) {
@@ -1299,6 +1425,41 @@ export function RestPage({
               </div>
             );
           })}
+          {envTabs.map((et) => {
+            const isActive = et.tabId === activeTabId;
+            const label = et.name || "New Environment";
+            return (
+              <div
+                key={et.tabId}
+                className="ssh-top-tab-wrap"
+                data-active={isActive}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className="ssh-top-tab"
+                  data-active={isActive}
+                  title={`Environment: ${label}`}
+                  onClick={() => setActiveTabId(et.tabId)}
+                >
+                  <span className="rest-method-pill rest-env-pill">ENV</span>
+                  <span className="rest-tab-label">
+                    {label}
+                    {et.dirty ? " *" : ""}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="ssh-subtab-close"
+                  aria-label={`Close ${label}`}
+                  onClick={() => closeEnvTab(et.tabId)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            );
+          })}
           <button
             type="button"
             className="ui-button settings-secondary ssh-icon-btn rest-tab-add"
@@ -1534,7 +1695,7 @@ export function RestPage({
                 <button
                   type="button"
                   className="ui-button settings-secondary ssh-icon-btn"
-                  onClick={() => openEnvPanel()}
+                  onClick={() => openEnvTab()}
                   title="New environment"
                   aria-label="New environment"
                 >
@@ -1595,6 +1756,7 @@ export function RestPage({
               ) : (
                 filteredEnvironments.map((env) => {
                   const isActiveEnv = activeEnvId === env.id;
+                  const isOpenEnvTab = activeEnvTab?.envId === env.id;
                   const enabledCount = env.variables.filter(
                     (v) => v.enabled && v.key.trim(),
                   ).length;
@@ -1602,19 +1764,13 @@ export function RestPage({
                     <div
                       key={env.id}
                       className="rest-req-row rest-env-row"
-                      data-active={isActiveEnv}
+                      data-active={isOpenEnvTab || isActiveEnv}
                     >
                       <button
                         type="button"
                         className="rest-req-btn"
-                        onClick={() =>
-                          setActiveEnvId(isActiveEnv ? "" : env.id)
-                        }
-                        title={
-                          isActiveEnv
-                            ? "Click to deactivate environment"
-                            : "Click to activate environment"
-                        }
+                        onClick={() => openEnvTab(env)}
+                        title={`Open ${env.name} in tab`}
                       >
                         <span
                           className="rest-env-dot"
@@ -1627,8 +1783,8 @@ export function RestPage({
                       <button
                         type="button"
                         className="ssh-subtab-close"
-                        onClick={() => openEnvPanel(env)}
-                        title="Edit environment"
+                        onClick={() => openEnvTab(env)}
+                        title="Open in tab"
                         aria-label={`Edit ${env.name}`}
                       >
                         <Pencil size={11} />
@@ -1729,6 +1885,226 @@ export function RestPage({
               onSave={() => void handleSaveTab(tab.tabId)}
             />
           ))}
+          {activeEnvTab && (
+            <section className="rest-env-tab-editor" aria-label={`Environment ${activeEnvTab.name || "New"}`}>
+              <header className="rest-env-tab-bar">
+                <div className="rest-env-tab-title">
+                  <Layers size={16} aria-hidden="true" />
+                  <input
+                    type="text"
+                    className="rest-env-tab-name"
+                    value={activeEnvTab.name}
+                    placeholder="Environment name (e.g. Production, Staging)"
+                    aria-label="Environment name"
+                    onChange={(e) =>
+                      updateEnvTab(activeEnvTab.tabId, { name: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="rest-env-actions">
+                  {activeEnvTab.envId && (
+                    <>
+                      <button
+                        type="button"
+                        className="ui-button settings-secondary settings-compact-btn"
+                        data-active={activeEnvId === activeEnvTab.envId}
+                        onClick={() =>
+                          setActiveEnvId(
+                            activeEnvId === activeEnvTab.envId
+                              ? ""
+                              : activeEnvTab.envId!,
+                          )
+                        }
+                        title={
+                          activeEnvId === activeEnvTab.envId
+                            ? "Deactivate environment"
+                            : "Set as active environment"
+                        }
+                      >
+                        <Check size={12} />
+                        <span>
+                          {activeEnvId === activeEnvTab.envId ? "Active" : "Set Active"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ui-button settings-secondary ssh-icon-btn"
+                        onClick={() => {
+                          const current = environments.find(
+                            (e) => e.id === activeEnvTab.envId,
+                          );
+                          if (current) void duplicateEnvironment(current);
+                        }}
+                        title="Duplicate environment"
+                        aria-label="Duplicate environment"
+                      >
+                        <Copy size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="ui-button settings-secondary ssh-icon-btn"
+                        onClick={() => {
+                          const current = environments.find(
+                            (e) => e.id === activeEnvTab.envId,
+                          );
+                          if (current) handleExportEnvironment(current);
+                        }}
+                        title="Export Postman JSON"
+                        aria-label="Export environment"
+                      >
+                        <Download size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="ui-button settings-danger ssh-icon-btn"
+                        onClick={() => void deleteEnvironment(activeEnvTab.envId!)}
+                        title="Delete environment"
+                        aria-label="Delete environment"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="ui-button settings-save settings-compact-btn"
+                    disabled={!activeEnvTab.name.trim() || activeEnvTab.saving}
+                    onClick={() => void saveEnvTab(activeEnvTab.tabId)}
+                  >
+                    <Save size={12} />
+                    <span>{activeEnvTab.envId ? "Save" : "Create"}</span>
+                  </button>
+                </div>
+              </header>
+
+              <div className="rest-env-tab-subbar">
+                <input
+                  type="search"
+                  placeholder="Filter variables…"
+                  value={activeEnvTab.filter}
+                  onChange={(e) =>
+                    updateEnvTab(activeEnvTab.tabId, {
+                      filter: e.target.value,
+                      dirty: activeEnvTab.dirty,
+                    })
+                  }
+                />
+                <span className="rest-env-tab-count">
+                  {activeEnvTab.variables.filter((v) => v.enabled && v.key.trim()).length} active / {activeEnvTab.variables.length} total
+                </span>
+                <button
+                  type="button"
+                  className="ui-button settings-secondary settings-compact-btn"
+                  onClick={() =>
+                    updateEnvTab(activeEnvTab.tabId, {
+                      variables: [
+                        ...activeEnvTab.variables,
+                        { key: "", value: "", enabled: true },
+                      ],
+                    })
+                  }
+                >
+                  <Plus size={12} />
+                  <span>Add variable</span>
+                </button>
+              </div>
+
+              <div className="rest-env-tab-body">
+                <div className="rest-env-tab-grid-head">
+                  <span />
+                  <span>Variable</span>
+                  <span>Value</span>
+                  <span />
+                </div>
+                {activeEnvTab.variables
+                  .map((v, idx) => ({ v, idx }))
+                  .filter(({ v }) => {
+                    const q = activeEnvTab.filter.trim().toLowerCase();
+                    return (
+                      !q ||
+                      v.key.toLowerCase().includes(q) ||
+                      v.value.toLowerCase().includes(q)
+                    );
+                  })
+                  .map(({ v, idx }) => (
+                    <div key={idx} className="rest-env-tab-row">
+                      <input
+                        type="checkbox"
+                        checked={v.enabled}
+                        aria-label={`Enable variable ${v.key || idx + 1}`}
+                        onChange={(e) =>
+                          updateEnvTab(activeEnvTab.tabId, {
+                            variables: activeEnvTab.variables.map((it, i) =>
+                              i === idx ? { ...it, enabled: e.target.checked } : it,
+                            ),
+                          })
+                        }
+                      />
+                      <input
+                        type="text"
+                        value={v.key}
+                        placeholder="variableKey"
+                        onChange={(e) =>
+                          updateEnvTab(activeEnvTab.tabId, {
+                            variables: activeEnvTab.variables.map((it, i) =>
+                              i === idx ? { ...it, key: e.target.value } : it,
+                            ),
+                          })
+                        }
+                      />
+                      <input
+                        type="text"
+                        value={v.value}
+                        placeholder="value"
+                        onChange={(e) =>
+                          updateEnvTab(activeEnvTab.tabId, {
+                            variables: activeEnvTab.variables.map((it, i) =>
+                              i === idx ? { ...it, value: e.target.value } : it,
+                            ),
+                          })
+                        }
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === "Enter" &&
+                            idx === activeEnvTab.variables.length - 1
+                          ) {
+                            e.preventDefault();
+                            updateEnvTab(activeEnvTab.tabId, {
+                              variables: [
+                                ...activeEnvTab.variables,
+                                { key: "", value: "", enabled: true },
+                              ],
+                            });
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="ssh-subtab-close"
+                        onClick={() =>
+                          updateEnvTab(activeEnvTab.tabId, {
+                            variables: activeEnvTab.variables.filter(
+                              (_, i) => i !== idx,
+                            ),
+                          })
+                        }
+                        title="Remove variable"
+                        aria-label="Remove variable"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+              </div>
+
+              <footer className="rest-env-tab-footer">
+                <small>
+                  Use <code>&#123;&#123;variable&#125;&#125;</code> in URL, params,
+                  headers, auth, body, or Pre/Post scripts.
+                </small>
+              </footer>
+            </section>
+          )}
         </div>
 
         {aiOpen && (
