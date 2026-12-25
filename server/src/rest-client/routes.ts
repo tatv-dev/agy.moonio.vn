@@ -92,7 +92,7 @@ export async function registerRestClientRoutes(app: FastifyInstance): Promise<vo
     if (!fs.existsSync(readmePath)) {
       fs.writeFileSync(
         readmePath,
-        '# API Test Scripts\n\nDedicated folder for API Pre-request, Post-response, and test scripts created with AI in `/rest`.\n',
+        '# API Test Scripts\n\nDedicated folder for standalone automated HTTP/REST API test scripts created and executed with AI in `/rest`.\n',
         'utf8',
       );
     }

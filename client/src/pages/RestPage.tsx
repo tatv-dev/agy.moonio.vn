@@ -2468,11 +2468,11 @@ export function RestPage({
                           requestConfirm={setConfirmAction}
                           onOpenProjects={() => setAiTab("files")}
                           welcomeTitle="API Test Script Assistant"
-                          welcomeSubtitle="Write Pre-request, Post-response, and automated HTTP/REST API test scripts inside API Test Scripts."
+                          welcomeSubtitle="Create and run standalone automated HTTP/REST API test scripts (Node.js, Python, curl) inside api-test-scripts."
                           welcomeSuggestions={[
-                            "Write a post-response test script to assert status 200 and response fields",
-                            "Create a pre-request auth script that saves the token to {{token}}",
-                            "Generate a Node/JS script to test a CRUD API flow",
+                            "Write a Node.js script to test login and authenticated CRUD endpoints",
+                            "Create an API regression test suite with status & JSON schema assertions",
+                            "Write a stress/latency test script for an API endpoint and print a summary",
                           ]}
                           codexProfiles={codexProfiles}
                           canViewQuota={user.role === "admin"}
@@ -2535,34 +2535,6 @@ export function RestPage({
                                   : ""}
                               </strong>
                               <div className="rest-script-editor-actions">
-                                {activeTab && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      className="ui-button settings-secondary settings-compact-btn"
-                                      title="Apply to active request Pre-script"
-                                      onClick={() =>
-                                        updateTab(activeTab.tabId, {
-                                          preScript: scriptFile.content,
-                                        })
-                                      }
-                                    >
-                                      → Pre
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="ui-button settings-secondary settings-compact-btn"
-                                      title="Apply to active request Post-script"
-                                      onClick={() =>
-                                        updateTab(activeTab.tabId, {
-                                          postScript: scriptFile.content,
-                                        })
-                                      }
-                                    >
-                                      → Post
-                                    </button>
-                                  </>
-                                )}
                                 <button
                                   type="button"
                                   className="ui-button settings-save settings-compact-btn"
