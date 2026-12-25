@@ -106,8 +106,8 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .project-sidebar :is(.explorer-switch, .explorer-add):hover { color: var(--text); background-color: var(--hover); }
 .work-error { padding: 6px 14px; background: var(--surface-2); color: var(--danger); display: flex; justify-content: space-between; align-items: center; }
 .work-empty { margin: auto; padding: 24px; text-align: center; display: grid; justify-items: center; gap: 12px; }
-.work-empty h1, .chat-welcome h1 { font-weight: 650; font-size: clamp(22px, 3vw, 32px); letter-spacing: -.04em; }
-.work-empty p, .chat-welcome p, .work-loading { color: var(--muted); font-size: 14px; }
+.work-empty h1, .chat-welcome h1 { font-weight: 650; font-size: clamp(19px, 2.4vw, 25px); letter-spacing: -.03em; }
+.work-empty p, .chat-welcome p, .work-loading { color: var(--muted); font-size: 13px; }
 .work-loading { padding: 20px; }
 .chat-shell { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; width: 100%; }
 .chat-header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--bg); }
@@ -144,9 +144,9 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .chat-welcome { display: grid; justify-items: center; text-align: center; gap: 10px; }
 .chat-mark { width: 51px; height: 51px; border-radius: 14px; }
 .chat-suggestions { display: flex; justify-content: center; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
-.chat-suggestions button { padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); min-height: 36px; cursor: pointer; }
+.chat-suggestions button { padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); min-height: 32px; font-size: 12.5px; cursor: pointer; }
 .chat-suggestions button:hover { background: var(--hover); }
-.chat-message { max-width: 100%; min-width: 0; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.55; }
+.chat-message { max-width: 100%; min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.52; }
 .chat-message header { min-height: 22px; margin-bottom: 2px; display: flex; align-items: center; justify-content: space-between; font-weight: 650; font-size: 11px; color: var(--muted); }
 .chat-message header button { min-height: 24px; padding: 2px 6px; }
 .chat-user { align-self: flex-end; max-width: min(90%, 650px); background: var(--surface-2); border: 1px solid var(--border); border-radius: 11px; padding: 6px 12px 8px; }
@@ -211,7 +211,7 @@ button.chat-tool-loc:hover { border-color: var(--accent); background: var(--hove
 .chat-footer { width: 100%; max-width: 820px; padding: 6px clamp(10px, 2.5vw, 24px) 8px; margin: 0 auto; }
 .chat-composer { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 6px 8px; }
 .chat-composer:focus-within { border-color: var(--accent); }
-.chat-composer textarea { display: block; width: 100%; padding: 4px 6px; min-height: 38px; resize: none; color: var(--text); font-size: 14px; outline: none; }
+.chat-composer textarea { display: block; width: 100%; padding: 4px 6px; min-height: 36px; resize: none; color: var(--text); font-size: 13px; outline: none; }
 .chat-composer textarea:focus-visible { outline: none; }
 .composer-bar, .composer-controls, .composer-caption { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
 .composer-controls { flex-wrap: wrap; justify-content: start; min-width: 0; }
@@ -1805,12 +1805,12 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .rest-ai-pane .chat-mark { width: 38px; height: 38px; border-radius: 10px; }
 .rest-ai-pane .chat-mark svg { width: 20px; height: 20px; }
 .rest-ai-pane .chat-welcome { gap: 8px; }
-.rest-ai-pane .chat-welcome h1 { font-size: 18px; line-height: 1.25; margin: 0; }
-.rest-ai-pane .chat-welcome p { font-size: 12.5px; line-height: 1.45; margin: 0; }
-.rest-ai-pane .chat-suggestions { gap: 6px; width: 100%; }
-.rest-ai-pane .chat-suggestions button { font-size: 12px; line-height: 1.35; padding: 7px 10px; }
-.rest-ai-pane .chat-canvas { font-size: 13px; }
-.rest-ai-pane .chat-composer textarea { font-size: 13px; }
+.rest-ai-pane .chat-welcome h1 { font-size: 16px; line-height: 1.25; margin: 0; }
+.rest-ai-pane .chat-welcome p { font-size: 12px; line-height: 1.45; margin: 0; }
+.rest-ai-pane .chat-suggestions { gap: 5px; width: 100%; }
+.rest-ai-pane .chat-suggestions button { min-height: 30px; font-size: 11.5px; line-height: 1.35; padding: 5px 10px; }
+.rest-ai-pane .chat-canvas, .rest-ai-pane .chat-message { font-size: 12.5px; }
+.rest-ai-pane .chat-composer textarea { font-size: 12.5px; }
 .rest-ai-history-drawer { position: absolute; inset: 0; z-index: 15; display: flex; flex-direction: column; background: var(--surface); }
 .rest-ai-path { padding: 5px 8px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
 .rest-script-editor { display: flex; flex-direction: column; height: 48%; min-height: 160px; border-top: 1px solid var(--border); background: var(--bg); flex-shrink: 0; }

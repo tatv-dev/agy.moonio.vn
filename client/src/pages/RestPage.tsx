@@ -292,7 +292,6 @@ export function RestPage({
   const [tabs, setTabs] = useState<RestOpenTab[]>([]);
   const [envTabs, setEnvTabs] = useState<RestEnvTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>(HOME_TAB_ID);
-  const [homeMethod, setHomeMethod] = useState<RestOpenTab["method"]>("GET");
 
   const [saveModalTabId, setSaveModalTabId] = useState<string | null>(null);
   const [saveName, setSaveName] = useState("");
@@ -506,29 +505,6 @@ export function RestPage({
     const blank = makeBlankTab();
     setTabs((prev) => [...prev, blank]);
     setActiveTabId(blank.tabId);
-  }
-
-  function promoteHomeToRequest(
-    url: string,
-    method: RestOpenTab["method"] = homeMethod,
-  ) {
-    const tab = makeBlankTab({
-      method,
-      url,
-      dirty: Boolean(url.trim()),
-    });
-    setTabs((prev) => [...prev, tab]);
-    setActiveTabId(tab.tabId);
-    setHomeMethod("GET");
-    requestAnimationFrame(() => {
-      const input = document.querySelector<HTMLInputElement>(
-        ".rest-editor:not([hidden]) .rest-url-input",
-      );
-      if (input) {
-        input.focus();
-        input.setSelectionRange(url.length, url.length);
-      }
-    });
   }
 
   function openEnvTab(env?: RestEnvironment) {
@@ -2138,65 +2114,6 @@ export function RestPage({
                     </div>
                   </header>
 
-                  <div className="rest-home-url-bar">
-                    <span
-                      className="settings-select-wrap rest-home-method"
-                      data-method={homeMethod}
-                    >
-                      <select
-                        className="settings-select"
-                        value={homeMethod}
-                        aria-label="HTTP method"
-                        onChange={(e) =>
-                          setHomeMethod(
-                            e.target.value as RestOpenTab["method"],
-                          )
-                        }
-                      >
-                        {(
-                          [
-                            "GET",
-                            "POST",
-                            "PUT",
-                            "PATCH",
-                            "DELETE",
-                            "HEAD",
-                            "OPTIONS",
-                          ] as const
-                        ).map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown
-                        size={14}
-                        className="settings-select-icon"
-                        aria-hidden="true"
-                      />
-                    </span>
-                    <input
-                      type="text"
-                      className="rest-home-url-input"
-                      value=""
-                      placeholder="Enter URL to start a new request (e.g. https://api.example.com/users)…"
-                      aria-label="Quick request URL"
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          promoteHomeToRequest(e.target.value, homeMethod);
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="ui-button work-primary rest-home-new-btn"
-                      onClick={openNewTab}
-                    >
-                      <Plus size={14} aria-hidden="true" />
-                      <span>New</span>
-                    </button>
-                  </div>
-
                   <div className="rest-home-quick-grid">
                     <button
                       type="button"
@@ -2792,12 +2709,12 @@ export function RestPage({
                           project={aiProject}
                           requestConfirm={setConfirmAction}
                           onOpenProjects={() => setAiTab("files")}
-                          welcomeTitle="API Test Script Assistant"
-                          welcomeSubtitle="Create and run standalone automated HTTP/REST API test scripts (Node.js, Python, curl) inside rest-scripts."
+                          welcomeTitle="API Test Assistant"
+                          welcomeSubtitle="Write & run API test scripts in rest-scripts, or drag an API here."
                           welcomeSuggestions={[
-                            "Write a Node.js script to test login and authenticated CRUD endpoints",
-                            "Create an API regression test suite with status & JSON schema assertions",
-                            "Write a stress/latency test script for an API endpoint and print a summary",
+                            "Test login + CRUD API flow",
+                            "Validate status & JSON schema",
+                            "Run API latency & load test",
                           ]}
                           codexProfiles={codexProfiles}
                           canViewQuota={user.role === "admin"}
