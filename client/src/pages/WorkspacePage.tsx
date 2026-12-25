@@ -28,6 +28,8 @@ type RightPane = 'chat' | 'settings' | 'history' | 'services' | 'tasks' | null;
 type Diff = { path: string; original: string; modified: string; context?: string };
 const minSidebarWidth = 244;
 const maxSidebarWidth = () => Math.max(minSidebarWidth, Math.min(560, Math.floor(window.innerWidth * 0.43)));
+const minChatWidth = 280;
+const maxChatWidth = () => Math.max(minChatWidth, Math.min(860, Math.floor(window.innerWidth * 0.65)));
 function preference(key: string, fallback: number, min: number, max: number) {
   const stored = Number(localStorage.getItem(key) ?? fallback);
   return clamp(Number.isFinite(stored) ? Math.round(stored) : fallback, min, max);
@@ -71,6 +73,8 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [widthLimit, setWidthLimit] = useState(maxSidebarWidth);
   const [inspectorWidth, setInspectorWidth] = useState(() => preference('agy-inspector-width', 520, 360, 960));
   const [inspectorWidthLimit, setInspectorWidthLimit] = useState(() => Math.max(460, Math.min(960, Math.round(window.innerWidth * 0.72))));
+  const [chatWidth, setChatWidth] = useState(() => preference('agy-chat-width', 400, minChatWidth, 860));
+  const [chatWidthLimit, setChatWidthLimit] = useState(maxChatWidth);
   const [fileShare, setFileShare] = useState(() => preference('agy-sidebar-split', 52, 25, 75));
   const sidebarStack = useRef<HTMLDivElement>(null);
   const [filesRevision, setFilesRevision] = useState(0);
@@ -177,6 +181,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
     const resize = () => {
       setWidthLimit(maxSidebarWidth());
       setInspectorWidthLimit(Math.max(460, Math.min(960, Math.round(window.innerWidth * 0.72))));
+      setChatWidthLimit(maxChatWidth());
     };
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
@@ -184,6 +189,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
   useEffect(() => localStorage.setItem('agy-git-visible', String(showGit)), [showGit]);
   useEffect(() => localStorage.setItem('agy-sidebar-width', String(sidebarWidth)), [sidebarWidth]);
   useEffect(() => localStorage.setItem('agy-inspector-width', String(inspectorWidth)), [inspectorWidth]);
+  useEffect(() => localStorage.setItem('agy-chat-width', String(chatWidth)), [chatWidth]);
   useEffect(() => localStorage.setItem('agy-sidebar-split', String(fileShare)), [fileShare]);
 
   async function loadProjects() {
@@ -513,11 +519,32 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
         data-center={center}
         data-right={Boolean(inspector || chatDocked || historyOpen || servicesOpen || tasksOpen)}
         data-inspector={inspector}
+        data-chat-docked={chatDocked}
         data-history={historyOpen}
         data-terminal={terminalOpen}
-        style={inspector ? ({ '--inspector-width': `${clamp(inspectorWidth, 360, inspectorWidthLimit)}px` } as CSSProperties) : undefined}
+        style={
+          inspector
+            ? ({ '--inspector-width': `${clamp(inspectorWidth, 360, inspectorWidthLimit)}px` } as CSSProperties)
+            : chatDocked
+              ? ({ '--chat-width': `${clamp(chatWidth, minChatWidth, chatWidthLimit)}px` } as CSSProperties)
+              : undefined
+        }
       >
-        <div className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
+        {chatDocked && (
+          <SidebarSplitter
+            axis="x"
+            className="ide-chat-splitter"
+            controls="workspace-chat"
+            label="Resize chat sidebar"
+            min={minChatWidth}
+            max={chatWidthLimit}
+            step={24}
+            scale={-1}
+            value={clamp(chatWidth, minChatWidth, chatWidthLimit)}
+            onChange={setChatWidth}
+          />
+        )}
+        <div id="workspace-chat" className="ide-chat" data-docked={chatDocked} data-open={center === 'chat' || chatDocked}>
           {activeProject ? <AgyChatPanel key={activeProject.id} project={activeProject} requestConfirm={requestConfirm} onOpenProjects={openProjects} codexProfiles={codexProfiles} onOpenAccounts={admin ? handleOpenAccounts : undefined} canViewQuota={admin} isAdmin={admin} currentUserId={user.id} quotaUsage={activeQuotaUsage} onQuotaUsage={handleQuotaUsage} initialSessionId={sessionId} onSessionChange={handleSessionChange} historyOpen={historyOpen} historyTarget={historyTarget} onToggleHistory={handleToggleHistory} onCloseHistory={handleCloseHistory} onFilesChanged={filesChanged} skillsRevision={skillsRevision} onOpenSkills={handleOpenSkills} defaultModel={defaultModel} sharedAgyCatalog={agyCatalog} onAgyCatalogChange={setAgyCatalog} /> : <div className="work-empty"><span className="chat-mark"><FolderOpen size={25} /></span><h1>{loading ? 'Loading workspace…' : 'Open a project to get started'}</h1><p>Open an existing folder on this server to browse files, use Git, or start a chat.</p><button className="work-primary" type="button" onClick={openProjects}><FolderOpen size={16} /> Browse projects</button></div>}
         </div>
         {activeProject && <section className="ide-editor" aria-label="Editor" data-open={center === 'editor'}>
