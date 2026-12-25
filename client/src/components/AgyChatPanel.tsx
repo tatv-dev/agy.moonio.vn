@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import {
   ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Cpu, FileText, History,
-  Paperclip, Pencil, Plus, RefreshCw, ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, Wrench, X, Zap,
+  Paperclip, Pencil, Plus, RefreshCw, ShieldCheck, Sparkles, Square, Trash2, X, Zap,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import Markdown from 'react-markdown';
@@ -10,9 +10,10 @@ import { type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
 import { FilePreviewModal } from './FilePreviewModal';
 import { SKILL_SOURCE_LABELS, type WorkspaceSkill } from './SkillsSettings';
+import { PermissionCard, ToolCallGroup, ToolCallRow, mergeToolCallPayload, type ToolItem } from './ToolCallView';
 import { UnifiedModelMenu, type AgyModelsState, type ChatCodexProfile, type CodexCatalogModel } from './UnifiedModelMenu';
 import type { RequestConfirm } from './WorkspaceConfirm';
-import type { AgentMessage, AgentSession, ChatProvider as Provider, DefaultModelPref, LocalCatalogModel, PermissionRequest, Project } from '../lib/types';
+import type { AgentMessage, AgentSession, ChatProvider as Provider, DefaultModelPref, LocalCatalogModel, PermissionRequest, Project, SearchLocation } from '../lib/types';
 
 const CHAT_PAGE_SIZE = 40;
 type MessagePage = { messages: AgentMessage[]; olderCursor: string | null };
@@ -106,7 +107,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexProfiles, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange }: {
+export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexProfiles, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange, onOpenFile, onOpenDiff }: {
   project: Project;
   onOpenProjects: () => void;
   canViewQuota: boolean;
@@ -129,6 +130,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   defaultModel?: DefaultModelPref | null;
   sharedAgyCatalog?: AgyModelsState;
   onAgyCatalogChange?: (models: AgyModelsState) => void;
+  onOpenFile?: (path: string, location?: SearchLocation) => void;
+  onOpenDiff?: (path: string, original: string, modified: string, context?: string) => void;
 }) {
   const [quotaRevision, setQuotaRevision] = useState(0);
   const [sessions, setSessions] = useState<AgentSession[]>([]);
@@ -721,7 +724,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
           case 'tool_call': case 'tool_call_update': {
             if (session.mode === 'local') break;
             const id = String(p.toolCallId ?? p.id ?? `tool-${Date.now()}-${Math.random()}`);
-            setTools(prev => ({ ...prev, [id]: { ...prev[id], ...p } }));
+            setTools(prev => ({ ...prev, [id]: mergeToolCallPayload(prev[id], p, id) }));
             if (type === 'tool_call_update') notifyFilesChanged();
             break;
           }
@@ -1140,13 +1143,13 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       <div className={`chat-canvas${isEmpty ? ' chat-canvas-empty' : ''}`}>
         {isEmpty && <div className="chat-welcome"><div className="chat-mark"><Bot size={26} /></div><h1>What are we building?</h1><p>Ask about your code, review changes, or plan your next step in <strong>{project.name}</strong>.</p><div className="chat-suggestions">{suggestions.map(text => <button type="button" key={text} onClick={() => { setPrompt(text); input.current?.focus(); }}>{text}</button>)}</div></div>}
         {groupedMessages.map(entry => entry.kind === 'tools'
-          ? <ToolCallGroup key={entry.key} items={entry.items} />
-          : <Message key={entry.message.id} message={entry.message} providerName={providerLabel(selectedProvider)} projectId={project.id} onPreviewFile={handlePreviewFile} />)}
+          ? <ToolCallGroup key={entry.key} items={entry.items} projectRoot={project.root_path} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />
+          : <Message key={entry.message.id} message={entry.message} providerName={providerLabel(selectedProvider)} projectId={project.id} projectRoot={project.root_path} onPreviewFile={handlePreviewFile} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />)}
         {!isLocal && activity && <details className="chat-detail"><summary><ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" /><CircleHelp size={14} aria-hidden="true" /><span className="chat-detail-title">Agent activity</span></summary><pre>{activity}</pre></details>}
-        {!isLocal && liveTools.length > 0 && <ToolCallGroup items={liveTools} live />}
-        {streamMessage && <Message providerName={providerLabel(selectedProvider)} message={streamMessage} projectId={project.id} onPreviewFile={handlePreviewFile} />}
+        {!isLocal && liveTools.length > 0 && <ToolCallGroup items={liveTools} live projectRoot={project.root_path} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />}
+        {streamMessage && <Message providerName={providerLabel(selectedProvider)} message={streamMessage} projectId={project.id} projectRoot={project.root_path} onPreviewFile={handlePreviewFile} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />}
         {running && !stream && <p className="chat-working" role="status">Agent is working…</p>}
-        {!isLocal && permissions.map(item => <div key={item.rpcId} className="chat-permission"><strong><ShieldAlert size={16} /> Permission required</strong><p>{item.toolCall?.title ?? item.toolCall?.kind ?? 'The agent requested permission to use a tool.'}</p><div className="chat-permission-actions">{(item.options ?? []).map(option => <button type="button" key={option.optionId} className="ui-button" onClick={() => respond(item, option.optionId)}>{option.name}</button>)}<button type="button" className="ui-button" onClick={() => respond(item, null)}>Deny</button></div></div>)}
+        {!isLocal && permissions.map(item => <PermissionCard key={item.rpcId} item={item} projectRoot={project.root_path} onRespond={respond} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />)}
       </div>
     </div>
     <footer className="chat-footer">
@@ -1487,7 +1490,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   }
 });
 
-type ToolItem = { id: string; content: Record<string, unknown> };
 type ChatEntry = { kind: 'message'; message: AgentMessage } | { kind: 'tools'; key: string; items: ToolItem[] };
 
 function groupChatItems(messages: AgentMessage[]): ChatEntry[] {
@@ -1504,64 +1506,6 @@ function groupChatItems(messages: AgentMessage[]): ChatEntry[] {
   }
   return entries;
 }
-
-function toolTitle(content: Record<string, unknown>): string {
-  return String(content.title ?? content.kind ?? 'Tool activity').replace(/\s+/g, ' ').trim();
-}
-
-function toolStatus(content: Record<string, unknown>): string {
-  return String(content.status ?? '').trim();
-}
-
-function toolTone(status: string): 'active' | 'error' | 'done' | undefined {
-  const s = status.toLowerCase();
-  if (!s) return undefined;
-  if (s.includes('fail') || s.includes('error') || s.includes('denied') || s.includes('cancel')) return 'error';
-  if (s.includes('progress') || s.includes('run') || s.includes('pend')) return 'active';
-  return 'done';
-}
-
-function ToolCallRow({ item, nested = false }: { item: ToolItem; nested?: boolean }) {
-  const title = toolTitle(item.content);
-  const status = toolStatus(item.content);
-  return <details className={nested ? 'chat-tool-item' : 'chat-detail'}>
-    <summary title={title}>
-      <ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" />
-      <Wrench size={13} aria-hidden="true" />
-      <span className="chat-detail-title">{title}</span>
-      {status && <small className="chat-tool-status" data-tone={toolTone(status)}>{status}</small>}
-    </summary>
-    <pre>{JSON.stringify(item.content, null, 2)}</pre>
-  </details>;
-}
-
-const ToolCallGroup = memo(function ToolCallGroup({ items, live = false }: { items: ToolItem[]; live?: boolean }) {
-  if (items.length === 1) return <ToolCallRow item={items[0]} />;
-  const activeItem = [...items].reverse().find(item => toolTone(toolStatus(item.content)) === 'active');
-  const failedCount = items.filter(item => toolTone(toolStatus(item.content)) === 'error').length;
-  const doneCount = items.filter(item => toolTone(toolStatus(item.content)) === 'done').length;
-  const preview = toolTitle((activeItem ?? items[items.length - 1]).content);
-  const summaryStatus = activeItem
-    ? `${doneCount}/${items.length} · in progress`
-    : failedCount > 0
-      ? `${failedCount} failed`
-      : live && doneCount < items.length
-        ? `${doneCount}/${items.length}`
-        : 'completed';
-  const summaryTone = activeItem ? 'active' : failedCount > 0 ? 'error' : 'done';
-  return <details className="chat-detail chat-tool-group">
-    <summary title={preview}>
-      <ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" />
-      <Wrench size={13} aria-hidden="true" />
-      <strong className="chat-tool-count">{items.length} tool calls</strong>
-      <span className="chat-tool-preview">{preview}</span>
-      <small className="chat-tool-status" data-tone={summaryTone}>{summaryStatus}</small>
-    </summary>
-    <div className="chat-tool-list">
-      {items.map(item => <ToolCallRow key={item.id} item={item} nested />)}
-    </div>
-  </details>;
-});
 
 function safeUrlTransform(url: string): string {
   const trimmed = url.trim();
@@ -1582,14 +1526,20 @@ const Message = memo(function Message({
   message,
   providerName = 'Antigravity',
   projectId,
+  projectRoot,
   onPreviewFile,
+  onOpenFile,
+  onOpenDiff,
 }: {
   message: AgentMessage;
   providerName?: string;
   projectId?: string;
+  projectRoot?: string;
   onPreviewFile?: (path: string, title?: string) => void;
+  onOpenFile?: (path: string, location?: SearchLocation) => void;
+  onOpenDiff?: (path: string, original: string, modified: string, context?: string) => void;
 }) {
-  if (message.role === 'tool') return <ToolCallRow item={{ id: message.id, content: message.content }} />;
+  if (message.role === 'tool') return <ToolCallRow item={{ id: message.id, content: message.content }} projectRoot={projectRoot} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />;
   if (message.role === 'system') return <p className="chat-error">{String(message.content.error ?? message.content.text ?? 'Agent notice')}</p>;
   const text = String(message.content.text ?? '');
   const msgAttachments = Array.isArray(message.content.attachments)

@@ -84,6 +84,7 @@ class AcpSessionRuntime extends EventEmitter {
   private activeAssistantText = '';
   private activeThoughtText = '';
   private activeTools = new Map<string, Record<string, unknown>>();
+  private activeToolMsgIds = new Map<string, string>();
   private pendingPermissions = new Map<number | string, Record<string, unknown>>();
   private activePrompt: QueuedPrompt | null = null;
   private queue: QueuedPrompt[] = [];
@@ -153,6 +154,7 @@ class AcpSessionRuntime extends EventEmitter {
     this.activeAssistantText = '';
     this.activeThoughtText = '';
     this.activeTools.clear();
+    this.activeToolMsgIds.clear();
     this.pendingPermissions.clear();
   }
 
@@ -177,11 +179,41 @@ class AcpSessionRuntime extends EventEmitter {
     this.emitEvent('status', { status, mode: this.mode });
   }
 
-  private persistMessage(role: 'user' | 'assistant' | 'tool' | 'system', content: Record<string, unknown>): void {
+  private persistMessage(role: 'user' | 'assistant' | 'tool' | 'system', content: Record<string, unknown>): string {
+    const id = crypto.randomUUID();
     const db = getDb();
     db.prepare(
       'INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at) VALUES (?, ?, ?, ?, ?)',
-    ).run(crypto.randomUUID(), this.sessionId, role, JSON.stringify(content), Date.now());
+    ).run(id, this.sessionId, role, JSON.stringify(content), Date.now());
+    return id;
+  }
+
+  private updatePersistedMessage(messageId: string, content: Record<string, unknown>): void {
+    const db = getDb();
+    db.prepare('UPDATE agent_messages SET content_json = ? WHERE id = ? AND agent_session_id = ?').run(
+      JSON.stringify(content),
+      messageId,
+      this.sessionId,
+    );
+  }
+
+  private mergeToolPayload(
+    prev: Record<string, unknown> | undefined,
+    next: Record<string, unknown>,
+    toolId: string,
+  ): Record<string, unknown> {
+    const merged: Record<string, unknown> = { ...(prev ?? {}), ...next, type: 'tool_call', toolCallId: next.toolCallId ?? toolId };
+    if (prev) {
+      for (const key of ['title', 'kind', 'rawInput', 'locations'] as const) {
+        const val = next[key];
+        const empty = val === undefined || val === null || val === '' || (Array.isArray(val) && val.length === 0);
+        if (empty && prev[key] !== undefined) merged[key] = prev[key];
+      }
+      if ((!Array.isArray(next.content) || next.content.length === 0) && Array.isArray(prev.content) && prev.content.length > 0) {
+        merged.content = prev.content;
+      }
+    }
+    return merged;
   }
 
   private emitEvent(type: AcpEvent['type'], payload: Record<string, unknown>): void {
@@ -445,17 +477,18 @@ class AcpSessionRuntime extends EventEmitter {
           this.activeThoughtText += text;
           this.emitEvent('thought_chunk', { text });
         }
-      } else if (kind === 'tool_call') {
+      } else if (kind === 'tool_call' || kind === 'tool_call_update') {
         const toolId = String(update.toolCallId ?? update.id ?? `tool-${Date.now()}-${this.activeTools.size}`);
-        this.activeTools.set(toolId, { ...this.activeTools.get(toolId), ...update, toolCallId: update.toolCallId ?? toolId });
-        this.emitEvent('tool_call', update);
-        this.persistMessage('tool', { type: 'tool_call', ...update });
-      } else if (kind === 'tool_call_update') {
-        const toolId = String(update.toolCallId ?? update.id ?? '');
-        if (toolId) {
-          this.activeTools.set(toolId, { ...this.activeTools.get(toolId), ...update, toolCallId: update.toolCallId ?? toolId });
+        const merged = this.mergeToolPayload(this.activeTools.get(toolId), update, toolId);
+        this.activeTools.set(toolId, merged);
+        this.emitEvent(kind === 'tool_call' ? 'tool_call' : 'tool_call_update', merged);
+        const existingMsgId = this.activeToolMsgIds.get(toolId);
+        if (existingMsgId) {
+          this.updatePersistedMessage(existingMsgId, merged);
+        } else {
+          const msgId = this.persistMessage('tool', merged);
+          this.activeToolMsgIds.set(toolId, msgId);
         }
-        this.emitEvent('tool_call_update', update);
       }
       return;
     }

@@ -115,9 +115,13 @@ export interface PermissionOption {
 export interface PermissionRequest {
   rpcId: number | string;
   toolCall?: {
+    toolCallId?: string;
     title?: string;
     kind?: string;
+    status?: string;
     rawInput?: unknown;
+    locations?: Array<{ path?: string; line?: number }>;
+    content?: unknown[];
   };
   options?: PermissionOption[];
 }
