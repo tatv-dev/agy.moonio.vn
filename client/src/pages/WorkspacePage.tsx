@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Activity, Bot, ChevronDown, ChevronRight, Database, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeftClose, PanelLeftOpen, PanelRight, Send, Server, Settings, Sparkles, Sun, Terminal, UserRound, X } from 'lucide-react';
+import { Activity, Bot, ChevronDown, ChevronRight, Database, Ellipsis, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeftClose, PanelLeftOpen, PanelRight, Send, Server, Settings, Sparkles, Sun, Terminal, UserRound, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AllowedRoot, AuthUser, DefaultModelPref, GitStatusResult, OpenTab, Project, SearchLocation, SystemStatus } from '../lib/types';
 import type { AgyModelsState, ChatCodexProfile } from '../components/UnifiedModelMenu';
@@ -20,11 +20,19 @@ const EditorPanel = lazy(() => import('../components/EditorPanel').then(m => ({ 
 const GitPanel = lazy(() => import('../components/GitPanel').then(m => ({ default: m.GitPanel })));
 const TerminalDrawer = lazy(() => import('../components/TerminalDrawer').then(m => ({ default: m.TerminalDrawer })));
 const compactViews = [
-  { id: 'explorer', label: 'Files', Icon: FolderOpen }, { id: 'git', label: 'Git', Icon: GitBranch },
+  { id: 'explorer', label: 'Files', Icon: FolderOpen },
   { id: 'chat', label: 'Chat', Icon: Bot }, { id: 'editor', label: 'Editor', Icon: FileCode2 },
   { id: 'terminal', label: 'Terminal', Icon: Terminal },
 ] as const;
-type View = typeof compactViews[number]['id'] | 'inspector' | 'accounts' | 'skills' | 'history' | 'services' | 'tasks';
+const moreViews = [
+  { id: 'accounts', label: 'Accounts', Icon: UserRound },
+  { id: 'skills', label: 'Skills', Icon: Sparkles },
+  { id: 'tasks', label: 'Tasks', Icon: Activity },
+  { id: 'git', label: 'Git', Icon: GitBranch },
+  { id: 'services', label: 'Services', Icon: Server },
+  { id: 'inspector', label: 'Settings', Icon: Settings },
+] as const;
+type View = typeof compactViews[number]['id'] | 'git' | 'inspector' | 'accounts' | 'skills' | 'history' | 'services' | 'tasks';
 type RightPane = 'chat' | 'settings' | 'accounts' | 'skills' | 'history' | 'services' | 'tasks' | null;
 type Diff = { path: string; original: string; modified: string; context?: string };
 const minSidebarWidth = 244;
@@ -448,9 +456,25 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
     else { setRight('skills'); setCompactView('skills'); }
   }
 
-  function navigate(view: typeof compactViews[number]['id']) {
+  const moreDialog = useRef<HTMLDialogElement>(null);
+  const swipeStart = useRef<number | null>(null);
+  useEffect(() => {
+    const mobile = window.matchMedia('(max-width: 1000px)');
+    const dismiss = () => { if (!mobile.matches) moreDialog.current?.close(); };
+    mobile.addEventListener('change', dismiss);
+    return () => mobile.removeEventListener('change', dismiss);
+  }, []);
+
+  function navigate(view: Exclude<View, 'history'>) {
     switch (view) {
       case 'explorer': setLeft(true); setCompactView('explorer'); break;
+      case 'accounts': handleOpenAccounts(); break;
+      case 'skills': handleOpenSkills(); break;
+      case 'inspector': showSettings(); break;
+      case 'tasks':
+      case 'services':
+        if (admin && activeProject) { setRight(view); setCompactView(view); }
+        break;
       case 'git': setLeft(true); setShowGit(true); setCompactView('git'); break;
       case 'chat': openChat(); break;
       case 'editor': openEditor(); break;
@@ -531,7 +555,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
           <a href="/rest" target="_blank" rel="noopener noreferrer" className="ui-button" aria-label="Open API Client in new tab" title="API Client (new tab)"><Send size={17} /></a>
         )}
         <button type="button" className="ui-button ide-desktop" aria-label="Toggle chat sidebar" title="Toggle chat sidebar" aria-pressed={chatDocked} disabled={!activeProject || center !== 'editor'} onClick={() => setRight(prev => prev === 'chat' ? null : 'chat')}><PanelRight size={17} /></button>
-        <button type="button" className="ui-button" aria-label="Workspace settings" title="Workspace settings" aria-pressed={right === 'settings'} onClick={() => showSettings()}><Settings size={17} /></button>
+        <button type="button" className="ui-button ide-desktop" aria-label="Workspace settings" title="Workspace settings" aria-pressed={right === 'settings'} onClick={() => showSettings()}><Settings size={17} /></button>
         <button type="button" className="ui-button theme-button" aria-label="Toggle theme" title="Toggle theme" onClick={onToggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
         <button type="button" className="ui-button" aria-label={`Sign out ${user.username}`} title="Sign out" onClick={onLogout}><LogOut size={17} /></button>
       </div>
@@ -717,7 +741,37 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
     </footer>
     <nav className="ide-compact-nav" aria-label="Workspace views">
       {compactViews.map(({ id, label, Icon }) => <button key={id} type="button" className="ui-button" aria-pressed={compactView === id} disabled={!activeProject && id !== 'explorer' && id !== 'chat'} onClick={() => navigate(id)}><Icon size={16} /><span>{label}</span></button>)}
+      <button type="button" className="ui-button ide-more-trigger" aria-haspopup="dialog" aria-controls="workspace-more"
+        aria-pressed={moreViews.some(item => item.id === compactView)} onClick={() => moreDialog.current?.showModal()}>
+        <Ellipsis size={16} /><span>More</span>
+        {admin && activeProject && !!taskCount && <i aria-hidden="true" />}
+      </button>
     </nav>
+    <dialog ref={moreDialog} id="workspace-more" className="ide-more-sheet" aria-labelledby="workspace-more-title"
+      onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }}
+      onTouchStart={e => { swipeStart.current = e.currentTarget.scrollTop <= 0 ? e.touches[0].clientY : null; }}
+      onTouchEnd={e => {
+        if (swipeStart.current !== null && e.changedTouches[0].clientY - swipeStart.current > 64) e.currentTarget.close();
+        swipeStart.current = null;
+      }}>
+      <div className="ide-more-content">
+        <header><strong id="workspace-more-title">Workspace</strong>
+          <button type="button" className="ui-button" aria-label="Close menu" onClick={() => moreDialog.current?.close()}><X size={18} /></button>
+        </header>
+        <div className="ide-more-grid" data-admin={admin}>
+          {moreViews.map(({ id, label, Icon }) => {
+            const restricted = id === 'tasks' || id === 'services';
+            if (restricted && !admin) return null;
+            return <button key={id} type="button" className="ui-button" aria-pressed={compactView === id}
+              disabled={!activeProject && (restricted || id === 'git')}
+              onClick={() => { moreDialog.current?.close(); navigate(id); }}>
+              <Icon size={20} />{label}
+              {id === 'tasks' && activeProject && taskCount !== null && <small>{taskCount}</small>}
+            </button>;
+          })}
+        </div>
+      </div>
+    </dialog>
   </div>;
 }
 
