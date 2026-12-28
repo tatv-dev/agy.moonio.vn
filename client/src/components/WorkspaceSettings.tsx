@@ -358,7 +358,7 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
     {label && <p className="settings-status" role="status">{label}</p>}
     {error && <p className="chat-error" role="alert">{error}</p>}
     {status?.state === 'failed' && status.error && <p className="chat-error" role="alert">{status.error}</p>}
-    {notice && <p className="settings-positive" role="status">{notice}</p>}
+    {notice && <p className="sr-only" role="status">{notice}</p>}
 
     {pending && <>
       <div className="settings-actions">

@@ -413,7 +413,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
         </div>
 
         {error && <p className="chat-error" role="alert">{error}</p>}
-        {notice && <p className="settings-positive" role="status">{notice}</p>}
+        {notice && <p className="sr-only" role="status">{notice}</p>}
 
         {creating && (
           <form className="settings-form users-form" onSubmit={(e) => void handleCreate(e)}>

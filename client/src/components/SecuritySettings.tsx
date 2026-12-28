@@ -64,7 +64,7 @@ export function PasswordForm({ user, reset = false, onCancel }: {
         {!reset && <label>Confirm new password<div className="password-input-wrap"><input name="confirm-password" type={showConfirm ? 'text' : 'password'} required autoComplete="new-password" disabled={busy} value={confirmation} onChange={e => setConfirmation(e.target.value)} /><button type="button" className="password-toggle-btn" aria-label={showConfirm ? 'Hide password' : 'Show password'} aria-pressed={showConfirm} disabled={busy} onClick={() => setShowConfirm(v => !v)}>{showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}</button></div></label>}
         <p className="settings-note"><ShieldCheck size={15} /> Other workspace sessions will be signed out.</p>
         {error && <p className="chat-error" role="alert">{error}</p>}
-        {saved && <p className="settings-positive" role="status">Password updated. Other workspace sessions were signed out.</p>}
+        {saved && <p className="sr-only" role="status">Password updated. Other workspace sessions were signed out.</p>}
         <div className="settings-actions password-actions">
           <button type="submit" className="ui-button settings-save settings-icon-btn" aria-label="Update password" title="Update password" disabled={busy}><Check size={16} /></button>
           <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="Cancel" title="Cancel" disabled={busy} onClick={onCancel}><X size={16} /></button>

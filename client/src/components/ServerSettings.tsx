@@ -323,7 +323,7 @@ export function ServerSettings({ roots }: { roots: AllowedRoot[]; onOpenAccounts
       {checking && <p role="status">Checking server…</p>}
       {checkError && <p className="chat-error" role="alert">{checkError}{status && ' Showing the last successful check.'}</p>}
       {updateError && <p className="chat-error" role="alert">{updateError}</p>}
-      {updateNotice && <p className="settings-positive" role="status">{updateNotice}</p>}
+      {updateNotice && <p className="sr-only" role="status">{updateNotice}</p>}
       {status && <>
         <ul className="settings-audit-list">{status.runtimes.map(runtime => {
           const updateInfo = updates?.[runtime.id];
@@ -394,7 +394,7 @@ export function ServerSettings({ roots }: { roots: AllowedRoot[]; onOpenAccounts
       <p>Assign which Linux user and group run each CLI. Service account: <code>{identities ? identities.serviceAccount.label : '…'}</code>.</p>
       {identitiesLoading && <p role="status">Loading system users and groups…</p>}
       {identitiesError && <p className="chat-error" role="alert">{identitiesError}</p>}
-      {identitiesNotice && <p className="settings-positive" role="status">{identitiesNotice}</p>}
+      {identitiesNotice && <p className="sr-only" role="status">{identitiesNotice}</p>}
       {identities && !identities.canSwitchUser && (
         <p>Switching OS user/group requires running the AGY Control service as <code>root</code> on Linux. You can still inspect directory access below.</p>
       )}
@@ -652,7 +652,7 @@ export function ServerSettings({ roots }: { roots: AllowedRoot[]; onOpenAccounts
     <section className="settings-card" aria-labelledby="cache-heading">
       <header className="settings-card-heading"><Database size={17} /><h3 id="cache-heading">Server cache</h3></header>
       {loadingCache && <p role="status">Loading cache information…</p>}
-      {notice && <p className="settings-positive" role="status">{notice}</p>}
+      {notice && <p className="sr-only" role="status">{notice}</p>}
       {cacheError && <p className="chat-error" role="alert">{cacheError}</p>}
       {cacheError && !caches && <div className="settings-actions"><button type="button" className="ui-button settings-secondary" disabled={loadingCache} onClick={() => { setCacheError(''); setLoadingCache(true); setCacheCycle(v => v + 1); }}>Retry</button></div>}
       {caches && ['AGY CLI', 'Codex CLI', 'Diagnostics'].map(group => {

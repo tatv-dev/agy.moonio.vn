@@ -443,7 +443,6 @@ button.chat-tool-loc:hover { border-color: var(--accent); background: var(--hove
 .settings-card .work-primary { color: var(--accent-fg); font-weight: 650; }
 .settings-card .work-primary:hover:not(:disabled) { background: var(--accent); color: var(--accent-fg); filter: brightness(.94); }
 .settings-card .settings-danger, .settings-card .chat-error { color: var(--danger); }
-.settings-card .settings-positive { color: var(--success); }
 .settings-status { width: fit-content; padding: 2px 7px; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; font-weight: 600; }
 .settings-status[data-tone="positive"] { color: var(--success); }
 .settings-status[data-tone="warning"] { color: var(--warning); }
