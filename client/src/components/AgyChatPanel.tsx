@@ -672,8 +672,24 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               setModelError('');
               break;
             }
+            if (session.mode === 'external') {
+              const id = nextModels.currentId;
+              if (typeof id === 'string' && id && id !== session.external_model_id) {
+                setSession(current => current?.id === session.id && current.mode === 'external' ? { ...current, external_model_id: id } : current);
+                setSessions(previous => previous.map(item => item.id === session.id && item.mode === 'external' ? { ...item, external_model_id: id } : item));
+              }
+              setChanging(false);
+              setModelError('');
+              if (queued.current?.id === session.id) {
+                const first = queued.current;
+                queued.current = null;
+                sending.current = true;
+                publish(first.text, first.attachments, ws);
+              }
+              break;
+            }
             setModels(nextModels);
-            if (session.mode !== 'codex' && nextModels.options.length) {
+            if (session.mode === 'acp' && nextModels.options.length) {
               setAgyCatalog(nextModels);
               onAgyCatalogChange?.(nextModels);
             }
@@ -813,7 +829,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     if (busy || (targetProvider === 'codex' && !codexConnected) || ((targetProvider === 'local' || targetProvider === 'external') && !modelId)) return;
     setBusy(true); setError('');
     try {
-      if (!pendingSelection.current && defaultModel && defaultModel.provider === targetProvider) {
+      if (!pendingSelection.current && defaultModel && defaultModel.provider === targetProvider && targetProvider !== 'local' && targetProvider !== 'external') {
         pendingSelection.current = {
           provider: targetProvider,
           modelId: defaultModel.modelId,
@@ -1041,7 +1057,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     setBusy(true); setError(''); setModelError('');
     try {
       pendingReasoning.current = null;
-      pendingSelection.current = targetProvider !== 'local' && modelId ? { provider: targetProvider, modelId, reasoningId } : null;
+      pendingSelection.current = targetProvider !== 'local' && targetProvider !== 'external' && modelId ? { provider: targetProvider, modelId, reasoningId } : null;
       const data = await api<{ session: AgentSession }>(`/api/sessions/${encodeURIComponent(session.id)}/provider`, {
         method: 'POST',
         body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'codex' ? { codexProfileId: codexProfile?.id } : {}), ...((targetProvider === 'local' || targetProvider === 'external') ? { modelId } : {}) }),
@@ -1050,7 +1066,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       setSession(data.session);
       setSessions(previous => previous.map(item => item.id === data.session.id ? data.session : item));
       setProviderNotice(targetProvider === selectedProvider
-        ? 'Local model changed for this conversation.'
+        ? (targetProvider === 'external' ? 'External model changed for this conversation.' : 'Local model changed for this conversation.')
         : `Switched to ${providerLabel(targetProvider)} in this conversation. Context carries over on your next message.`);
     } catch (err) {
       pendingSelection.current = null;

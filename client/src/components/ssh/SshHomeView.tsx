@@ -4,6 +4,7 @@ import {
   Cloud,
   Copy,
   KeyRound,
+  Loader2,
   Pencil,
   Play,
   Plus,
@@ -234,7 +235,9 @@ export function SshHomeView({ servers, loading, onRefresh, onOpenServer }: SshHo
                     ) : (
                       <code>{s.host}:{s.port}</code>
                     )}
-                    {testResult?.id === s.id && (
+                    {testingId === s.id ? (
+                      <span className="settings-status ssh-test-badge">Testing…</span>
+                    ) : testResult?.id === s.id && (
                       <span
                         className="settings-status ssh-test-badge"
                         data-tone={testResult.ok ? 'positive' : 'danger'}
@@ -273,10 +276,11 @@ export function SshHomeView({ servers, loading, onRefresh, onOpenServer }: SshHo
                         className="ui-button settings-secondary ssh-icon-btn"
                         onClick={() => void handleTest(s)}
                         disabled={testingId === s.id}
-                        title="Test connection"
-                        aria-label={`Test ${s.name}`}
+                        aria-busy={testingId === s.id}
+                        title={testingId === s.id ? 'Testing connection…' : 'Test connection'}
+                        aria-label={testingId === s.id ? `Testing ${s.name}` : `Test ${s.name}`}
                       >
-                        <Zap size={14} className={testingId === s.id ? 'ssh-spin' : ''} />
+                        {testingId === s.id ? <Loader2 size={14} className="ssh-spin" /> : <Zap size={14} />}
                       </button>
                       <button
                         type="button"

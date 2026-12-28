@@ -125,6 +125,13 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [confirmation, setConfirmation] = useState<ConfirmAction | null>(null);
   const confirmTrigger = useRef<HTMLElement | null>(null);
   const activeProject = projects.find(item => item.id === projectId) ?? null;
+  useEffect(() => {
+    const projectLabel = activeProject
+      ? (activeProject.name.trim() || activeProject.root_path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '')
+      : '';
+    document.title = projectLabel ? `Chat - ${projectLabel}` : 'AGY Control';
+    return () => { document.title = 'AGY Control'; };
+  }, [activeProject]);
   const scope = useRef(projectId);
   const admin = user.role === 'admin';
   const inspector = right === 'settings';
