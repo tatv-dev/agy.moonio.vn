@@ -1835,11 +1835,63 @@ button.ssh-top-tab[data-active="true"] { border-color: var(--accent); background
 .rest-script-editor-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--border); background: var(--surface); font-size: 11.5px; }
 .rest-script-editor-bar strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rest-script-editor-actions { display: flex; align-items: center; gap: 4px; flex: none; }
-@media (max-width: 720px) {
-  .rest-workbench { flex-direction: column; }
-  .rest-sidebar { width: 100%; max-height: 30dvh; border-right: 0; border-bottom: 1px solid var(--border); }
-  .rest-sidebar-splitter, .rest-ai-splitter { display: none; }
-  .rest-ai-sidebar { width: 100%; max-height: 45dvh; border-left: 0; border-top: 1px solid var(--border); }
+/* Shared navigation for the standalone tools. Keep tab overflow inside its strip. */
+@media (max-width: 960px) {
+  .ssh-app { min-width: 0; overflow: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .ssh-app > .ssh-tabstrip { min-width: 0; height: auto; padding: 5px 6px; gap: 5px; }
+  .ssh-tabstrip .ssh-top-actions { gap: 3px; }
+  .ssh-tabstrip .ssh-top-actions .ui-button { min-height: 36px; min-width: 36px; padding: 0 6px; }
+  .ssh-tabstrip .ssh-tabs-scroll { overscroll-behavior-x: contain; scrollbar-width: none; }
+  .ssh-tabstrip .ssh-top-tab { min-height: 36px; }
+  .ssh-tabstrip .ssh-top-tab-wrap { max-width: 60vw; padding: 0; }
+  .ssh-tabstrip .ssh-top-tab-wrap .ssh-top-tab { min-width: 0; }
+  .ssh-tabstrip .ssh-top-tab-wrap .ssh-top-tab span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .ssh-tabstrip .ssh-subtab-close { flex: none; width: 32px; height: 36px; }
+  .ssh-app .ssh-modal-backdrop { padding: 8px; grid-template-columns: minmax(0, 1fr); }
+  .ssh-app .ssh-modal-body { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .ssh-app .ssh-modal-footer { flex-wrap: wrap; }
+  .ssh-app .ssh-modal-footer button { min-height: 38px; }
+  .rest-app .rest-env-var-row input[type="text"] { height: 36px; }
+  .rest-app .ssh-tabstrip { flex-wrap: wrap; }
+  .rest-app .ssh-top-actions { order: -1; flex: 1 0 100%; min-width: 0; }
+  .rest-app .rest-env-select { flex: 1; min-width: 0; }
+  .rest-app .rest-env-select select { width: 100%; min-height: 36px; padding-right: 32px; }
+  .rest-app .rest-tabs-bar .ssh-top-tab-wrap { flex: none; max-width: min(50vw, 210px); }
+  .rest-app .rest-tabs-bar .ssh-top-tab { flex: auto; }
+  .rest-app .rest-tab-add { position: sticky; right: 0; min-width: 36px; min-height: 36px; background: var(--surface-2); }
+  .rest-sidebar-splitter, .rest-ai-splitter,
+  .rest-app:not([data-pane="library"]) .rest-sidebar,
+  .rest-app:not([data-pane="editor"]) :is(.rest-main, .rest-tabs-bar) { display: none; }
+  .rest-app :is(.rest-sidebar, .rest-ai-sidebar) { flex: 1; min-width: 0; width: 100%; border: 0; }
+  .rest-app .ssh-top-actions :is([aria-expanded="true"], [aria-pressed="true"]) { color: var(--accent); border-color: var(--accent); }
+  .rest-app :is(.rest-sidebar-modes, .rest-ai-tabs) .ssh-conn-btn { min-height: 38px; }
+  .rest-sidebar-tools { flex-wrap: wrap; }
+  .rest-sidebar-tools input { flex-basis: 100px; }
+  .rest-app :is(.rest-sidebar-tools, .rest-req-row, .rest-ai-header) button { min-height: 36px; }
+  .rest-app .rest-req-row .ssh-icon-btn { min-width: 32px; }
+  .rest-home { padding: 12px; }
+  .rest-home-card, .rest-home-recent { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+  .rest-env-tab-bar, .rest-env-tab-subbar { flex-wrap: wrap; padding: 6px 8px; gap: 6px; }
+  .rest-env-tab-title { flex-basis: 180px; }
+  .rest-env-tab-bar .rest-env-actions { max-width: 100%; overflow-x: auto; }
+  .rest-env-tab-bar .rest-env-actions .ui-button { flex: none; min-height: 36px; }
+  .rest-env-tab-body { padding: 8px; }
+  .rest-env-tab-row, .rest-env-tab-grid-head { gap: 5px; padding-inline: 3px; grid-template-columns: 21px minmax(0, 1fr) minmax(0, 1.25fr) 30px; }
+  .rest-env-tab-row input[type="text"] { min-width: 0; min-height: 36px; }
+}
+@media (max-width: 560px) {
+  .rest-home-quick-grid { grid-template-columns: minmax(0, 1fr); }
+  .rest-home-action-card { min-height: 58px; padding: 8px 10px; }
+  .rest-app .ssh-top-actions button[aria-pressed] span { display: none; }
+  .rest-app .ssh-top-actions .ui-button { min-width: 33px; padding-inline: 4px; }
+  .rest-app .rest-env-select select { padding-left: 6px; }
+  .rest-env-tab-footer { padding: 5px 8px; }
+  .rest-ai-tabs .ssh-conn-btn { padding-inline: 5px; }
+}
+@media (min-width: 740px) and (max-width: 960px) {
+  .rest-app .ssh-top-actions { order: 0; flex: none; }
+  .rest-app .rest-env-select { flex: none; }
+  .rest-app:not([data-pane="editor"]) .ssh-top-actions { flex: 1; }
 }
 
 .cache-group { min-width: 0; overflow-x: auto; border: 1px solid var(--border); border-radius: 9px; }

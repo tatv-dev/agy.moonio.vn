@@ -1,0 +1,95 @@
+.db-app .db-mobile-tables,
+.db-app .db-apply-filter { display: none; }
+
+@media (max-width: 800px) {
+  .db-app .ssh-home { padding: 10px; gap: 10px; }
+  .db-app .ssh-home-bar { flex-wrap: nowrap; align-items: flex-start; gap: 8px; }
+  .db-app .ssh-home-filters { flex-wrap: wrap; min-width: 0; }
+  .db-app .ssh-search { flex: 1 1 200px; min-width: 0; max-width: none; min-height: 40px; }
+  .db-app .ssh-tag-filter { flex: 1 1 128px; min-width: 0; }
+  .db-app .ssh-main :is(input:not([type='checkbox']), textarea, select) { min-width: 0; font-size: 16px; }
+  .db-app .settings-select { min-height: 40px; padding: 5px 34px 5px 10px; }
+  .db-app .settings-select:disabled { opacity: .55; cursor: not-allowed; }
+  .db-app .ssh-main :is(.ssh-icon-btn, .popup-btn) { min-inline-size: 38px; min-height: 40px; }
+
+  /* Only the connection list becomes cards; query results stay tabular. */
+  .db-app .ssh-table-wrap { border: 0; background: transparent; }
+  .db-app .ssh-table { display: block; min-width: 0; }
+  .db-app .ssh-table thead { display: none; }
+  .db-app .ssh-table tbody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .db-app .ssh-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .db-app .ssh-table td { min-width: 0; border: 0; padding: 0; }
+  .db-app .ssh-table td:not(:nth-child(-n+2)), .db-app .ssh-table td[colspan] { grid-column: 1 / -1; }
+  .db-app .ssh-table :is(td, code, .settings-status, .settings-table-sub) { white-space: normal; overflow-wrap: anywhere; }
+  .db-app .ssh-table td[data-label] { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+  .db-app .ssh-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 12px; }
+  .db-app .ssh-table td:has(> .ssh-tags-cell:empty) { display: none; }
+  .db-app .ssh-row-actions { display: flex; justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--border); }
+  .db-app .ssh-color-popover { width: min(240px, 80vw); flex-wrap: wrap; }
+
+  .db-app .db-workspace { flex-direction: column; min-width: 0; }
+  .db-app .db-mobile-tables {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .db-app .db-mobile-tables span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); text-align: right; }
+  .db-app .db-mobile-tables[aria-expanded='true'] svg:last-child { transform: rotate(180deg); }
+  .db-app [data-tables-open='false'] .db-sidebar,
+  .db-app [data-tables-open='true'] .db-main-pane,
+  .db-app .db-version-badge { display: none; }
+  .db-app .db-sidebar { width: 100%; flex: 1; max-height: none; border: 0; }
+  .db-app .db-sidebar-filter input, .db-app .db-table-item { min-height: 42px; }
+  .db-app .db-table-item { font-size: 14px; }
+  .db-app .ssh-subtabs { padding: 4px 6px; gap: 4px; }
+  .db-app .ssh-subtab { flex: none; }
+  .db-app .ssh-subtab-btn, .db-app .ssh-subtabs .ssh-subtab-close { height: 38px; }
+  .db-app .ssh-subtabs .ssh-subtab-close { width: 32px; }
+  .db-app .ssh-sftp-toolbar { padding: 6px; gap: 6px; }
+  .db-app .ssh-path-form { display: flex; flex: 1 1 300px; min-width: 0; gap: 6px; }
+  .db-app .db-apply-filter { display: inline-flex; }
+  .db-app .ssh-sftp-actions { max-width: 100%; overflow-x: auto; }
+  .db-app .db-page-info { padding: 0 2px; }
+  .db-app .ssh-sftp-error { overflow: auto; max-height: 20dvh; overflow-wrap: anywhere; }
+  .db-app .db-grid th { position: sticky; top: 0; z-index: 1; }
+  .db-app .db-grid :is(th, td) { height: 42px; }
+  .db-app .db-structure-body { grid-template-columns: minmax(0, 1fr); padding: 10px; }
+  .db-app .db-ddl-pre { overflow-wrap: anywhere; }
+  .db-app .db-sql-editor { height: 24dvh; min-height: 64px; }
+
+  .db-app .ssh-modal-backdrop { padding: 8px; }
+  .db-app .ssh-modal { max-height: calc(100dvh - 16px); }
+  .db-app .ssh-modal-body { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .db-app .ssh-modal :is(.ssh-field, .ssh-modal-header, .chat-error) { min-width: 0; overflow-wrap: anywhere; }
+  .db-app .ssh-color-row { flex-wrap: wrap; }
+  .db-app .ssh-conn-btn { min-height: 40px; white-space: normal; }
+}
+
+@media (max-width: 540px) {
+  .db-app .ssh-form-grid, .db-app .db-conn-toggle-3 { grid-template-columns: minmax(0, 1fr); }
+  .db-app .ssh-path-form { flex-basis: 100%; }
+  .db-app .ssh-path-form + .ssh-sftp-actions { width: 100%; justify-content: space-between; }
+}
+
+@media (max-width: 800px) and (max-height: 480px) {
+  .db-app .db-tab-content { overflow-y: auto; }
+  .db-app .db-grid-wrap { min-height: 130px; }
+}

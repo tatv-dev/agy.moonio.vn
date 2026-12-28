@@ -31,6 +31,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import '../../styles/rest-editor-mobile.css';
 import { SidebarSplitter, clamp } from '../SidebarSplitter';
 import { CODE_LANGUAGES, CODE_LANGUAGE_LABELS, generateCodeSnippet, type CodeLanguage } from './codegen';
 import {
@@ -317,6 +318,10 @@ function SearchHighlightedView({ text, query }: { text: string; query: string })
 export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChange, onSend, onSave }: RestRequestEditorProps) {
   const splitRef = useRef<HTMLDivElement>(null);
   const savedShareRef = useRef(46);
+  const [mobilePane, setMobilePane] = useState<'request' | 'response'>('request');
+  useEffect(() => {
+    if (tab.sending) setMobilePane('response');
+  }, [tab.sending]);
   const [reqShare, setReqShare] = useState(() => {
     const v = Number(localStorage.getItem('agy-rest-split') ?? 46);
     return clamp(Number.isFinite(v) ? Math.round(v) : 46, 18, 82);
@@ -461,6 +466,7 @@ export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChan
   return (
     <div
       className="rest-editor"
+      data-mobile-pane={mobilePane}
       hidden={!active}
       onKeyDown={(e) => {
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -496,6 +502,10 @@ export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChan
         <input
           type="text"
           className="rest-url-input"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           value={tab.url}
           onChange={(e) => handleUrlChange(e.target.value)}
           onPaste={handleUrlPaste}
@@ -553,6 +563,15 @@ export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChan
           <Save size={15} />
         </button>
       </form>
+
+      <div className="rest-pane-switch" role="group" aria-label="Editor pane">
+        <button type="button" aria-pressed={mobilePane === 'request'} onClick={() => setMobilePane('request')}>
+          Request
+        </button>
+        <button type="button" aria-pressed={mobilePane === 'response'} onClick={() => setMobilePane('response')}>
+          Response {tab.sending ? '…' : tab.error ? '· Error' : tab.response?.status}
+        </button>
+      </div>
 
       <div ref={splitRef} className="rest-split" style={{ '--rest-req-share': `${reqShare}%` } as CSSProperties}>
         <section id={`rest-req-${tab.tabId}`} className="rest-pane">
@@ -1044,6 +1063,7 @@ export function RestRequestEditor({ tab, active, activeEnvVariables = [], onChan
               <button
                 type="button"
                 className="rest-res-icon-btn"
+                data-maximize-response
                 onClick={toggleResMaximize}
                 title={resMaximized ? 'Restore pane size' : 'Maximize response pane'}
                 aria-label={resMaximized ? 'Restore pane size' : 'Maximize response pane'}

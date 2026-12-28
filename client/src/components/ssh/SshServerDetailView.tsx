@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FolderTree, Plus, Terminal, X } from 'lucide-react';
 import { SshSftpView } from './SshSftpView';
 import { SshTerminalView } from './SshTerminalView';
@@ -22,6 +22,11 @@ export function SshServerDetailView({ server, theme, active }: SshServerDetailVi
     { id: 'sftp-1', type: 'sftp', name: 'SFTP 1' },
   ]);
   const [activeId, setActiveId] = useState('term-1');
+
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (active) tabsRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [active, activeId]);
 
   function addSession(type: 'terminal' | 'sftp') {
     const count = sessions.filter((s) => s.type === type).length + 1;
@@ -47,7 +52,7 @@ export function SshServerDetailView({ server, theme, active }: SshServerDetailVi
   return (
     <div className="ssh-detail" hidden={!active}>
       <div className="ssh-subtabs">
-        <div className="ssh-subtabs-list" role="tablist">
+        <div ref={tabsRef} className="ssh-subtabs-list" role="tablist">
           {sessions.map((tab) => {
             const isActive = tab.id === activeId;
             return (

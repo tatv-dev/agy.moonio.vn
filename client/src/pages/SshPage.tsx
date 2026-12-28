@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import '../styles/ssh-mobile.css';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Home, LogOut, Moon, Server, Sun, X } from 'lucide-react';
 import { SshHomeView } from '../components/ssh/SshHomeView';
 import { SshServerDetailView } from '../components/ssh/SshServerDetailView';
@@ -18,6 +19,11 @@ export function SshPage({ user, theme, onToggleTheme, onLogout }: SshPageProps) 
   const [loading, setLoading] = useState(true);
   const [openTabs, setOpenTabs] = useState<SshServer[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>('home');
+
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabsRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeTabId]);
 
   const loadServers = useCallback(async () => {
     setLoading(true);
@@ -62,7 +68,7 @@ export function SshPage({ user, theme, onToggleTheme, onLogout }: SshPageProps) 
   return (
     <div className="ssh-app">
       <header className="ssh-tabstrip">
-        <div className="ssh-tabs-scroll" role="tablist" aria-label="SSH connections">
+        <div ref={tabsRef} className="ssh-tabs-scroll" role="tablist" aria-label="SSH connections">
           <button
             type="button"
             role="tab"

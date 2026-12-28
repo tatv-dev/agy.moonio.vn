@@ -265,7 +265,7 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
         </div>
       </div>
 
-      <div className="flex lg:hidden items-center gap-1 px-2 py-1 border-b overflow-x-auto shrink-0 font-mono text-[11px]"
+      <div className="ssh-terminal-keys"
         style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
       >
         {[
@@ -275,13 +275,15 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
           { label: 'Ctrl+D', seq: '\x04' },
           { label: 'Up', seq: '\x1b[A' },
           { label: 'Down', seq: '\x1b[B' },
+          { label: 'Left', seq: '\x1b[D' },
+          { label: 'Right', seq: '\x1b[C' },
           { label: 'Enter', seq: '\r' },
         ].map((k) => (
           <button
             key={k.label}
             type="button"
             onClick={() => sendKey(k.seq)}
-            className="px-2 py-1 border shrink-0 cursor-pointer"
+            onMouseDown={(event) => event.preventDefault()}
             style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
           >
             {k.label}

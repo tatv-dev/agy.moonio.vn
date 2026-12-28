@@ -1,0 +1,119 @@
+.ssh-terminal-keys, .ssh-sftp-actions .ssh-open-entry { display: none; }
+
+@media (max-width: 1023px), (pointer: coarse) {
+  .ssh-terminal-keys, .ssh-main .ssh-sftp-actions {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: thin;
+  }
+  .ssh-terminal-keys {
+    flex: none;
+    padding: 4px 6px;
+    border-bottom: 1px solid;
+  }
+  .ssh-terminal-keys button {
+    flex: none;
+    min-width: 38px;
+    min-height: 36px;
+    padding: 0 8px;
+    border: 1px solid;
+    border-radius: 6px;
+    font: 12px ui-monospace, monospace;
+    cursor: pointer;
+  }
+  .ssh-main .ssh-icon-btn, .ssh-main .popup-btn {
+    flex: none;
+    min-inline-size: 38px;
+    min-height: 38px;
+  }
+  .ssh-main .ssh-open-entry { display: inline-flex; flex: none; min-height: 38px; }
+  .ssh-main .ssh-sftp-actions { max-width: 100%; }
+  .ssh-main .ssh-subtab { flex: none; }
+  .ssh-tabstrip .ssh-top-tab, .ssh-main .ssh-subtab-btn { height: 36px; }
+  .ssh-tabstrip .ssh-top-tab span:last-child {
+    max-width: min(34vw, 200px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ssh-tabstrip .ssh-subtab-close, .ssh-main .ssh-subtab-close { width: 32px; height: 34px; }
+  .ssh-main .ssh-color-swatch { width: 28px; height: 28px; }
+  .ssh-main .ssh-color-popover { flex-wrap: wrap; width: min(286px, 100%); top: 100%; }
+  .ssh-main .ssh-color-dot { width: 20px; height: 20px; }
+  .ssh-main :is(.ssh-field, .ssh-path-form, .ssh-search) :is(input, textarea, select),
+  .ssh-main .ssh-tag-filter select, .ssh-main .ssh-editor-textarea {
+    min-width: 0;
+    min-height: 38px;
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 900px) {
+  .ssh-main .ssh-home { padding: 10px; gap: 10px; }
+  .ssh-main .ssh-home-filters { min-width: 0; }
+  .ssh-main .ssh-search { min-width: 0; max-width: none; }
+  .ssh-main .ssh-tag-filter { width: min(40%, 160px); }
+  .ssh-main .ssh-table-wrap { flex: none; overflow: visible; border: none; background: none; }
+  .ssh-main .ssh-table, .ssh-main .ssh-table tbody { display: grid; min-width: 0; gap: 10px; }
+  .ssh-main .ssh-table thead { display: none; }
+  .ssh-main .ssh-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  .ssh-main .ssh-table td {
+    grid-column: 1 / -1;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border: 0;
+    padding: 0;
+  }
+  .ssh-main .ssh-table td:nth-child(3) { grid-column: 1; }
+  .ssh-main .ssh-table td:nth-child(3)::before { content: 'User: '; color: var(--muted); }
+  .ssh-main .ssh-table td:nth-child(4) { grid-column: 2; }
+  .ssh-main .ssh-table .settings-status { white-space: normal; max-width: 100%; }
+  .ssh-main .ssh-row-actions { justify-content: space-between; flex-wrap: wrap; }
+  .ssh-main .ssh-sftp-actions { flex-basis: 100%; }
+  .ssh-main .ssh-path-form { min-width: 0; }
+  .ssh-main :is(.ssh-sftp-toolbar, .ssh-terminal-toolbar, .ssh-subtabs) { gap: 5px; padding: 4px 6px; }
+  .ssh-main .ssh-terminal-toolbar { flex-wrap: nowrap; }
+  .ssh-main .ssh-terminal-actions { min-width: 0; overflow-x: auto; }
+  .ssh-main .ssh-terminal-toolbar .settings-status {
+    min-width: 70px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ssh-main .ssh-terminal-canvas { padding: 3px; overflow: hidden; }
+  .ssh-main .ssh-sftp-error { max-height: 20dvh; overflow: auto; overflow-wrap: anywhere; }
+  .ssh-main .ssh-modal-backdrop { grid-template-columns: minmax(0, 1fr); padding: 8px; }
+  .ssh-main :is(.ssh-modal, .ssh-editor-modal) { max-height: calc(100dvh - 16px); }
+  .ssh-main .ssh-modal-body { padding: 12px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+  .ssh-main :is(.ssh-field, .ssh-secret-wrap) { min-width: 0; }
+  .ssh-main .ssh-conn-btn { min-height: 40px; }
+  .ssh-main .ssh-modal-header { flex: none; padding: 8px 10px; }
+  .ssh-main .ssh-editor-title strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ssh-main .ssh-editor-modal .settings-status { max-width: 28vw; overflow-wrap: anywhere; max-height: 12dvh; overflow: auto; }
+}
+
+@media (max-width: 600px) {
+  .ssh-main .ssh-home-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+  .ssh-main .ssh-home-filters { display: contents; }
+  .ssh-main .ssh-home-actions { grid-area: 1 / 2; }
+  .ssh-main .ssh-tag-filter { grid-column: 1 / -1; width: 100%; }
+  .ssh-main .ssh-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .ssh-main .ssh-editor-modal { height: 100%; }
+  .ssh-main .ssh-sftp-table, .ssh-main .ssh-sftp-table :is(thead, tbody) { display: block; }
+  .ssh-main .ssh-sftp-table tr { display: flex; flex-wrap: wrap; align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+  .ssh-main .ssh-sftp-table :is(td, th) { border: 0; padding: 4px; white-space: normal; overflow-wrap: anywhere; }
+  .ssh-main .ssh-sftp-table th { flex: auto; text-align: center; padding-block: 10px; }
+  .ssh-main .ssh-sftp-table td:first-child { flex: 0 0 100%; min-width: 0; }
+  .ssh-main .ssh-sftp-table td:not(:first-child) { color: var(--muted); font-size: 12px; }
+  .ssh-main .ssh-sftp-table td:last-child { margin-left: auto; }
+}

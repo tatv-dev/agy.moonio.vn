@@ -1,0 +1,154 @@
+.rest-pane-switch {
+  display: none;
+}
+
+/* Keep both panes mounted so switching preserves drafts, search and scroll. */
+@media (max-width: 900px), (max-height: 560px) {
+  .rest-editor {
+    min-width: 0;
+    overflow: auto;
+    --rest-target: 40px;
+  }
+
+  .rest-editor .rest-pane-switch {
+    display: flex;
+    flex: none;
+    gap: 4px;
+    padding: 4px 8px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .rest-pane-switch button {
+    flex: 1;
+    min-height: var(--rest-target);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .rest-pane-switch button[aria-pressed="true"] {
+    color: var(--accent);
+    border-color: var(--border);
+    background: var(--surface);
+  }
+
+  .rest-editor .rest-split {
+    display: flex;
+    min-height: 0;
+  }
+
+  .rest-editor .rest-split-bar,
+  .rest-editor [data-maximize-response],
+  .rest-editor[data-mobile-pane="request"] .rest-response-pane,
+  .rest-editor[data-mobile-pane="response"] .rest-pane:not(.rest-response-pane) {
+    display: none;
+  }
+
+  /* Let toolbars scroll away if the keyboard leaves little vertical space. */
+  .rest-editor .rest-pane {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+  }
+
+  .rest-editor .rest-pane > .rest-pane-body {
+    min-height: 180px;
+  }
+
+  .rest-editor :is(.rest-body-box, .rest-auth-box) {
+    height: auto;
+    min-height: 100%;
+  }
+
+  .rest-editor .rest-body-box > .rest-pane-body {
+    flex: auto;
+    overflow: visible;
+  }
+
+  .rest-editor .rest-url-bar {
+    flex-wrap: wrap;
+    padding: 6px 8px;
+  }
+
+  .rest-editor .rest-toast {
+    order: 2;
+    width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .rest-editor :is(.rest-url-bar .ssh-icon-btn, .rest-res-icon-btn, .rest-res-search .ssh-subtab-close, .popup-btn) {
+    min-width: var(--rest-target);
+    min-height: var(--rest-target);
+    flex: none;
+  }
+
+  .rest-editor :is(.ssh-subtab-btn, .settings-compact-btn, .rest-res-tab, .rest-res-modes button, .rest-kv-tool-btn, .rest-quick-chip, .settings-toggle, .ssh-conn-btn) {
+    min-height: var(--rest-target);
+    flex: none;
+  }
+
+  .rest-editor :is(.rest-url-input, .ssh-field input, .rest-res-search input, .rest-kv-row input[type="text"], .settings-select, textarea) {
+    min-height: var(--rest-target);
+    font-size: 16px;
+  }
+
+  .rest-editor textarea[class], .rest-editor .ssh-field textarea { min-height: 160px; }
+  .rest-editor .rest-method-select { width: 124px; }
+  .rest-editor .settings-select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding: 5px 34px 5px 10px;
+    cursor: pointer;
+  }
+  .rest-editor .settings-select:disabled { opacity: .55; cursor: not-allowed; }
+  .rest-editor .settings-select-icon { right: 10px; pointer-events: none; }
+
+  .rest-editor :is(.ssh-subtabs-list, .rest-res-tabs, .rest-quick-chips) {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .rest-editor .ssh-subtab { height: auto; flex: none; }
+  .rest-editor .rest-quick-chip { white-space: nowrap; }
+  .rest-editor .rest-body-types { gap: 2px 14px; }
+  .rest-editor .rest-script-vars { overflow-wrap: anywhere; }
+
+  .rest-editor :is(.rest-res-header, .rest-res-meta, .rest-res-subbar) {
+    flex-wrap: wrap;
+    height: auto;
+    gap: 4px 8px;
+  }
+  .rest-editor .rest-res-tabs { height: auto; }
+  .rest-editor .rest-res-meta { max-width: 100%; }
+  .rest-editor .rest-res-meta:not(:has(.rest-status-pill)) { display: none; }
+  .rest-editor .rest-res-actions { margin-left: auto; }
+  .rest-editor .rest-kv-card { margin: 8px; }
+  .rest-editor :is(.rest-kv-head, .rest-kv-row) {
+    grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1.25fr) var(--rest-target);
+    padding: 4px;
+    gap: 4px;
+  }
+  .rest-editor .rest-kv-row input[type="checkbox"] { width: 22px; height: 22px; margin: auto; }
+  .rest-editor .ssh-modal { max-height: calc(100dvh - 24px); overflow: auto; }
+  .rest-editor .ssh-modal-body { min-width: 0; overflow: auto; }
+}
+
+@media (max-width: 580px) {
+  .rest-editor .rest-url-input { order: 1; flex: 1 0 100%; }
+  .rest-editor .rest-method-select { margin-right: auto; }
+  .rest-editor .rest-url-bar { gap: 4px; }
+  .rest-editor .ssh-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .rest-editor .rest-res-tabs { flex: 1 0 100%; }
+  .rest-editor .rest-res-meta { padding-bottom: 6px; }
+}
+
+@media (max-height: 560px) {
+  .rest-editor .rest-split { min-height: 280px; }
+}

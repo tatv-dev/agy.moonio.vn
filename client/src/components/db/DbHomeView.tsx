@@ -210,7 +210,7 @@ export function DbHomeView({ connections, loading, onRefresh, onOpenConnection }
                       <Database size={11} /> {c.engine === 'postgres' ? 'PostgreSQL' : c.engine === 'mongodb' ? 'MongoDB' : 'MySQL'}
                     </span>
                   </td>
-                  <td>
+                  <td data-label="Endpoint">
                     {c.connectionType === 'cloudflare' ? (
                       <div className="ssh-endpoint-cell">
                         <span className="settings-status ssh-inline-badge ssh-cf-badge"><Cloud size={11} /> CF Tunnel</span>
@@ -230,7 +230,7 @@ export function DbHomeView({ connections, loading, onRefresh, onOpenConnection }
                       </span>
                     )}
                   </td>
-                  <td>
+                  <td data-label="User / DB">
                     <code>{c.dbUser}</code>
                     {c.defaultDatabase && <span className="settings-table-sub"><code>{c.defaultDatabase}</code></span>}
                   </td>

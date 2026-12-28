@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import '../styles/db-mobile.css';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Database, Home, LogOut, Moon, Sun, X } from 'lucide-react';
 import { DbHomeView } from '../components/db/DbHomeView';
 import { DbWorkspaceView } from '../components/db/DbWorkspaceView';
@@ -18,6 +19,11 @@ export function DbPage({ user, theme, onToggleTheme, onLogout }: DbPageProps) {
   const [loading, setLoading] = useState(true);
   const [openTabs, setOpenTabs] = useState<DbConnection[]>([]);
   const [activeTabId, setActiveTabId] = useState('home');
+
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeTabId]);
 
   const loadConnections = useCallback(async () => {
     setLoading(true);
@@ -58,9 +64,9 @@ export function DbPage({ user, theme, onToggleTheme, onLogout }: DbPageProps) {
   }
 
   return (
-    <div className="ssh-app">
+    <div className="ssh-app db-app">
       <header className="ssh-tabstrip">
-        <div className="ssh-tabs-scroll" role="tablist" aria-label="Database connections">
+        <div ref={tabsRef} className="ssh-tabs-scroll" role="tablist" aria-label="Database connections">
           <button
             type="button"
             role="tab"

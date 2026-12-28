@@ -22,6 +22,7 @@ import {
   Layers,
   LogOut,
   Moon,
+  PanelLeft,
   PanelRightClose,
   PanelRightOpen,
   Pencil,
@@ -133,7 +134,20 @@ export function RestPage({
   });
   const [sidebarWidthLimit, setSidebarWidthLimit] =
     useState(maxRestSidebarWidth);
-  const [aiOpen, setAiOpen] = useState(() => canChatRest);
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 960px)').matches);
+  const [mobilePane, setMobilePane] = useState<'library' | 'editor' | 'tools'>('editor');
+  const [desktopAiOpen, setDesktopAiOpen] = useState(() => canChatRest);
+  const aiOpen = compact ? mobilePane === 'tools' : desktopAiOpen;
+  function setAiOpen(open: boolean) {
+    if (compact) setMobilePane(open ? 'tools' : 'editor');
+    else setDesktopAiOpen(open);
+  }
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 960px)');
+    const sync = () => { setCompact(media.matches); setMobilePane('editor'); };
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
   const [aiTab, setAiTab] = useState<"chat" | "files" | "environments">(() =>
     canChatRest ? "chat" : "environments",
   );
@@ -293,6 +307,12 @@ export function RestPage({
   const [tabs, setTabs] = useState<RestOpenTab[]>([]);
   const [envTabs, setEnvTabs] = useState<RestEnvTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>(HOME_TAB_ID);
+  const tabsBar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (compact && mobilePane === 'editor') {
+      tabsBar.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [activeTabId, compact, mobilePane]);
 
   const [saveModalTabId, setSaveModalTabId] = useState<string | null>(null);
   const [saveName, setSaveName] = useState("");
@@ -503,12 +523,14 @@ export function RestPage({
   }
 
   function openNewTab() {
+    setMobilePane('editor');
     const blank = makeBlankTab();
     setTabs((prev) => [...prev, blank]);
     setActiveTabId(blank.tabId);
   }
 
   function openEnvTab(env?: RestEnvironment) {
+    setMobilePane('editor');
     if (env) {
       const existing = envTabs.find((t) => t.envId === env.id);
       if (existing) {
@@ -607,6 +629,7 @@ export function RestPage({
   }
 
   function openSavedRequest(req: RestRequest) {
+    setMobilePane('editor');
     const existing = tabs.find((t) => t.savedId === req.id);
     if (existing) {
       setActiveTabId(existing.tabId);
@@ -637,6 +660,7 @@ export function RestPage({
   }
 
   function openHistoryItem(item: RestHistoryItem) {
+    setMobilePane('editor');
     const targetTabId = `hist-${item.id}`;
     const existing = tabs.find((t) => t.tabId === targetTabId);
     if (existing) {
@@ -1574,9 +1598,10 @@ export function RestPage({
   }
 
   return (
-    <div className="ssh-app">
+    <div className="ssh-app rest-app" data-pane={mobilePane}>
       <header className="ssh-tabstrip">
         <div
+          ref={tabsBar}
           className="ssh-tabs-scroll rest-tabs-bar"
           role="tablist"
           aria-label="API requests"
@@ -1592,7 +1617,7 @@ export function RestPage({
               className="ssh-top-tab rest-home-tab"
               data-active={isHomeActive}
               title="Home"
-              onClick={() => setActiveTabId(HOME_TAB_ID)}
+              onClick={() => { setMobilePane('editor'); setActiveTabId(HOME_TAB_ID); }}
             >
               <Home size={13} aria-hidden="true" />
               <span className="rest-tab-label">Home</span>
@@ -1615,7 +1640,7 @@ export function RestPage({
                   className="ssh-top-tab"
                   data-active={isActive}
                   title={`${tab.method} ${tab.url || tab.name}`}
-                  onClick={() => setActiveTabId(tab.tabId)}
+                  onClick={() => { setMobilePane('editor'); setActiveTabId(tab.tabId); }}
                 >
                   <span className="rest-method-pill" data-method={tab.method}>
                     {tab.method}
@@ -1652,7 +1677,7 @@ export function RestPage({
                   className="ssh-top-tab"
                   data-active={isActive}
                   title={`Environment: ${label}`}
-                  onClick={() => setActiveTabId(et.tabId)}
+                  onClick={() => { setMobilePane('editor'); setActiveTabId(et.tabId); }}
                 >
                   <span className="rest-method-pill rest-env-pill">ENV</span>
                   <span className="rest-tab-label">
@@ -1683,6 +1708,14 @@ export function RestPage({
         </div>
 
         <div className="ssh-top-actions">
+          {compact && (
+            <button type="button" className="ui-button settings-secondary ssh-icon-btn"
+              aria-label="Collections, environments and history" aria-controls="rest-sidebar"
+              aria-expanded={mobilePane === 'library'}
+              onClick={() => setMobilePane(mobilePane === 'library' ? 'editor' : 'library')}>
+              {mobilePane === 'library' ? <X size={17} /> : <PanelLeft size={17} />}
+            </button>
+          )}
           <span className="settings-select-wrap rest-env-select">
             <select
               className="settings-select"

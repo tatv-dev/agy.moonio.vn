@@ -303,8 +303,7 @@ export function SshSftpView({ serverId, active }: SshSftpViewProps) {
       void handleRename(selectedEntry);
     } else if (e.key === 'Enter' && selectedEntry) {
       e.preventDefault();
-      if (selectedEntry.isDir) void loadDir(sessionId, selectedEntry.path);
-      else void openEditor(selectedEntry);
+      openEntry(selectedEntry);
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const idx = sortedEntries.findIndex((item) => item.path === selectedPath);
@@ -317,6 +316,12 @@ export function SshSftpView({ serverId, active }: SshSftpViewProps) {
     e.preventDefault();
     setDragActive(false);
     void uploadFiles(e.dataTransfer.files);
+  }
+
+  function openEntry(entry: SftpEntry) {
+    if (!sessionId) return;
+    if (entry.isDir) void loadDir(sessionId, entry.path);
+    else void openEditor(entry);
   }
 
   return (
@@ -345,6 +350,7 @@ export function SshSftpView({ serverId, active }: SshSftpViewProps) {
         </form>
 
         <div className="ssh-sftp-actions">
+          <button type="button" className="ui-button ssh-open-entry" disabled={!selectedEntry || !sessionId} onClick={() => selectedEntry && openEntry(selectedEntry)}>Open</button>
           <button type="button" className="ui-button ssh-icon-btn" disabled={connecting} onClick={() => void connectSftp()} title="Reconnect SFTP" aria-label="Reconnect SFTP">
             <PlugZap size={14} />
           </button>
@@ -418,11 +424,7 @@ export function SshSftpView({ serverId, active }: SshSftpViewProps) {
                     key={entry.path}
                     data-selected={entry.path === selectedPath}
                     onClick={() => setSelectedPath(entry.path)}
-                    onDoubleClick={() => {
-                      if (!sessionId) return;
-                      if (entry.isDir) void loadDir(sessionId, entry.path);
-                      else void openEditor(entry);
-                    }}
+                    onDoubleClick={() => openEntry(entry)}
                   >
                     <td>
                       <div className="ssh-sftp-name">

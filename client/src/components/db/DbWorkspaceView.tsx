@@ -325,12 +325,25 @@ export function DbWorkspaceView({ connection, active }: DbWorkspaceViewProps) {
     if (mainTab === id) setMainTab('data');
   }
 
+  const [tablesOpen, setTablesOpen] = useState(false);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (active && !tablesOpen) {
+      tabsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [mainTab, active, tablesOpen]);
+
   const visibleTables = tables.filter((t) => t.name.toLowerCase().includes(tableFilter.trim().toLowerCase()));
   const activeQuery = queryTabs.find((q) => q.id === mainTab) ?? null;
   const totalPages = dataResult ? Math.max(1, Math.ceil(dataResult.total / dataResult.pageSize)) : 1;
 
   return (
-    <div className="db-workspace" hidden={!active}>
+    <div className="db-workspace" hidden={!active} data-tables-open={tablesOpen}>
+      <button type="button" className="db-mobile-tables" aria-expanded={tablesOpen} onClick={() => setTablesOpen(!tablesOpen)}>
+        <Table2 size={16} /> Tables
+        <span>{[activeDb, activeTable].filter(Boolean).join(' / ')}</span>
+        <ChevronDown size={16} />
+      </button>
       <aside className="db-sidebar">
         <div className="db-sidebar-top">
           <span className="settings-select-wrap">
@@ -387,6 +400,7 @@ export function DbWorkspaceView({ connection, active }: DbWorkspaceViewProps) {
                 className="db-table-item"
                 data-active={t.name === activeTable}
                 onClick={() => {
+                  setTablesOpen(false);
                   setActiveTable(t.name);
                   setPage(1);
                   setOrderBy('');
@@ -406,7 +420,7 @@ export function DbWorkspaceView({ connection, active }: DbWorkspaceViewProps) {
 
       <section className="db-main-pane">
         <div className="ssh-subtabs">
-          <div className="ssh-subtabs-list" role="tablist">
+          <div ref={tabsRef} className="ssh-subtabs-list" role="tablist">
             <div className="ssh-subtab" data-active={mainTab === 'data'}>
               <button type="button" role="tab" aria-selected={mainTab === 'data'} className="ssh-subtab-btn" onClick={() => setMainTab('data')}>
                 <Table2 size={13} /> <span>Data</span>
@@ -460,8 +474,12 @@ export function DbWorkspaceView({ connection, active }: DbWorkspaceViewProps) {
                   value={whereText}
                   onChange={(e) => setWhereText(e.target.value)}
                   placeholder={connection.engine === 'mongodb' ? 'JSON filter (e.g. {"status": "active"})' : "WHERE filter (e.g. id > 10 AND status = 'active')"}
+                  enterKeyHint="search"
                   aria-label="WHERE filter"
                 />
+                <button type="submit" className="ui-button ssh-icon-btn db-apply-filter" disabled={!sessionId || !activeTable || dataLoading} aria-label="Apply filter">
+                  <Check size={16} />
+                </button>
               </form>
 
               <div className="ssh-sftp-actions">
@@ -489,7 +507,7 @@ export function DbWorkspaceView({ connection, active }: DbWorkspaceViewProps) {
 
             <div className="db-grid-wrap">
               {!activeTable ? (
-                <div className="ssh-empty">Select a table from the left sidebar.</div>
+                <div className="ssh-empty">Choose a table to continue.</div>
               ) : dataLoading && !dataResult ? (
                 <div className="ssh-empty">Loading rows…</div>
               ) : dataResult ? (
@@ -570,7 +588,7 @@ export function DbWorkspaceView({ connection, active }: DbWorkspaceViewProps) {
         {mainTab === 'structure' && (
           <div className="db-tab-content db-structure-scroll">
             {!activeTable ? (
-              <div className="ssh-empty">Select a table from the left sidebar.</div>
+              <div className="ssh-empty">Choose a table to continue.</div>
             ) : structureLoading && !structure ? (
               <div className="ssh-empty">Loading structure…</div>
             ) : structure ? (
