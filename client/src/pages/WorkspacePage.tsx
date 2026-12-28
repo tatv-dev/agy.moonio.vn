@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Activity, Bot, ChevronDown, ChevronRight, Database, Ellipsis, FileCode2, FolderOpen, GitBranch, LogOut, Moon, PanelLeftClose, PanelLeftOpen, PanelRight, Send, Server, Settings, Sparkles, Sun, Terminal, UserRound, X } from 'lucide-react';
 import { api } from '../lib/api';
-import type { AllowedRoot, AuthUser, DefaultModelPref, GitStatusResult, OpenTab, Project, SearchLocation, SystemStatus } from '../lib/types';
+import type { AllowedRoot, AuthUser, DefaultModelPref, GitReposResult, GitStatusResult, OpenTab, Project, SearchLocation, SystemStatus } from '../lib/types';
 import type { AgyModelsState, ChatCodexProfile } from '../components/UnifiedModelMenu';
 import { ProjectSidebar } from '../components/ProjectSidebar';
 import { ProjectPickerPanel } from '../components/ProjectPickerPanel';
@@ -182,10 +182,24 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
       if (pending || document.visibilityState !== 'visible') return;
       pending = true;
       try {
-        const next = await api<GitStatusResult>(`/api/projects/${activeProjectId}/git/status`, {
+        const res = await api<GitReposResult>(`/api/projects/${activeProjectId}/git/repos`, {
           cache: 'no-store', signal: controller.signal,
         });
-        if (!controller.signal.aborted) onGitStatusChange(activeProjectId, next);
+        if (!controller.signal.aborted) {
+          const files = res.repos.flatMap(repo => {
+            const prefix = repo.path ? `${repo.path}/` : '';
+            return repo.status.files.map(f => ({ ...f, path: `${prefix}${f.path}` }));
+          });
+          const firstValid = res.repos.find(r => r.status.isRepo);
+          onGitStatusChange(activeProjectId, {
+            isRepo: Boolean(firstValid),
+            branch: firstValid?.status.branch ?? '',
+            ahead: res.repos.reduce((sum, r) => sum + (r.status.ahead || 0), 0),
+            behind: res.repos.reduce((sum, r) => sum + (r.status.behind || 0), 0),
+            files,
+            ...(res.error ? { error: res.error } : {}),
+          });
+        }
       } catch { /* Status decorations are optional; retry on the next refresh. */ }
       finally { pending = false; }
     };

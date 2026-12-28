@@ -2797,7 +2797,6 @@ export function RestPage({
                             setAiFilesRevision((v) => v + 1)
                           }
                           requestConfirm={setConfirmAction}
-                          allowToggleHidden={false}
                         />
                         {scriptFile && (
                           <div className="rest-script-editor">

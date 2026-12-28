@@ -3,7 +3,10 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
+  ChevronRight,
   FileDiff,
+  FolderGit2,
   GitBranch,
   GitCommitHorizontal,
   Minus,
@@ -11,7 +14,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import type { GitCommit, GitStatusResult, Project } from '../lib/types';
+import type { GitCommit, GitReposResult, GitRepoSummary, GitStatusResult, Project } from '../lib/types';
 import type { RequestConfirm } from './WorkspaceConfirm';
 import './git-history.css';
 
@@ -23,73 +26,103 @@ interface GitPanelProps {
   requestConfirm: RequestConfirm;
 }
 
+function aggregateGitStatus(repos: GitRepoSummary[], fallbackError?: string): GitStatusResult {
+  if (repos.length === 0) {
+    return { isRepo: false, branch: '', ahead: 0, behind: 0, files: [], ...(fallbackError ? { error: fallbackError } : {}) };
+  }
+  if (repos.length === 1 && !repos[0].path) {
+    return repos[0].status;
+  }
+  const files = repos.flatMap((repo) => {
+    const prefix = repo.path ? `${repo.path}/` : '';
+    return repo.status.files.map((f) => ({
+      ...f,
+      path: `${prefix}${f.path}`,
+    }));
+  });
+  const firstValid = repos.find((r) => r.status.isRepo);
+  return {
+    isRepo: Boolean(firstValid),
+    branch: firstValid?.status.branch ?? '',
+    ahead: repos.reduce((sum, r) => sum + (r.status.ahead || 0), 0),
+    behind: repos.reduce((sum, r) => sum + (r.status.behind || 0), 0),
+    files,
+  };
+}
+
+function repoQuery(repoPath: string, params?: Record<string, string>): string {
+  const qs = new URLSearchParams(params);
+  if (repoPath) qs.set('repo', repoPath);
+  const str = qs.toString();
+  return str ? `?${str}` : '';
+}
+
+function withRepoBody<T extends Record<string, unknown>>(repoPath: string, body: T): T & { repo?: string } {
+  return repoPath ? { ...body, repo: repoPath } : body;
+}
+
 export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDiff, requestConfirm }: GitPanelProps) {
-  const [status, setLocalStatus] = useState<GitStatusResult | null>(null);
-  const setStatus = useCallback((next: GitStatusResult) => {
-    setLocalStatus(next);
-    if (project?.id) onStatusChange(project.id, next);
-  }, [project?.id, onStatusChange]);
-  const [branches, setBranches] = useState<string[]>([]);
-  const [commits, setCommits] = useState<GitCommit[]>([]);
+  const [repos, setRepos] = useState<GitRepoSummary[] | null>(null);
+  const [rootError, setRootError] = useState('');
   const [view, setView] = useState<'changes' | 'history'>('changes');
-  const [commitMsg, setCommitMsg] = useState('');
-  const [newBranch, setNewBranch] = useState('');
-  const [showNewBranch, setShowNewBranch] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [output, setOutput] = useState('');
-  const [error, setError] = useState('');
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [repoRefreshTick, setRepoRefreshTick] = useState(0);
   const projectIdRef = useRef(project?.id);
   projectIdRef.current = project?.id;
   const inFlightRef = useRef(false);
+  const initializedProjectRef = useRef<string | undefined>(undefined);
 
-  const refresh = useCallback(async (silent = false) => {
+  const emitAggregated = useCallback((projectId: string, list: GitRepoSummary[], err?: string) => {
+    onStatusChange(projectId, aggregateGitStatus(list, err));
+  }, [onStatusChange]);
+
+  const refreshRepos = useCallback(async (silent = false) => {
     const id = projectIdRef.current;
     if (!id || (silent && inFlightRef.current)) return;
     inFlightRef.current = true;
-    if (!silent) setError('');
+    if (!silent) setRootError('');
     try {
-      const s = await api<GitStatusResult>(`/api/projects/${id}/git/status`, { cache: 'no-store' });
+      const res = await api<GitReposResult>(`/api/projects/${id}/git/repos`, { cache: 'no-store' });
       if (projectIdRef.current !== id) return;
-      setStatus(s);
-      if (s.isRepo) {
-        const [b, l] = await Promise.all([
-          api<{ branches: string[] }>(`/api/projects/${id}/git/branches`, { cache: 'no-store' }),
-          api<{ commits: GitCommit[] }>(`/api/projects/${id}/git/log?limit=15`, { cache: 'no-store' }),
-        ]);
-        if (projectIdRef.current !== id) return;
-        setBranches(b.branches);
-        setCommits(l.commits);
-      } else {
-        setBranches([]);
-        setCommits([]);
+      setRepos(res.repos);
+      if (res.error) setRootError(res.error);
+      emitAggregated(id, res.repos, res.error);
+      if (initializedProjectRef.current !== id) {
+        initializedProjectRef.current = id;
+        const initial: Record<string, boolean> = {};
+        const anyDirty = res.repos.some((r) => r.status.files.length > 0);
+        res.repos.forEach((r, idx) => {
+          initial[r.path] = res.repos.length === 1 || (anyDirty ? r.status.files.length > 0 : idx === 0);
+        });
+        setExpanded(initial);
       }
+      setRepoRefreshTick((v) => v + 1);
     } catch (err) {
       if (projectIdRef.current === id && !silent) {
-        setError(err instanceof ApiError ? err.message : 'Failed to load git status');
+        setRootError(err instanceof ApiError ? err.message : 'Failed to load git status');
       }
     } finally {
       inFlightRef.current = false;
     }
-  }, [setStatus]);
+  }, [emitAggregated]);
 
   useEffect(() => {
-    setLocalStatus(null);
-    setBranches([]);
-    setCommits([]);
-    setOutput('');
-    setError('');
-    if (project?.id) void refresh(false);
-  }, [project?.id, refresh]);
+    initializedProjectRef.current = undefined;
+    setRepos(null);
+    setExpanded({});
+    setRootError('');
+    if (project?.id) void refreshRepos(false);
+  }, [project?.id, refreshRepos]);
 
   useEffect(() => {
     if (!project?.id || !refreshTrigger) return;
-    void refresh(true);
-  }, [project?.id, refreshTrigger, refresh]);
+    void refreshRepos(true);
+  }, [project?.id, refreshTrigger, refreshRepos]);
 
   useEffect(() => {
     if (!project?.id) return;
     const poll = () => {
-      if (document.visibilityState === 'visible') void refresh(true);
+      if (document.visibilityState === 'visible') void refreshRepos(true);
     };
     const timer = window.setInterval(poll, 5000);
     window.addEventListener('focus', poll);
@@ -99,7 +132,190 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
       window.removeEventListener('focus', poll);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [project?.id, refresh]);
+  }, [project?.id, refreshRepos]);
+
+  const handleRepoStatusChange = useCallback((repoPath: string, nextStatus: GitStatusResult) => {
+    setRepos((prev) => {
+      if (!prev) return prev;
+      const updated = prev.map((r) => (r.path === repoPath ? { ...r, status: nextStatus } : r));
+      if (projectIdRef.current) emitAggregated(projectIdRef.current, updated);
+      return updated;
+    });
+  }, [emitAggregated]);
+
+  if (!project) {
+    return (
+      <div className="p-4 text-xs" style={{ color: 'var(--muted)' }}>
+        Select a project to manage Git.
+      </div>
+    );
+  }
+
+  if (repos === null && !rootError) {
+    return (
+      <div className="p-4 text-xs" style={{ color: 'var(--muted)' }} role="status">
+        Checking Git repository…
+      </div>
+    );
+  }
+
+  if (!repos || repos.length === 0) {
+    return (
+      <div className="p-4 text-xs" style={{ color: 'var(--muted)' }}>
+        {rootError ? (
+          <p style={{ color: 'var(--danger)' }}>{rootError}</p>
+        ) : (
+          <p>This folder is not a Git repository.</p>
+        )}
+      </div>
+    );
+  }
+
+  const isMultiRepo = repos.length > 1;
+
+  return (
+    <div className="git-panel h-full min-h-0 overflow-y-auto">
+      <div className="git-history-switch" role="group" aria-label="Source control view">
+        <button type="button" aria-pressed={view === 'changes'} onClick={() => setView('changes')}>Changes</button>
+        <button type="button" aria-pressed={view === 'history'} onClick={() => setView('history')}>History</button>
+      </div>
+
+      {!isMultiRepo ? (
+        <GitRepoSection
+          key={`${project.id}:${repos[0].path}`}
+          projectId={project.id}
+          repo={repos[0]}
+          view={view}
+          refreshTick={repoRefreshTick}
+          showRepoPathBadge={Boolean(repos[0].path)}
+          onRepoStatusChange={handleRepoStatusChange}
+          onOpenDiff={onOpenDiff}
+          requestConfirm={requestConfirm}
+        />
+      ) : (
+        <div className="git-repo-list">
+          <div className="git-repo-summary">
+            <FolderGit2 size={12} aria-hidden="true" />
+            <span>Repositories</span>
+            <span className="git-section-count">{repos.length}</span>
+          </div>
+          {repos.map((repo) => {
+            const isOpen = Boolean(expanded[repo.path]);
+            const changeCount = repo.status.files.length;
+            const labelPath = repo.path || 'root';
+            return (
+              <section key={repo.path || '__root__'} className="git-repo-item" data-open={isOpen}>
+                <button
+                  type="button"
+                  className="git-repo-header"
+                  aria-expanded={isOpen}
+                  onClick={() => setExpanded((prev) => ({ ...prev, [repo.path]: !prev[repo.path] }))}
+                  title={repo.path ? `${repo.name} (${repo.path})` : `${repo.name} (project root)`}
+                >
+                  {isOpen ? <ChevronDown size={13} className="shrink-0" /> : <ChevronRight size={13} className="shrink-0" />}
+                  <FolderGit2 size={13} className="shrink-0 git-repo-icon" />
+                  <span className="git-repo-title">
+                    <strong>{repo.name}</strong>
+                    {repo.path && repo.path !== repo.name && <small>{labelPath}</small>}
+                  </span>
+                  {repo.status.isRepo && repo.status.branch && (
+                    <span className="git-repo-branch" title={`Branch: ${repo.status.branch}`}>
+                      <GitBranch size={11} aria-hidden="true" />
+                      <span>{repo.status.branch}</span>
+                    </span>
+                  )}
+                  {(repo.status.ahead > 0 || repo.status.behind > 0) && (
+                    <span className="git-repo-sync font-mono">
+                      {repo.status.behind > 0 && `↓${repo.status.behind}`}
+                      {repo.status.ahead > 0 && `↑${repo.status.ahead}`}
+                    </span>
+                  )}
+                  <span className="git-section-count" data-dirty={changeCount > 0 || undefined}>
+                    {changeCount}
+                  </span>
+                </button>
+                {isOpen && (
+                  <div className="git-repo-body">
+                    <GitRepoSection
+                      projectId={project.id}
+                      repo={repo}
+                      view={view}
+                      refreshTick={repoRefreshTick}
+                      showRepoPathBadge={false}
+                      onRepoStatusChange={handleRepoStatusChange}
+                      onOpenDiff={onOpenDiff}
+                      requestConfirm={requestConfirm}
+                    />
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface GitRepoSectionProps {
+  projectId: string;
+  repo: GitRepoSummary;
+  view: 'changes' | 'history';
+  refreshTick: number;
+  showRepoPathBadge: boolean;
+  onRepoStatusChange: (repoPath: string, status: GitStatusResult) => void;
+  onOpenDiff: GitPanelProps['onOpenDiff'];
+  requestConfirm: RequestConfirm;
+}
+
+function GitRepoSection({
+  projectId,
+  repo,
+  view,
+  refreshTick,
+  showRepoPathBadge,
+  onRepoStatusChange,
+  onOpenDiff,
+  requestConfirm,
+}: GitRepoSectionProps) {
+  const status = repo.status;
+  const [branches, setBranches] = useState<string[]>([]);
+  const [commits, setCommits] = useState<GitCommit[]>([]);
+  const [commitMsg, setCommitMsg] = useState('');
+  const [newBranch, setNewBranch] = useState('');
+  const [showNewBranch, setShowNewBranch] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [output, setOutput] = useState('');
+  const [error, setError] = useState('');
+  const repoPath = repo.path;
+
+  const refreshMeta = useCallback(async () => {
+    if (!status.isRepo) {
+      setBranches([]);
+      setCommits([]);
+      return;
+    }
+    try {
+      const [b, l] = await Promise.all([
+        api<{ branches: string[] }>(`/api/projects/${projectId}/git/branches${repoQuery(repoPath)}`, { cache: 'no-store' }),
+        api<{ commits: GitCommit[] }>(`/api/projects/${projectId}/git/log${repoQuery(repoPath, { limit: '15' })}`, { cache: 'no-store' }),
+      ]);
+      setBranches(b.branches);
+      setCommits(l.commits);
+    } catch {
+      // Non-fatal metadata refresh
+    }
+  }, [projectId, repoPath, status.isRepo]);
+
+  useEffect(() => {
+    void refreshMeta();
+  }, [refreshMeta, refreshTick]);
+
+  async function refreshAll() {
+    const s = await api<GitStatusResult>(`/api/projects/${projectId}/git/status${repoQuery(repoPath)}`, { cache: 'no-store' });
+    onRepoStatusChange(repoPath, s);
+    await refreshMeta();
+  }
 
   async function runAction(fn: () => Promise<unknown>) {
     setLoading(true);
@@ -115,36 +331,20 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
   }
 
   async function handleViewDiff(filePath: string, staged: boolean) {
-    if (!project) return;
     try {
       const diff = await api<{ original: string; modified: string }>(
-        `/api/projects/${project.id}/git/diff?path=${encodeURIComponent(filePath)}&staged=${staged}`,
+        `/api/projects/${projectId}/git/diff${repoQuery(repoPath, { path: filePath, staged: String(staged) })}`,
       );
-      onOpenDiff(filePath, diff.original, diff.modified);
+      const displayPath = repoPath ? `${repoPath}/${filePath}` : filePath;
+      onOpenDiff(displayPath, diff.original, diff.modified);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Cannot load diff');
     }
   }
 
-  if (!project) {
+  if (!status.isRepo) {
     return (
-      <div className="p-4 text-xs" style={{ color: 'var(--muted)' }}>
-        Select a project to manage Git.
-      </div>
-    );
-  }
-
-  if (status === null && !error) {
-    return (
-      <div className="p-4 text-xs" style={{ color: 'var(--muted)' }} role="status">
-        Checking Git repository…
-      </div>
-    );
-  }
-
-  if (status && !status.isRepo) {
-    return (
-      <div className="p-4 text-xs" style={{ color: 'var(--muted)' }}>
+      <div className="p-3 text-xs" style={{ color: 'var(--muted)' }}>
         {status.error ? (
           <p style={{ color: 'var(--danger)' }}>{status.error}</p>
         ) : (
@@ -154,298 +354,300 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
     );
   }
 
-  const stagedFiles = status?.files.filter((f) => f.staged) ?? [];
-  const unstagedFiles = status?.files.filter((f) => f.unstaged) ?? [];
+  const stagedFiles = status.files.filter((f) => f.staged);
+  const unstagedFiles = status.files.filter((f) => f.unstaged);
 
   return (
-    <div className="git-panel h-full min-h-0 overflow-y-auto">
-      <div className="git-history-switch" role="group" aria-label="Source control view">
-        <button type="button" aria-pressed={view === 'changes'} onClick={() => setView('changes')}>Changes</button>
-        <button type="button" aria-pressed={view === 'history'} onClick={() => setView('history')}>History</button>
-      </div>
-
+    <>
       <div hidden={view !== 'changes'} className="git-panel-content">
-      {/* Header Controls */}
-      <div className="git-panel-card space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <GitBranch size={14} style={{ color: 'var(--accent)' }} className="shrink-0" />
-            <select
-              value={status?.branch ?? ''}
-              disabled={loading}
-              onChange={(e) =>
-                runAction(async () => {
-                  const s = await api<GitStatusResult>(`/api/projects/${project.id}/git/checkout`, {
-                    method: 'POST',
-                    body: JSON.stringify({ branch: e.target.value }),
-                  });
-                  setStatus(s);
-                  await refresh();
-                })
-              }
-              className="git-panel-field flex-1"
-              aria-label="Current branch"
-            >
-              {branches.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => setShowNewBranch((v) => !v)}
-              className="git-panel-button"
-              aria-pressed={showNewBranch}
-              aria-label="New branch"
-              title="New branch"
-            >
-              <Plus size={13} />
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() =>
-                runAction(async () => {
-                  const res = await api<{ output: string; status: GitStatusResult }>(
-                    `/api/projects/${project.id}/git/pull`,
-                    { method: 'POST' },
-                  );
-                  setStatus(res.status);
-                  setOutput(res.output || 'Pulled.');
-                })
-              }
-              className="git-panel-button"
-              title="Git pull"
-            >
-              <ArrowDown size={12} />
-              {status && status.behind > 0 && <span className="font-mono text-[10px]">{status.behind}</span>}
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() =>
-                runAction(async () => {
-                  const res = await api<{ output: string; status: GitStatusResult }>(
-                    `/api/projects/${project.id}/git/push`,
-                    { method: 'POST' },
-                  );
-                  setStatus(res.status);
-                  setOutput(res.output || 'Pushed.');
-                })
-              }
-              className="git-panel-button"
-              title="Git push"
-            >
-              <ArrowUp size={12} />
-              {status && status.ahead > 0 && <span className="font-mono text-[10px]">{status.ahead}</span>}
-            </button>
-          </div>
-        </div>
-
-        {showNewBranch && (
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              placeholder="feature/new-branch"
-              value={newBranch}
-              onChange={(e) => setNewBranch(e.target.value)}
-              className="git-panel-field flex-1"
-              aria-label="New branch name"
-            />
-            <button
-              type="button"
-              disabled={!newBranch.trim() || loading}
-              onClick={() =>
-                runAction(async () => {
-                  await api(`/api/projects/${project.id}/git/checkout`, {
-                    method: 'POST',
-                    body: JSON.stringify({ branch: newBranch.trim(), create: true }),
-                  });
-                  setNewBranch('');
-                  setShowNewBranch(false);
-                  await refresh();
-                })
-              }
-              className="git-panel-button git-panel-primary"
-            >
-              Create
-            </button>
+        {showRepoPathBadge && (
+          <div className="git-repo-path-pill" title={`Git repository in ${repoPath}`}>
+            <FolderGit2 size={12} aria-hidden="true" />
+            <span>{repoPath}</span>
           </div>
         )}
-      </div>
 
-      {/* Commit Box */}
-      <div className="git-panel-card space-y-2">
-        <textarea
-          rows={2}
-          placeholder="Commit message..."
-          value={commitMsg}
-          onChange={(e) => setCommitMsg(e.target.value)}
-          className="git-panel-field git-commit-field"
-          aria-label="Commit message"
-        />
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            disabled={loading || !commitMsg.trim() || stagedFiles.length === 0}
-            onClick={() =>
-              runAction(async () => {
-                const res = await api<{ output: string; status: GitStatusResult }>(
-                  `/api/projects/${project.id}/git/commit`,
-                  {
-                    method: 'POST',
-                    body: JSON.stringify({ message: commitMsg }),
-                  },
-                );
-                setCommitMsg('');
-                setStatus(res.status);
-                setOutput('Committed.');
-                await refresh();
-              })
-            }
-            className="git-panel-button git-panel-primary flex-1"
-          >
-            <Check size={13} />
-            <span>Commit ({stagedFiles.length})</span>
-          </button>
-          <button
-            type="button"
-            disabled={loading || unstagedFiles.length === 0}
-            onClick={() =>
-              runAction(async () => {
-                const s = await api<GitStatusResult>(`/api/projects/${project.id}/git/stage`, {
-                  method: 'POST',
-                  body: JSON.stringify({}),
-                });
-                setStatus(s);
-              })
-            }
-            className="git-panel-button"
-          >
-            Stage All
-          </button>
-        </div>
-
-        {error && (
-          <div className="text-[11px]" style={{ color: 'var(--danger)' }}>
-            {error}
-          </div>
-        )}
-        {output && (
-          <div className="text-[11px] font-mono" style={{ color: 'var(--success)' }}>
-            {output}
-          </div>
-        )}
-      </div>
-
-      {/* Changed Files */}
-      <div className="git-file-sections">
-        <div className="git-file-section">
-          <h3 className="git-section-heading">Staged <span className="git-section-count">{stagedFiles.length}</span></h3>
-          {stagedFiles.map((f) => (
-            <div
-              key={`staged-${f.path}`}
-              className="workspace-row git-change-row text-xs font-mono"
-            >
-              <button
-                type="button"
-                onClick={() => handleViewDiff(f.path, true)}
-                className="git-change-file workspace-row-main flex-1"
-                style={{ color: 'var(--success)' }}
-                title={f.path}
-                aria-label={`View staged diff for ${f.path}`}
-              >
-                <span className="git-change-badge" aria-hidden="true">[{f.indexStatus}]</span>
-                <GitFileName path={f.path} />
-              </button>
-              <button
-                type="button"
-                onClick={() =>
+        {/* Header Controls */}
+        <div className="git-panel-card space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <GitBranch size={14} style={{ color: 'var(--accent)' }} className="shrink-0" />
+              <select
+                value={status.branch}
+                disabled={loading}
+                onChange={(e) =>
                   runAction(async () => {
-                    const s = await api<GitStatusResult>(`/api/projects/${project.id}/git/unstage`, {
+                    const s = await api<GitStatusResult>(`/api/projects/${projectId}/git/checkout`, {
                       method: 'POST',
-                      body: JSON.stringify({ paths: [f.path] }),
+                      body: JSON.stringify(withRepoBody(repoPath, { branch: e.target.value })),
                     });
-                    setStatus(s);
+                    onRepoStatusChange(repoPath, s);
+                    await refreshMeta();
                   })
                 }
-                className="workspace-row-action"
-                aria-label={`Unstage ${f.path}`}
-                title="Unstage"
+                className="git-panel-field flex-1"
+                aria-label={`Current branch for ${repo.name}`}
               >
-                <Minus size={12} />
-              </button>
-            </div>
-          ))}
-        </div>
-
-        <div className="git-file-section">
-          <h3 className="git-section-heading">Changes <span className="git-section-count">{unstagedFiles.length}</span></h3>
-          {unstagedFiles.map((f) => (
-            <div
-              key={`unstaged-${f.path}`}
-              className="workspace-row git-change-row text-xs font-mono"
-            >
+                {branches.length === 0 && status.branch && <option value={status.branch}>{status.branch}</option>}
+                {branches.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
-                onClick={() => handleViewDiff(f.path, false)}
-                className="git-change-file workspace-row-main flex-1"
-                style={{ color: f.untracked ? 'var(--accent)' : 'var(--warning)' }}
-                title={f.path}
-                aria-label={`View unstaged diff for ${f.path}`}
+                onClick={() => setShowNewBranch((v) => !v)}
+                className="git-panel-button"
+                aria-pressed={showNewBranch}
+                aria-label="New branch"
+                title="New branch"
               >
-                <span className="git-change-badge" aria-hidden="true">[{f.untracked ? 'U' : f.workTreeStatus}]</span>
-                <GitFileName path={f.path} />
+                <Plus size={13} />
               </button>
-              <div className="flex items-center gap-1 shrink-0">
-                {!f.untracked && (
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => requestConfirm({ message: `Discard changes in ${f.path}?`, label: 'Discard changes', run: () => {
-                      void runAction(async () => {
-                        const s = await api<GitStatusResult>(
-                          `/api/projects/${project.id}/git/discard`,
-                          { method: 'POST', body: JSON.stringify({ paths: [f.path] }) },
-                        );
-                        setStatus(s);
-                      });
-                    } })}
-                    className="workspace-row-action"
-                    data-danger
-                    aria-label={`Discard changes in ${f.path}`}
-                    title="Discard changes"
-                  >
-                    <Undo2 size={12} />
-                  </button>
-                )}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() =>
+                  runAction(async () => {
+                    const res = await api<{ output: string; status: GitStatusResult }>(
+                      `/api/projects/${projectId}/git/pull`,
+                      { method: 'POST', body: JSON.stringify(withRepoBody(repoPath, {})) },
+                    );
+                    onRepoStatusChange(repoPath, res.status);
+                    setOutput(res.output || 'Pulled.');
+                  })
+                }
+                className="git-panel-button"
+                title="Git pull"
+              >
+                <ArrowDown size={12} />
+                {status.behind > 0 && <span className="font-mono text-[10px]">{status.behind}</span>}
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() =>
+                  runAction(async () => {
+                    const res = await api<{ output: string; status: GitStatusResult }>(
+                      `/api/projects/${projectId}/git/push`,
+                      { method: 'POST', body: JSON.stringify(withRepoBody(repoPath, {})) },
+                    );
+                    onRepoStatusChange(repoPath, res.status);
+                    setOutput(res.output || 'Pushed.');
+                  })
+                }
+                className="git-panel-button"
+                title="Git push"
+              >
+                <ArrowUp size={12} />
+                {status.ahead > 0 && <span className="font-mono text-[10px]">{status.ahead}</span>}
+              </button>
+            </div>
+          </div>
+
+          {showNewBranch && (
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                placeholder="feature/new-branch"
+                value={newBranch}
+                onChange={(e) => setNewBranch(e.target.value)}
+                className="git-panel-field flex-1"
+                aria-label="New branch name"
+              />
+              <button
+                type="button"
+                disabled={!newBranch.trim() || loading}
+                onClick={() =>
+                  runAction(async () => {
+                    await api(`/api/projects/${projectId}/git/checkout`, {
+                      method: 'POST',
+                      body: JSON.stringify(withRepoBody(repoPath, { branch: newBranch.trim(), create: true })),
+                    });
+                    setNewBranch('');
+                    setShowNewBranch(false);
+                    await refreshAll();
+                  })
+                }
+                className="git-panel-button git-panel-primary"
+              >
+                Create
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Commit Box */}
+        <div className="git-panel-card space-y-2">
+          <textarea
+            rows={2}
+            placeholder="Commit message..."
+            value={commitMsg}
+            onChange={(e) => setCommitMsg(e.target.value)}
+            className="git-panel-field git-commit-field"
+            aria-label={`Commit message for ${repo.name}`}
+          />
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={loading || !commitMsg.trim() || stagedFiles.length === 0}
+              onClick={() =>
+                runAction(async () => {
+                  const res = await api<{ output: string; status: GitStatusResult }>(
+                    `/api/projects/${projectId}/git/commit`,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify(withRepoBody(repoPath, { message: commitMsg })),
+                    },
+                  );
+                  setCommitMsg('');
+                  onRepoStatusChange(repoPath, res.status);
+                  setOutput('Committed.');
+                  await refreshMeta();
+                })
+              }
+              className="git-panel-button git-panel-primary flex-1"
+            >
+              <Check size={13} />
+              <span>Commit ({stagedFiles.length})</span>
+            </button>
+            <button
+              type="button"
+              disabled={loading || unstagedFiles.length === 0}
+              onClick={() =>
+                runAction(async () => {
+                  const s = await api<GitStatusResult>(`/api/projects/${projectId}/git/stage`, {
+                    method: 'POST',
+                    body: JSON.stringify(withRepoBody(repoPath, {})),
+                  });
+                  onRepoStatusChange(repoPath, s);
+                })
+              }
+              className="git-panel-button"
+            >
+              Stage All
+            </button>
+          </div>
+
+          {error && (
+            <div className="text-[11px]" style={{ color: 'var(--danger)' }}>
+              {error}
+            </div>
+          )}
+          {output && (
+            <div className="text-[11px] font-mono" style={{ color: 'var(--success)' }}>
+              {output}
+            </div>
+          )}
+        </div>
+
+        {/* Changed Files */}
+        <div className="git-file-sections">
+          <div className="git-file-section">
+            <h3 className="git-section-heading">Staged <span className="git-section-count">{stagedFiles.length}</span></h3>
+            {stagedFiles.map((f) => (
+              <div
+                key={`staged-${f.path}`}
+                className="workspace-row git-change-row text-xs font-mono"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleViewDiff(f.path, true)}
+                  className="git-change-file workspace-row-main flex-1"
+                  style={{ color: 'var(--success)' }}
+                  title={f.path}
+                  aria-label={`View staged diff for ${f.path}`}
+                >
+                  <span className="git-change-badge" aria-hidden="true">[{f.indexStatus}]</span>
+                  <GitFileName path={f.path} />
+                </button>
                 <button
                   type="button"
                   onClick={() =>
                     runAction(async () => {
-                      const s = await api<GitStatusResult>(`/api/projects/${project.id}/git/stage`, {
+                      const s = await api<GitStatusResult>(`/api/projects/${projectId}/git/unstage`, {
                         method: 'POST',
-                        body: JSON.stringify({ paths: [f.path] }),
+                        body: JSON.stringify(withRepoBody(repoPath, { paths: [f.path] })),
                       });
-                      setStatus(s);
+                      onRepoStatusChange(repoPath, s);
                     })
                   }
                   className="workspace-row-action"
-                  aria-label={`Stage ${f.path}`}
-                  title="Stage file"
+                  aria-label={`Unstage ${f.path}`}
+                  title="Unstage"
                 >
-                  <Plus size={12} />
+                  <Minus size={12} />
                 </button>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
 
-      </div>
+          <div className="git-file-section">
+            <h3 className="git-section-heading">Changes <span className="git-section-count">{unstagedFiles.length}</span></h3>
+            {unstagedFiles.map((f) => (
+              <div
+                key={`unstaged-${f.path}`}
+                className="workspace-row git-change-row text-xs font-mono"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleViewDiff(f.path, false)}
+                  className="git-change-file workspace-row-main flex-1"
+                  style={{ color: f.untracked ? 'var(--accent)' : 'var(--warning)' }}
+                  title={f.path}
+                  aria-label={`View unstaged diff for ${f.path}`}
+                >
+                  <span className="git-change-badge" aria-hidden="true">[{f.untracked ? 'U' : f.workTreeStatus}]</span>
+                  <GitFileName path={f.path} />
+                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  {!f.untracked && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => requestConfirm({ message: `Discard changes in ${f.path}?`, label: 'Discard changes', run: () => {
+                        void runAction(async () => {
+                          const s = await api<GitStatusResult>(
+                            `/api/projects/${projectId}/git/discard`,
+                            { method: 'POST', body: JSON.stringify(withRepoBody(repoPath, { paths: [f.path] })) },
+                          );
+                          onRepoStatusChange(repoPath, s);
+                        });
+                      } })}
+                      className="workspace-row-action"
+                      data-danger
+                      aria-label={`Discard changes in ${f.path}`}
+                      title="Discard changes"
+                    >
+                      <Undo2 size={12} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runAction(async () => {
+                        const s = await api<GitStatusResult>(`/api/projects/${projectId}/git/stage`, {
+                          method: 'POST',
+                          body: JSON.stringify(withRepoBody(repoPath, { paths: [f.path] })),
+                        });
+                        onRepoStatusChange(repoPath, s);
+                      })
+                    }
+                    className="workspace-row-action"
+                    aria-label={`Stage ${f.path}`}
+                    title="Stage file"
+                  >
+                    <Plus size={12} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
 
       {view === 'history' && (
@@ -455,10 +657,10 @@ export function GitPanel({ project, refreshTrigger = 0, onStatusChange, onOpenDi
             <span>Recent Commits</span>
           </div>
           {!commits.length && <p className="git-history-note text-xs">No recent commits.</p>}
-          <GitHistory key={project.id} projectId={project.id} commits={commits} onOpenDiff={onOpenDiff} />
+          <GitHistory key={`${projectId}:${repoPath}`} projectId={projectId} repoPath={repoPath} commits={commits} onOpenDiff={onOpenDiff} />
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -518,8 +720,9 @@ function HistoryFileList({ files, busyPath, onOpen }: {
   );
 }
 
-function GitHistory({ projectId, commits, onOpenDiff }: {
+function GitHistory({ projectId, repoPath, commits, onOpenDiff }: {
   projectId: string;
+  repoPath: string;
   commits: GitCommit[];
   onOpenDiff: GitPanelProps['onOpenDiff'];
 }) {
@@ -563,7 +766,7 @@ function GitHistory({ projectId, commits, onOpenDiff }: {
     const request = new AbortController();
     historyRequest.current = request;
     try {
-      const result = await api<CommitDetails>(`${rootUrl}/${commit.hash}`, { signal: request.signal });
+      const result = await api<CommitDetails>(`${rootUrl}/${commit.hash}${repoQuery(repoPath)}`, { signal: request.signal });
       if (!request.signal.aborted) setDetails(result);
     } catch (err) {
       if (!request.signal.aborted) setError(err instanceof ApiError ? err.message : 'Cannot load commit changes');
@@ -577,8 +780,10 @@ function GitHistory({ projectId, commits, onOpenDiff }: {
     setBusyPath(file.path);
     setError('');
     try {
-      const query = new URLSearchParams({ path: file.path });
-      const result = await api<HistoricalDiff>(`${rootUrl}/${commit.hash}/diff?${query}`, { signal: request.signal });
+      const result = await api<HistoricalDiff>(
+        `${rootUrl}/${commit.hash}/diff${repoQuery(repoPath, { path: file.path })}`,
+        { signal: request.signal },
+      );
       if (request.signal.aborted) return;
       const comparison = details?.parent ? `${details.parent.slice(0, 7)} → ${commit.shortHash}` : `Root commit ${commit.shortHash}`;
       const context = [
@@ -590,7 +795,8 @@ function GitHistory({ projectId, commits, onOpenDiff }: {
         result.tooLarge ? 'File exceeds the text preview limit' : null,
         !result.binary && !result.tooLarge && result.original === result.modified ? 'No text changes' : null,
       ].filter(Boolean).join(' · ');
-      activeDiffHandler.current(file.path, result.original, result.modified, context);
+      const displayPath = repoPath ? `${repoPath}/${file.path}` : file.path;
+      activeDiffHandler.current(displayPath, result.original, result.modified, context);
     } catch (err) {
       if (!request.signal.aborted) setError(err instanceof ApiError ? err.message : 'Cannot load commit file diff');
     } finally {

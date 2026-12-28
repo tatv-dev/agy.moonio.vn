@@ -24,12 +24,14 @@ import {
   checkoutBranch,
   commitChanges,
   discardFiles,
+  discoverGitReposWithStatus,
   getGitBranches,
   getGitDiff,
   getGitLog,
   getGitStatus,
   pullRepo,
   pushRepo,
+  resolveGitRepoRoot,
   stageFiles,
   unstageFiles,
 } from './git.js';
@@ -610,12 +612,25 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
   });
 
   // --- Git ---
-  app.get('/api/projects/:id/git/status', { preHandler: requireAuth }, async (req, reply) => {
+  app.get('/api/projects/:id/git/repos', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
       const root = assertPathInAllowedRoots(project.root_path);
+      return await discoverGitReposWithStatus(root);
+    } catch (err) {
+      return handlePathError(err, reply);
+    }
+  });
+
+  app.get('/api/projects/:id/git/status', { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { repo } = req.query as { repo?: string };
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
+    try {
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), repo);
       return await getGitStatus(root);
     } catch (err) {
       return handlePathError(err, reply);
@@ -624,10 +639,11 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/projects/:id/git/branches', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    const { repo } = req.query as { repo?: string };
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      const root = assertPathInAllowedRoots(project.root_path);
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), repo);
       return await getGitBranches(root);
     } catch (err) {
       return handlePathError(err, reply);
@@ -636,12 +652,13 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.post('/api/projects/:id/git/checkout', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const body = req.body as { branch?: string; create?: boolean };
+    const { repo: qRepo } = req.query as { repo?: string };
+    const body = req.body as { branch?: string; create?: boolean; repo?: string };
     if (!body?.branch) return reply.code(400).send({ error: 'Branch name is required' });
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      const root = assertPathInAllowedRoots(project.root_path);
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), body.repo ?? qRepo);
       await checkoutBranch(root, body.branch, Boolean(body.create));
       return await getGitStatus(root);
     } catch (err) {
@@ -651,11 +668,12 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.post('/api/projects/:id/git/stage', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const body = (req.body ?? {}) as { paths?: string[] };
+    const { repo: qRepo } = req.query as { repo?: string };
+    const body = (req.body ?? {}) as { paths?: string[]; repo?: string };
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      const root = assertPathInAllowedRoots(project.root_path);
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), body.repo ?? qRepo);
       await stageFiles(root, body.paths);
       return await getGitStatus(root);
     } catch (err) {
@@ -665,11 +683,12 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.post('/api/projects/:id/git/unstage', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const body = (req.body ?? {}) as { paths?: string[] };
+    const { repo: qRepo } = req.query as { repo?: string };
+    const body = (req.body ?? {}) as { paths?: string[]; repo?: string };
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      const root = assertPathInAllowedRoots(project.root_path);
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), body.repo ?? qRepo);
       await unstageFiles(root, body.paths);
       return await getGitStatus(root);
     } catch (err) {
@@ -679,12 +698,13 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.post('/api/projects/:id/git/discard', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const body = (req.body ?? {}) as { paths?: string[] };
+    const { repo: qRepo } = req.query as { repo?: string };
+    const body = (req.body ?? {}) as { paths?: string[]; repo?: string };
     if (!body.paths?.length) return reply.code(400).send({ error: 'Paths are required' });
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      const root = assertPathInAllowedRoots(project.root_path);
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), body.repo ?? qRepo);
       await discardFiles(root, body.paths);
       return await getGitStatus(root);
     } catch (err) {
@@ -694,14 +714,17 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.post('/api/projects/:id/git/commit', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const body = (req.body ?? {}) as { message?: string };
+    const { repo: qRepo } = req.query as { repo?: string };
+    const body = (req.body ?? {}) as { message?: string; repo?: string };
     if (!body.message?.trim()) return reply.code(400).send({ error: 'Commit message is required' });
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      const root = assertPathInAllowedRoots(project.root_path);
+      const repoRel = body.repo ?? qRepo;
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), repoRel);
       const output = await commitChanges(root, body.message);
-      logAudit(req.authUser!.id, 'git.commit', `${project.name}: ${body.message.slice(0, 80)}`, req.ip);
+      const targetLabel = repoRel ? `${project.name}/${repoRel}` : project.name;
+      logAudit(req.authUser!.id, 'git.commit', `${targetLabel}: ${body.message.slice(0, 80)}`, req.ip);
       const status = await getGitStatus(root);
       return { output, status };
     } catch (err) {
@@ -711,10 +734,12 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.post('/api/projects/:id/git/pull', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    const { repo: qRepo } = req.query as { repo?: string };
+    const body = (req.body ?? {}) as { repo?: string };
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      const root = assertPathInAllowedRoots(project.root_path);
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), body.repo ?? qRepo);
       const output = await pullRepo(root);
       const status = await getGitStatus(root);
       return { output, status };
@@ -725,12 +750,15 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.post('/api/projects/:id/git/push', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
+    const { repo: qRepo } = req.query as { repo?: string };
+    const body = (req.body ?? {}) as { repo?: string };
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      const root = assertPathInAllowedRoots(project.root_path);
+      const repoRel = body.repo ?? qRepo;
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), repoRel);
       const output = await pushRepo(root);
-      logAudit(req.authUser!.id, 'git.push', project.name, req.ip);
+      logAudit(req.authUser!.id, 'git.push', repoRel ? `${project.name}/${repoRel}` : project.name, req.ip);
       const status = await getGitStatus(root);
       return { output, status };
     } catch (err) {
@@ -740,12 +768,12 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/projects/:id/git/diff', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const { path: relPath, staged = 'false' } = req.query as { path?: string; staged?: string };
+    const { path: relPath, staged = 'false', repo } = req.query as { path?: string; staged?: string; repo?: string };
     if (!relPath) return reply.code(400).send({ error: 'Path is required' });
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      const root = assertPathInAllowedRoots(project.root_path);
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), repo);
       return await getGitDiff(root, relPath, staged === 'true');
     } catch (err) {
       return handlePathError(err, reply);
@@ -754,10 +782,12 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/projects/:id/git/commits/:hash', { preHandler: requireAuth }, async (req, reply) => {
     const { id, hash } = req.params as { id: string; hash: string };
+    const { repo } = req.query as { repo?: string };
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      return await getGitCommitDetails(assertPathInAllowedRoots(project.root_path), hash);
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), repo);
+      return await getGitCommitDetails(root, hash);
     } catch (err) {
       if (err instanceof GitHistoryError) return reply.code(err.statusCode).send({ error: err.message });
       return handlePathError(err, reply);
@@ -766,11 +796,12 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/projects/:id/git/commits/:hash/diff', { preHandler: requireAuth }, async (req, reply) => {
     const { id, hash } = req.params as { id: string; hash: string };
-    const { path: filePath } = req.query as { path?: string };
+    const { path: filePath, repo } = req.query as { path?: string; repo?: string };
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      return await getGitCommitFileDiff(assertPathInAllowedRoots(project.root_path), hash, filePath);
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), repo);
+      return await getGitCommitFileDiff(root, hash, filePath);
     } catch (err) {
       if (err instanceof GitHistoryError) return reply.code(err.statusCode).send({ error: err.message });
       return handlePathError(err, reply);
@@ -779,11 +810,11 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/projects/:id/git/log', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const { limit = '20' } = req.query as { limit?: string };
+    const { limit = '20', repo } = req.query as { limit?: string; repo?: string };
     const project = requireProjectForUser(id, req.authUser!, reply);
     if (!project) return;
     try {
-      const root = assertPathInAllowedRoots(project.root_path);
+      const root = resolveGitRepoRoot(assertPathInAllowedRoots(project.root_path), repo);
       const commits = await getGitLog(root, Number(limit) || 20);
       return { commits };
     } catch (err) {

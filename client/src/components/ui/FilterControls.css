@@ -1,0 +1,191 @@
+.ui-picker-trigger, .ui-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.ui-picker-trigger, .ui-popover button, .ui-pagination button:not(:disabled), .ui-search button {
+  cursor: pointer;
+}
+
+.ui-search svg, .ui-picker-trigger svg {
+  color: var(--muted);
+  flex: none;
+}
+
+.ui-picker-trigger span {
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  text-align: left;
+}
+
+.ui-picker-trigger:hover, .ui-picker-trigger[data-active=true], .ui-search:focus-within {
+  border-color: var(--accent);
+}
+
+.ui-picker-trigger[data-active=true] svg:first-child {
+  color: var(--accent);
+}
+
+.ui-search input {
+  flex: 1;
+  width: 0;
+  outline: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.ui-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.ui-search button {
+  padding: 4px;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ui-search button:hover {
+  color: var(--text);
+}
+
+.ui-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 35px rgb(0 0 0 / .24);
+  font-size: 12px;
+}
+
+.ui-select-menu {
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  max-height: min(310px, 65dvh);
+  overflow: auto;
+}
+
+.ui-select-menu:has(> .ui-select-list) {
+  overflow: hidden;
+  gap: 4px;
+}
+
+.ui-select-menu .ui-search {
+  flex: none;
+  background: var(--bg);
+}
+
+.ui-select-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ui-select-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border-radius: 6px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.ui-select-menu button:hover, .ui-pagination nav button:not(:disabled):hover {
+  background: var(--surface-2);
+}
+
+.ui-select-menu button[aria-pressed=true] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.ui-select-menu p {
+  margin: 0;
+  padding: 8px;
+  color: var(--muted);
+}
+
+.ui-pagination, .ui-pagination nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-pagination {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ui-pagination nav {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ui-pagination nav button {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  height: 32px;
+  padding-inline: 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  border-radius: 7px;
+}
+
+.ui-pagination nav button:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+.ui-pagination nav button:first-child, .ui-pagination nav button:last-child {
+  background: var(--surface-2);
+}
+
+.ui-pagination nav button[aria-current=page], .ui-pagination nav button[aria-current=page]:hover {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.ui-pagination nav span {
+  color: var(--muted);
+}

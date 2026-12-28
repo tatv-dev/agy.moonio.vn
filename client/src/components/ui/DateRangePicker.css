@@ -1,0 +1,48 @@
+.ui-date-calendar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 12px;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  --ac-tint: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.ui-date-calendar :is(.ac-header, .ac-inputs, .ac-actions, .ac-modes) { display: flex; align-items: center; gap: 6px; }
+.ui-date-calendar button {
+  display: inline-flex; justify-content: center; align-items: center; gap: 5px;
+  min-width: 0; min-height: 30px; border: none; padding: 3px 6px; border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.ui-date-calendar button:enabled:hover { background: var(--hover); }
+.ui-date-calendar :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ui-date-calendar .ac-modes { padding: 3px; background: var(--bg); border-radius: 8px; color: var(--muted); }
+.ui-date-calendar .ac-modes button { flex: 1; font-weight: 500; }
+.ui-date-calendar .ac-modes button[aria-pressed=true] { color: var(--accent); background: var(--ac-tint); }
+.ui-date-calendar .ac-header button:first-child { margin-right: auto; font-size: 14px; font-weight: 600; }
+.ui-date-calendar .ac-header [aria-expanded=true] svg { transform: rotate(180deg); }
+.ui-date-calendar .ac-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: 22px repeat(6, 30px); text-align: center; }
+.ui-date-calendar .ac-days span, .ui-date-calendar .ac-inputs span { color: var(--muted); font-size: 12px; }
+.ui-date-calendar .ac-inputs span { flex: none; white-space: nowrap; }
+.ui-date-calendar .ac-days [data-outside=true] { color: var(--muted); }
+.ui-date-calendar .ac-days [aria-current=date] { box-shadow: inset 0 0 0 1px var(--accent); }
+.ui-date-calendar .ac-days [data-between=true] { background: var(--ac-tint); border-radius: 0; }
+.ui-date-calendar .ac-years, .ui-date-calendar .ac-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.ui-date-calendar .ac-years { height: 202px; gap: 4px; }
+.ui-date-calendar .ac-inputs input {
+  box-sizing: border-box; flex: 1 1 0; width: 0; min-width: 0; height: 32px; padding: 4px; text-align: center;
+  color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font: inherit;
+}
+.ui-date-calendar .ac-error { color: var(--danger); font-size: 12px; }
+.ui-date-calendar .ac-presets button { font-size: 12px; background: var(--surface-2); padding-inline: 2px; }
+.ui-date-calendar .ac-actions { border-top: 1px solid var(--border); padding-top: 8px; }
+.ui-date-calendar .ac-actions button { padding-inline: 12px; font-weight: 500; }
+.ui-date-calendar .ac-actions button:first-child { margin-right: auto; color: var(--muted); }
+.ui-date-calendar :is(.ac-days, .ac-years) button[aria-pressed=true], .ui-date-calendar .ac-actions button:last-child {
+  color: var(--accent-fg); background: var(--accent);
+}
+.ui-date-calendar button:disabled { opacity: .55; cursor: not-allowed; }
+@media (max-width: 340px) {
+  .ui-date-calendar { padding: 7px; font-size: 12px; }
+  .ui-date-calendar .ac-actions button { padding-inline: 7px; }
+}

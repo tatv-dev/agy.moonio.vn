@@ -17,43 +17,19 @@
 .audit-panel dd { margin: 0; overflow-wrap: anywhere; }
 
 .audit-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.audit-filters > .audit-search { grid-column: 1 / -1; }
-.audit-field, .audit-search { display: flex; align-items: center; gap: 8px; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; font-size: 12px; }
-.audit-field, .audit-popup button, .audit-pages button:not(:disabled), .audit-search button { cursor: pointer; }
-.audit-search svg, .audit-field svg { color: var(--muted); flex: none; }
-.audit-field span { flex: 1; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; text-align: left; }
-.audit-field:hover, .audit-field[data-active=true], .audit-search:focus-within { border-color: var(--accent); }
-.audit-field[data-active=true] svg:first-child { color: var(--accent); }
-.audit-search input { flex: 1; width: 0; outline: none; border: 0; background: transparent; font: inherit; }
-.audit-filters .audit-search input::-webkit-search-cancel-button { display: none; }
-.audit-search button { padding: 4px; }
-.audit-popup { position: fixed; inset: auto; margin: 0; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; overscroll-behavior: contain; padding: 0; background: var(--surface); color: var(--text); border-radius: 12px; border: 1px solid var(--border); box-shadow: 0 10px 35px rgb(0 0 0 / .24); font-size: 12px; }
-.audit-options { padding: 5px; max-height: min(310px, 65dvh); overflow: auto; }
-.audit-options .audit-search { position: sticky; top: 0; margin-bottom: 4px; background: var(--bg); }
-.audit-options button { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: 34px; padding: 6px 9px; border-radius: 6px; text-align: left; overflow-wrap: anywhere; }
-.audit-options button:hover, .audit-pages nav button:not(:disabled):hover { background: var(--surface-2); }
-.audit-options button[aria-pressed=true] { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.audit-options p { padding: 8px; color: var(--muted); }
-.audit-pages, .audit-pages nav { display: flex; align-items: center; gap: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.audit-pages { justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-.audit-pages nav { max-width: 100%; overflow-x: auto; }
-.audit-pages nav button { display: grid; place-items: center; min-width: 30px; height: 32px; padding-inline: 4px; font-weight: 500; border-radius: 7px; }
-.audit-pages nav button:disabled { opacity: .4; cursor: not-allowed; }
-.audit-pages nav button:first-child, .audit-pages nav button:last-child { background: var(--surface-2); }
-.audit-pages nav button[aria-current=page], .audit-pages nav button[aria-current=page]:hover { background: var(--accent); color: var(--accent-fg); }
-.audit-pages nav span { color: var(--muted); }
+.audit-filters > .ui-search { grid-column: 1 / -1; }
 @container (min-width: 610px) {
   .audit-filters { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 215px; }
-  .audit-filters > .audit-search { grid-column: auto; }
+  .audit-filters > .ui-search { grid-column: auto; }
 }
 @container (max-width: 428px) {
-  .audit-pages nav { gap: 2px; }
-  .audit-pages nav button { min-width: 27px; }
+  .audit-panel .ui-pagination nav { gap: 2px; }
+  .audit-panel .ui-pagination nav button { min-width: 27px; }
   .audit-panel .settings-audit-count { align-self: center; }
-  .audit-panel:has(.audit-pages) { grid-template-columns: minmax(0, 1fr) auto; }
-  .audit-panel > :not(.settings-audit-count, .audit-pages), .audit-pages nav { grid-column: 1 / -1; }
-  .audit-pages { display: contents; }
-  .audit-pages nav { width: 100%; justify-content: safe center; }
+  .audit-panel:has(.ui-pagination) { grid-template-columns: minmax(0, 1fr) auto; }
+  .audit-panel > :not(.settings-audit-count, .ui-pagination), .audit-panel .ui-pagination nav { grid-column: 1 / -1; }
+  .audit-panel .ui-pagination { display: contents; }
+  .audit-panel .ui-pagination nav { width: 100%; justify-content: safe center; }
   .audit-panel time { width: 100%; }
-  .audit-filters:has(.audit-field:last-child[data-active=true]) { grid-template-columns: minmax(0, 1fr); }
+  .audit-filters:has(.ui-picker-trigger:last-child[data-active=true]) { grid-template-columns: minmax(0, 1fr); }
 }

@@ -35,6 +35,105 @@ export interface GitCommit {
   subject: string;
 }
 
+export interface GitRepoInfo {
+  path: string;
+  name: string;
+}
+
+export interface GitRepoSummary extends GitRepoInfo {
+  status: GitStatusResult;
+}
+
+export interface GitReposResult {
+  repos: GitRepoSummary[];
+  error?: string;
+}
+
+const IGNORED_SCAN_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  '.next',
+  '.nuxt',
+  '.venv',
+  'venv',
+  '__pycache__',
+  'target',
+  'vendor',
+  '.cache',
+  'coverage',
+  '.turbo',
+  '.gradle',
+  'Pods',
+]);
+
+export function resolveGitRepoRoot(projectRoot: string, repoRelPath?: string): string {
+  const trimmed = repoRelPath?.trim();
+  if (!trimmed || trimmed === '.') return projectRoot;
+  return assertPathInProject(projectRoot, trimmed);
+}
+
+export async function discoverGitRepos(projectRoot: string, maxDepth = 3, maxRepos = 30): Promise<GitRepoInfo[]> {
+  const found: GitRepoInfo[] = [];
+
+  async function scan(dir: string, rel: string, depth: number): Promise<void> {
+    if (found.length >= maxRepos) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    const hasGit = entries.some((entry) => entry.name === '.git');
+    if (hasGit) {
+      found.push({
+        path: rel,
+        name: path.basename(dir) || rel || 'root',
+      });
+    }
+
+    if (depth >= maxDepth) return;
+
+    const subdirs = entries
+      .filter((entry) => entry.isDirectory() && !IGNORED_SCAN_DIRS.has(entry.name))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const sub of subdirs) {
+      if (found.length >= maxRepos) break;
+      const nextRel = rel ? `${rel}/${sub.name}` : sub.name;
+      await scan(path.join(dir, sub.name), nextRel, depth + 1);
+    }
+  }
+
+  await scan(projectRoot, '', 0);
+  return found;
+}
+
+export async function discoverGitReposWithStatus(projectRoot: string): Promise<GitReposResult> {
+  const discovered = await discoverGitRepos(projectRoot);
+  if (discovered.length === 0) {
+    const rootStatus = await getGitStatus(projectRoot);
+    if (rootStatus.isRepo) {
+      return {
+        repos: [{ path: '', name: path.basename(projectRoot) || 'root', status: rootStatus }],
+      };
+    }
+    return { repos: [], ...(rootStatus.error ? { error: rootStatus.error } : {}) };
+  }
+
+  const repos = await Promise.all(
+    discovered.map(async (repo) => {
+      const repoRoot = resolveGitRepoRoot(projectRoot, repo.path);
+      const status = await getGitStatus(repoRoot);
+      return { ...repo, status };
+    }),
+  );
+
+  return { repos };
+}
+
 async function runGit(cwd: string, args: string[], allowNonZero = false): Promise<{ stdout: string; stderr: string; code: number; spawnCode?: string }> {
   try {
     const { stdout, stderr } = await execFileAsync('git', args, {

@@ -72,3 +72,54 @@
 .git-history-switch > button:hover { background: var(--hover); }
 .git-history-switch > button[aria-pressed='true'] { border-color: var(--border); background: var(--surface-2); color: var(--accent); font-weight: 650; }
 .git-history-switch > button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+
+.git-repo-list { display: grid; gap: 6px; padding: 0 6px 10px; }
+.git-repo-summary { display: flex; align-items: center; gap: 6px; padding: 2px 6px; color: var(--muted); font-size: 11px; font-weight: 650; }
+.git-repo-item { border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--surface-2) 30%, var(--surface)); overflow: hidden; }
+.git-repo-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.git-repo-header:hover { background: var(--hover); }
+.git-repo-header:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.git-repo-icon { color: var(--accent); }
+.git-repo-title { display: flex; align-items: baseline; gap: 5px; min-width: 0; flex: 1; overflow: hidden; }
+.git-repo-title strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.git-repo-title small { color: var(--muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.git-repo-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 96px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 10px;
+}
+.git-repo-branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-repo-sync { color: var(--muted); font-size: 10px; flex-shrink: 0; }
+.git-section-count[data-dirty='true'] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.git-repo-body { border-top: 1px solid var(--border); padding-top: 8px; background: var(--surface); }
+.git-repo-body .git-panel-content:not([hidden]) { padding: 0 6px 8px; }
+.git-repo-path-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+}

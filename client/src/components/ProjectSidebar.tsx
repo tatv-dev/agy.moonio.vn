@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   ChevronDown,
   ChevronRight,
-  Eye,
-  EyeOff,
   File,
   FilePlus,
   Folder,
@@ -29,7 +27,6 @@ interface ProjectSidebarProps {
   gitStatus: GitStatusResult | null;
   onFilesChanged: () => void;
   requestConfirm: RequestConfirm;
-  allowToggleHidden?: boolean;
 }
 
 function entriesEqual(a: FileEntry[] | undefined, b: FileEntry[]): boolean {
@@ -56,7 +53,6 @@ export function ProjectSidebar({
   gitStatus,
   onFilesChanged,
   requestConfirm,
-  allowToggleHidden = true,
 }: ProjectSidebarProps) {
   const decorations = useMemo(() => gitStatus?.isRepo ? gitDecorations(gitStatus.files) : null, [gitStatus]);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -68,7 +64,6 @@ export function ProjectSidebar({
   }
   const [treeCache, setTreeCache] = useState<Record<string, FileEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
-  const [showHidden, setShowHidden] = useState(false);
   const [treeError, setTreeError] = useState('');
   const [actionError, setActionError] = useState('');
   const [creation, setCreation] = useState<'file' | 'dir' | null>(null);
@@ -78,24 +73,21 @@ export function ProjectSidebar({
   activeProjectId.current = activeProject?.id;
   const expandedDirsRef = useRef(expandedDirs);
   expandedDirsRef.current = expandedDirs;
-  const showHiddenRef = useRef(showHidden);
-  showHiddenRef.current = showHidden;
   const refreshingRef = useRef(false);
 
   const loadDir = useCallback(async (dirPath: string, silent = false) => {
     const id = activeProjectId.current;
     if (!id) return;
-    const includeHidden = showHiddenRef.current;
     if (!silent) setTreeError('');
     try {
       const res = await api<{ entries: FileEntry[] }>(
-        `/api/projects/${id}/tree?path=${encodeURIComponent(dirPath)}&showHidden=${includeHidden ? 'true' : 'false'}`,
+        `/api/projects/${id}/tree?path=${encodeURIComponent(dirPath)}&showHidden=true`,
         { cache: 'no-store' },
       );
-      if (activeProjectId.current !== id || showHiddenRef.current !== includeHidden) return;
+      if (activeProjectId.current !== id) return;
       setTreeCache((prev) => (entriesEqual(prev[dirPath], res.entries) ? prev : { ...prev, [dirPath]: res.entries }));
     } catch (err) {
-      if (activeProjectId.current !== id || showHiddenRef.current !== includeHidden) return;
+      if (activeProjectId.current !== id) return;
       if (silent && dirPath && err instanceof ApiError && err.status === 404) {
         setExpandedDirs((prev) => {
           if (!prev[dirPath]) return prev;
@@ -125,13 +117,6 @@ export function ProjectSidebar({
       refreshingRef.current = false;
     }
   }, [loadDir]);
-
-  function toggleShowHidden() {
-    const next = !showHiddenRef.current;
-    showHiddenRef.current = next;
-    setShowHidden(next);
-    void refreshExpanded(false, true);
-  }
 
   useEffect(() => {
     setCreation(null);
@@ -215,12 +200,14 @@ export function ProjectSidebar({
       const isExpanded = canExpand && (filter ? !filter.collapsed.has(entry.path) : Boolean(expandedDirs[entry.path]));
       const matches = filter?.matches.get(entry.path);
       const isSelected = activeFilePath === entry.path;
+      const isHidden = entry.name.startsWith('.') || entry.path.split('/').some((part) => part.startsWith('.'));
       const decoration = (entry.isDir ? decorations?.folders : decorations?.files)?.get(entry.path);
       return (
         <div key={entry.path}>
           <div
             className="explorer-node workspace-row group"
             data-git={decoration?.kind}
+            data-hidden={isHidden ? 'true' : undefined}
             data-selected={isSelected || undefined}
             data-search-match={filter?.matchedPaths.has(entry.path) || undefined}
             style={{ paddingInlineStart: `${Math.min(10 + depth * 14, 132)}px` }}
@@ -313,15 +300,9 @@ export function ProjectSidebar({
               <button className="ui-button explorer-icon-btn" type="button" aria-label="New file" title="New file" disabled={creating} onClick={() => showCreation('file')}><FilePlus size={14} /></button>
               <button className="ui-button explorer-icon-btn" type="button" aria-label="New folder" title="New folder" disabled={creating} onClick={() => showCreation('dir')}><FolderPlus size={14} /></button>
             </>}
-            {allowToggleHidden && (
-              <button className="ui-button explorer-hidden-toggle" type="button" aria-label={showHidden ? 'Hide hidden files' : 'Show hidden files'} title={showHidden ? 'Hide dotfiles (showing hidden files)' : 'Show dotfiles (hidden files)'} aria-pressed={showHidden} onClick={toggleShowHidden}>
-                {showHidden ? <Eye size={13} aria-hidden="true" /> : <EyeOff size={13} aria-hidden="true" />}
-                <span>.*</span>
-              </button>
-            )}
           </div>
         </header>
-        {searchOpen ? <ProjectSearch key={activeProject.id} projectId={activeProject.id} showHidden={showHidden} renderTree={renderExplorer} onClose={closeSearch} /> : <>
+        {searchOpen ? <ProjectSearch key={activeProject.id} projectId={activeProject.id} showHidden renderTree={renderExplorer} onClose={closeSearch} /> : <>
         {creation && <form className="ide-create-entry" onSubmit={handleCreateEntry} onKeyDown={event => { if (event.key === 'Escape' && !creating) setCreation(null); }}>
           <label htmlFor="new-project-entry">New {creation === 'file' ? 'file' : 'folder'}</label>
           <input id="new-project-entry" key={creation} autoFocus value={entryPath} onChange={event => setEntryPath(event.target.value)} placeholder="Path relative to project" required maxLength={1024} disabled={creating} />

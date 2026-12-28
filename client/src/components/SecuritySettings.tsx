@@ -1,8 +1,8 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { Check, ChevronRight, X, Eye, EyeOff, KeyRound, RefreshCw, ScrollText, Search, ShieldCheck } from 'lucide-react';
+import { Check, ChevronRight, X, Eye, EyeOff, KeyRound, ListFilter, RefreshCw, ScrollText, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AuditLog, AuditLogPage, AuthUser } from '../lib/types';
-import { AuditFilters, AuditPages } from './AuditControls';
+import { DateRangePicker, Pagination, SearchableSelect, SearchInput } from './ui';
 import './AuditSettings.css';
 
 export function PasswordDisclosure({ user }: { user: AuthUser }) {
@@ -159,17 +159,48 @@ export function AuditSettings() {
       </div>
     </div>
     <div className="audit-filters">
-      <div className="audit-search"><Search size={15} /><input type="search" aria-label="Search audit log" placeholder="Search action, target, user or IP" maxLength={200} value={query} onChange={e => setQuery(e.target.value)} />
-        {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}><X size={14} /></button>}
-      </div>
-      <AuditFilters actions={result?.actions ?? []} action={action} from={from} to={to} change={changeFilter} />
+      <SearchInput
+        value={query}
+        onChange={setQuery}
+        ariaLabel="Search audit log"
+        placeholder="Search action, target, user or IP"
+        maxLength={200}
+      />
+      <SearchableSelect
+        label="Filter by action"
+        value={action}
+        options={result?.actions ?? []}
+        allLabel="All actions"
+        placeholder="Find an action"
+        searchAriaLabel="Search actions"
+        emptyText="No matching actions"
+        icon={<ListFilter size={15} />}
+        onChange={next => changeFilter({ action: next })}
+      />
+      <DateRangePicker
+        from={from}
+        to={to}
+        label="Filter by date"
+        placeholder="All dates"
+        onChange={(start, end) => changeFilter({ from: start, to: end })}
+      />
     </div>
     {invalidRange ? <p role="alert" className="chat-error">The end date must not precede the start date.</p>
       : error ? <p role="alert" className="chat-error">{error}</p>
       : loading ? <p role="status">Loading events…</p>
       : result && <>
         <p className="settings-audit-count" role="status">{result.total ? `${(page - 1) * pageSize + 1}–${(page - 1) * pageSize + result.logs.length} of ${result.total} events` : filtered ? 'No events match these filters.' : 'No audit events recorded yet.'}</p>
-        {result.total > 0 && <AuditPages page={page} pages={pages} size={pageSize} onSize={pageSize => changeFilter({ pageSize })} go={page => setFilters(prev => ({ ...prev, page }))} />}
+        {result.total > 0 && (
+          <Pagination
+            page={page}
+            pages={pages}
+            pageSize={pageSize}
+            ariaLabel="Audit pages"
+            pageSizeLabel="Events per page"
+            onPageSizeChange={size => changeFilter({ pageSize: size })}
+            onPageChange={next => setFilters(prev => ({ ...prev, page: next }))}
+          />
+        )}
         {result.logs.length > 0 && <ul className="settings-audit-list">{result.logs.map(log => <AuditEvent key={log.id} log={log} />)}</ul>}
       </>}
   </section>;

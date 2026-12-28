@@ -86,6 +86,17 @@ export interface GitCommit {
   subject: string;
 }
 
+export interface GitRepoSummary {
+  path: string;
+  name: string;
+  status: GitStatusResult;
+}
+
+export interface GitReposResult {
+  repos: GitRepoSummary[];
+  error?: string;
+}
+
 export type ChatProvider = 'acp' | 'codex' | 'external' | 'local';
 
 export interface LocalCatalogModel {
