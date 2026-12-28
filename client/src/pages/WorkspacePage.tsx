@@ -12,10 +12,12 @@ import { SidebarSplitter, clamp } from '../components/SidebarSplitter';
 import { AgyChatPanel } from '../components/AgyChatPanel';
 import type { AgyQuotaUsage } from '../components/AgyQuota';
 import type { CodexAccountState } from '../components/CodexAccount';
-import { AccountsPanel, WorkspaceSettings, type SettingsTab } from '../components/WorkspaceSettings';
+import type { SettingsTab } from '../components/WorkspaceSettings';
 import { SkillsSettings } from '../components/SkillsSettings';
 import { WorkspaceConfirm, type ConfirmAction } from '../components/WorkspaceConfirm';
 
+const AccountsPanel = lazy(() => import('../components/WorkspaceSettings').then(m => ({ default: m.AccountsPanel })));
+const WorkspaceSettings = lazy(() => import('../components/WorkspaceSettings').then(m => ({ default: m.WorkspaceSettings })));
 const EditorPanel = lazy(() => import('../components/EditorPanel').then(m => ({ default: m.EditorPanel })));
 const GitPanel = lazy(() => import('../components/GitPanel').then(m => ({ default: m.GitPanel })));
 const TerminalDrawer = lazy(() => import('../components/TerminalDrawer').then(m => ({ default: m.TerminalDrawer })));
@@ -657,6 +659,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
               <button type="button" className="ui-button" aria-label={`Close ${accountsOpen ? 'accounts' : skillsOpen ? 'skills' : servicesOpen ? 'services' : tasksOpen ? 'background tasks' : 'inspector'}`} onClick={closeInspector}><X size={16} /></button>
             </header>
             <div className="ide-fill ide-inspector-content">
+              <Suspense fallback={<p className="work-loading">Loading settings…</p>}>
               {accountsOpen ? (
                 <AccountsPanel
                   isAdmin={admin}
@@ -681,6 +684,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
               ) : (
                 <WorkspaceSettings key={settingsTab} user={user} roots={roots} projects={projects} initialTab={settingsTab} onOpenAccounts={handleOpenAccounts} />
               )}
+              </Suspense>
             </div>
           </aside>
         </>}
