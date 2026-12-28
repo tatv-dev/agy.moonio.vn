@@ -190,6 +190,7 @@ function runMigrations(db: Database.Database): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_audit_action_created ON audit_logs(action, created_at DESC);
 
     CREATE TABLE IF NOT EXISTS workspace_skills (
       id TEXT PRIMARY KEY,
@@ -414,6 +415,13 @@ function runMigrations(db: Database.Database): void {
   }
   if (!userCols.some((c) => c.name === 'default_model_json')) {
     db.exec('ALTER TABLE users ADD COLUMN default_model_json TEXT');
+  }
+  const auditCols = db.prepare('PRAGMA table_info(audit_logs)').all() as Array<{ name: string }>;
+  for (const [column, type] of Object.entries({ actor: 'TEXT', method: 'TEXT', route: 'TEXT', status_code: 'INTEGER', duration_ms: 'INTEGER' })) {
+    if (!auditCols.some(c => c.name === column)) db.exec(`ALTER TABLE audit_logs ADD COLUMN ${column} ${type}`);
+  }
+  if (!auditCols.some(c => c.name === 'actor')) {
+    db.exec('UPDATE audit_logs SET actor = (SELECT username FROM users WHERE users.id = audit_logs.user_id)');
   }
   if (!userCols.some((c) => c.name === 'allow_chat')) {
     db.exec('ALTER TABLE users ADD COLUMN allow_chat INTEGER NOT NULL DEFAULT 1');

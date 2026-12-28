@@ -173,4 +173,16 @@ export interface AuditLog {
   target: string;
   ip_address: string | null;
   created_at: number;
+  status_code: number | null;
+  method: string | null;
+  route: string | null;
+  duration_ms: number | null;
+}
+
+export interface AuditLogPage {
+  logs: AuditLog[];
+  total: number;
+  page: number;
+  pageSize: number;
+  actions: string[];
 }

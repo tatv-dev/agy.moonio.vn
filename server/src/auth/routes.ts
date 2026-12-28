@@ -7,6 +7,7 @@ import { config } from '../config.js';
 import { generateToken, hashPassword, hashToken, verifyPassword } from './crypto.js';
 import {
   clearSessionCookie,
+  registerAuditHooks,
   logAudit,
   requireAdmin,
   requireAuth,
@@ -84,6 +85,7 @@ const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
 
 export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
+  registerAuditHooks(app);
   app.get('/api/auth/me', async (req) => {
     const db = getDb();
     const countRow = db.prepare('SELECT count(*) as cnt FROM users').get() as { cnt: number };
@@ -152,6 +154,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       }
 
       if (user.locked_until && user.locked_until > now) {
+        logAudit(user.id, 'auth.login_locked', 'Account temporarily locked', ip);
         const waitSec = Math.ceil((user.locked_until - now) / 1000);
         return reply
           .code(429)
@@ -281,18 +284,38 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     return { defaultModel: next };
   });
 
-  app.get('/api/auth/audit-logs', { preHandler: requireAdmin }, async () => {
+  app.get('/api/auth/audit-logs', { preHandler: requireAdmin }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const timestamp = z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+    const parsed = z.object({
+      page: z.coerce.number().int().min(1).max(1_000_000_000).default(1),
+      pageSize: z.coerce.number().int().min(1).max(100).default(25),
+      action: z.string().trim().max(120).optional(),
+      q: z.string().trim().max(200).optional(),
+      from: timestamp.optional(), to: timestamp.optional(),
+    }).safeParse(req.query);
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid audit filters.' });
+    const { page, pageSize, q, action, from, to } = parsed.data;
+    if (from !== undefined && to !== undefined && from > to) return reply.code(400).send({ error: 'Invalid date range.' });
     const db = getDb();
-    const logs = db
-      .prepare(
-        `SELECT a.id, a.user_id, u.username, a.action, a.target, a.ip_address, a.created_at
-         FROM audit_logs a
-         LEFT JOIN users u ON u.id = a.user_id
-         ORDER BY a.created_at DESC
-         LIMIT 100`,
-      )
-      .all();
-    return { logs };
+    const conditions: string[] = [];
+    const params: (string | number)[] = [];
+    if (action) { conditions.push('action = ?'); params.push(action); }
+    if (from !== undefined) { conditions.push('created_at >= ?'); params.push(from); }
+    if (to !== undefined) { conditions.push('created_at <= ?'); params.push(to); }
+    if (q) {
+      const fields = ["COALESCE(actor, 'Anonymous')", 'action', 'target', 'ip_address', 'method', 'route', 'status_code'];
+      conditions.push('(' + fields.map(field => `instr(lower(${field}), lower(?)) > 0`).join(' OR ') + ')');
+      params.push(...fields.map(() => q));
+    }
+    const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : '';
+    const total = db.prepare(`SELECT count(*) FROM audit_logs${where}`).pluck().get(...params) as number;
+    const current = Math.min(page, Math.max(1, Math.ceil(total / pageSize)));
+    const logs = db.prepare(`SELECT id, user_id, actor AS username, action, target, ip_address, created_at,
+      method, route, status_code, duration_ms FROM audit_logs${where}
+      ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`).all(...params, pageSize, (current - 1) * pageSize);
+    const actions = db.prepare('SELECT DISTINCT action FROM audit_logs ORDER BY action').pluck().all();
+    return { logs, total, page: current, pageSize, actions };
   });
 
   app.get('/api/admin/users', { preHandler: requireAdmin }, async () => {
@@ -394,7 +417,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       }
       throw err;
     }
-    logAudit(req.authUser!.id, 'auth.user_create', `${username} (${role}, paths=${assignedPaths.length}, projects=${assigned.length})`, req.ip);
+    logAudit(req.authUser!.id, 'auth.user_create', `${username} (${role}, permissions=${Object.keys(effectivePerms).filter(key => effectivePerms[key as keyof typeof effectivePerms]).join(',') || 'none'}, paths=${assignedPaths.length}, projects=${assigned.length})`, req.ip);
 
     return reply.code(201).send({
       user: {
@@ -499,7 +522,13 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       throw err;
     }
 
-    logAudit(req.authUser!.id, 'auth.user_update', `${target.username} (${nextRole}, active=${nextActive}, paths=${assignedPaths.length}, projects=${assigned.length})`, req.ip);
+    const previous = { chat: !!target.allow_chat, chatRest: !!target.allow_chat_rest, rest: !!target.allow_rest, db: !!target.allow_db, ssh: !!target.allow_ssh };
+    const changes = (Object.keys(previous) as (keyof typeof previous)[])
+      .filter(key => previous[key] !== nextPerms[key]).map(key => `${nextPerms[key] ? '+' : '-'}${key}`);
+    if (parsed.data.password) changes.push('password reset');
+    if (target.role !== nextRole) changes.push(`${target.role} -> ${nextRole}`);
+    if (nextAgyProfileId !== target.agy_profile_id) changes.push('AGY profile changed');
+    logAudit(req.authUser!.id, 'auth.user_update', `${target.username} (${nextRole}, active=${nextActive}, paths=${assignedPaths.length}, projects=${assigned.length}) ${changes.join(', ')}`.trim(), req.ip);
 
     return {
       user: {

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { getDb } from '../db/index.js';
 import { hashToken } from './crypto.js';
 import { config } from '../config.js';
@@ -28,6 +29,39 @@ declare module 'fastify' {
   }
 }
 
+// Store only event IDs in async context, never the request or its credentials.
+const auditIds = new AsyncLocalStorage<string[]>();
+const requestEvents = new WeakMap<FastifyRequest, string[]>();
+
+export function registerAuditHooks(app: FastifyInstance) {
+  app.addHook('onRequest', (req, _reply, done) => {
+    const ids: string[] = [];
+    requestEvents.set(req, ids);
+    auditIds.run(ids, done);
+  });
+  app.addHook('onResponse', async (req, reply) => {
+    const ids = requestEvents.get(req) ?? [];
+    const route = req.routeOptions.url;
+    if (!route?.startsWith('/api/')) return;
+    const status = reply.statusCode;
+    // Fill gaps in explicit domain events. Exclude reads and automatic device saves.
+    if (!ids.length && req.authUser) {
+      const write = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+      const tool = /^\/api\/(rest|db|ssh)\//.test(route) && route !== '/api/rest/device-state';
+      if (status === 403 || (write && (tool || status >= 400))) {
+        const operation = route.slice(5).split('/').filter(part => !part.startsWith(':')).join('.');
+        const action = status === 403 ? 'access.denied' : `${operation}.${req.method.toLowerCase()}`;
+        auditIds.run(ids, () => logAudit(req.authUser!.id, action, '', req.ip));
+      }
+    }
+    if (!ids.length) return;
+    try {
+      const update = getDb().prepare('UPDATE audit_logs SET method = ?, route = ?, status_code = ?, duration_ms = ? WHERE id = ?');
+      for (const id of ids) update.run(req.method, route, status, Math.round(reply.elapsedTime), id);
+    } catch { req.log.warn('Could not record audit response metadata'); }
+  });
+}
+
 export function logAudit(
   userId: string | null,
   action: string,
@@ -36,9 +70,12 @@ export function logAudit(
 ): void {
   try {
     const db = getDb();
+    const id = crypto.randomUUID();
     db.prepare(
-      'INSERT INTO audit_logs (id, user_id, action, target, ip_address, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    ).run(crypto.randomUUID(), userId, action, target, ipAddress, Date.now());
+      `INSERT INTO audit_logs (id, user_id, actor, action, target, ip_address, created_at)
+       VALUES (?, ?, (SELECT username FROM users WHERE id = ?), ?, ?, ?, ?)`,
+    ).run(id, userId, userId, action, target.slice(0, 2048), ipAddress, Date.now());
+    auditIds.getStore()?.push(id);
   } catch {
     // Non-fatal audit logging error
   }
