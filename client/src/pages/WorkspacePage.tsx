@@ -21,7 +21,8 @@ const GitPanel = lazy(() => import('../components/GitPanel').then(m => ({ defaul
 const TerminalDrawer = lazy(() => import('../components/TerminalDrawer').then(m => ({ default: m.TerminalDrawer })));
 const compactViews = [
   { id: 'explorer', label: 'Files', Icon: FolderOpen },
-  { id: 'chat', label: 'Chat', Icon: Bot }, { id: 'editor', label: 'Editor', Icon: FileCode2 },
+  { id: 'editor', label: 'Editor', Icon: FileCode2 },
+  { id: 'chat', label: 'Chat', Icon: Bot },
   { id: 'terminal', label: 'Terminal', Icon: Terminal },
 ] as const;
 const moreViews = [
