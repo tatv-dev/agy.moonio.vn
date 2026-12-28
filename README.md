@@ -43,7 +43,7 @@ npm run build
 # Alternative: npm run build:swc
 ```
 
-`npm run build:swc` uses the same type-checked Vite build for the client and type-checks the server before emitting ES modules with SWC. Both commands produce `client/dist/index.html` and `server/dist/index.js`; `npm start` and the systemd service are unchanged. Keep dev dependencies installed until the build completes; both builds also require the normal runtime dependencies (including native SQLite and PTY modules).
+`npm run build:swc` runs Vite, server SWC and both incremental TypeScript checks in parallel. Outputs are staged until all jobs succeed. Keep each workspace's `.cache` between builds for faster checks. Use `npm run build:client` or `npm run build:server` for one checked workspace, `npm run typecheck` for checks alone, or `npm run build:fast` to skip checks in local development only. The React SWC plugin uses SWC in development; Vite retains its default production bundler. Both commands produce `client/dist/index.html` and `server/dist/index.js`; `npm start` and the systemd service are unchanged. Keep dev dependencies installed until the build completes; both builds also require the normal runtime dependencies (including native SQLite and PTY modules).
 
 ### 3. Configure `.env`
 ```bash

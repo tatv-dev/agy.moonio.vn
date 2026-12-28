@@ -6,10 +6,10 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "build:swc": "npm run typecheck && node scripts/build-swc.mjs",
+    "build:swc": "node ../scripts/build.mjs server",
     "start": "node dist/index.js",
     "create-user": "tsx src/db/create-user.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile .cache/check.tsbuildinfo"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
