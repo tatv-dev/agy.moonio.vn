@@ -1,7 +1,8 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, X, Eye, EyeOff, KeyRound, RefreshCw, ScrollText, Search, ShieldCheck } from 'lucide-react';
+import { Check, ChevronRight, X, Eye, EyeOff, KeyRound, RefreshCw, ScrollText, Search, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AuditLog, AuditLogPage, AuthUser } from '../lib/types';
+import { AuditFilters, AuditPages } from './AuditControls';
 import './AuditSettings.css';
 
 export function PasswordDisclosure({ user }: { user: AuthUser }) {
@@ -158,33 +159,17 @@ export function AuditSettings() {
       </div>
     </div>
     <div className="audit-filters">
-      <label className="settings-search"><Search size={15} /><input type="search" aria-label="Search audit log" placeholder="Action, target, user, or IP" value={query} onChange={e => setQuery(e.target.value)} /></label>
-      <div className="audit-select">
-        <select aria-label="Filter by action" value={action} onChange={e => changeFilter({ action: e.target.value })}>
-          <option value="">All actions</option>
-          {result?.actions.map(name => <option key={name} value={name}>{name}</option>)}
-        </select><ChevronDown size={15} aria-hidden="true" />
+      <div className="audit-search"><Search size={15} /><input type="search" aria-label="Search audit log" placeholder="Search action, target, user or IP" maxLength={200} value={query} onChange={e => setQuery(e.target.value)} />
+        {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}><X size={14} /></button>}
       </div>
-      <label>From<input type="date" max={to || undefined} value={from} onChange={e => changeFilter({ from: e.target.value })} /></label>
-      <label>To<input type="date" min={from || undefined} value={to} onChange={e => changeFilter({ to: e.target.value })} /></label>
+      <AuditFilters actions={result?.actions ?? []} action={action} from={from} to={to} change={changeFilter} />
     </div>
     {invalidRange ? <p role="alert" className="chat-error">The end date must not precede the start date.</p>
       : error ? <p role="alert" className="chat-error">{error}</p>
       : loading ? <p role="status">Loading events…</p>
       : result && <>
-        <div className="audit-pages">
-          <p className="settings-audit-count" role="status">{result.total ? `${(page - 1) * pageSize + 1}–${(page - 1) * pageSize + result.logs.length} of ${result.total} events` : filtered ? 'No events match these filters.' : 'No audit events recorded yet.'}</p>
-          <div className="audit-select">
-            <select aria-label="Events per page" value={pageSize} onChange={e => changeFilter({ pageSize: Number(e.target.value) })}>
-              {[25, 50, 100].map(size => <option key={size} value={size}>{size} / page</option>)}
-            </select><ChevronDown size={15} aria-hidden="true" />
-          </div>
-          <nav aria-label="Audit pages">
-            <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="Previous page" disabled={page <= 1} onClick={() => setFilters({ ...filters, page: page - 1 })}><ChevronLeft size={15} /></button>
-            {page} / {pages}
-            <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="Next page" disabled={page >= pages} onClick={() => setFilters({ ...filters, page: page + 1 })}><ChevronRight size={15} /></button>
-          </nav>
-        </div>
+        <p className="settings-audit-count" role="status">{result.total ? `${(page - 1) * pageSize + 1}–${(page - 1) * pageSize + result.logs.length} of ${result.total} events` : filtered ? 'No events match these filters.' : 'No audit events recorded yet.'}</p>
+        {result.total > 0 && <AuditPages page={page} pages={pages} size={pageSize} onSize={pageSize => changeFilter({ pageSize })} go={page => setFilters(prev => ({ ...prev, page }))} />}
         {result.logs.length > 0 && <ul className="settings-audit-list">{result.logs.map(log => <AuditEvent key={log.id} log={log} />)}</ul>}
       </>}
   </section>;
