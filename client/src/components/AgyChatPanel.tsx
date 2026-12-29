@@ -120,7 +120,7 @@ function formatTokenCount(n: number): string {
   return `${(n / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`;
 }
 
-export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestration = false, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexProfiles, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange, onOpenFile, onOpenDiff, welcomeTitle, welcomeSubtitle, welcomeSuggestions }: {
+export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestration = false, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexProfiles, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange, onOpenFile, onOpenDiff, welcomeTitle, welcomeSubtitle, welcomeSuggestions }: {
   project: Project;
   allowOrchestration?: boolean;
   onOpenProjects: () => void;
@@ -131,7 +131,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   onQuotaUsage: (usage: AgyQuotaUsage) => void;
   onOpenAccounts?: () => void;
   codexProfiles?: ChatCodexProfile[];
-  requestConfirm: RequestConfirm;
+  requestConfirm?: RequestConfirm;
   initialSessionId?: string;
   onSessionChange?: (sessionId: string | null) => void;
   historyOpen: boolean;
@@ -1383,7 +1383,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
               aria-label={`Delete ${item.title}`}
               title={itemRunning ? 'Wait for this conversation to finish before deleting' : 'Delete conversation'}
               disabled={itemRunning}
-              onClick={() => requestConfirm({ message: `Delete "${item.title}" and its history?`, label: 'Delete conversation', run: () => void remove(item.id) })}
+              onClick={() => { if (window.confirm(`Delete "${item.title}" and its history?`)) void remove(item.id); }}
             ><Trash2 size={14} /></button>}
           </div>;
         })}
