@@ -372,29 +372,32 @@ function GitRepoSection({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0 flex-1">
               <GitBranch size={14} style={{ color: 'var(--accent)' }} className="shrink-0" />
-              <select
-                value={status.branch}
-                disabled={loading}
-                onChange={(e) =>
-                  runAction(async () => {
-                    const s = await api<GitStatusResult>(`/api/projects/${projectId}/git/checkout`, {
-                      method: 'POST',
-                      body: JSON.stringify(withRepoBody(repoPath, { branch: e.target.value })),
-                    });
-                    onRepoStatusChange(repoPath, s);
-                    await refreshMeta();
-                  })
-                }
-                className="git-panel-field flex-1"
-                aria-label={`Current branch for ${repo.name}`}
-              >
-                {branches.length === 0 && status.branch && <option value={status.branch}>{status.branch}</option>}
-                {branches.map((b) => (
-                  <option key={b} value={b}>
-                    {b}
-                  </option>
-                ))}
-              </select>
+              <span className="git-branch-select-wrap">
+                <select
+                  value={status.branch}
+                  disabled={loading}
+                  onChange={(e) =>
+                    runAction(async () => {
+                      const s = await api<GitStatusResult>(`/api/projects/${projectId}/git/checkout`, {
+                        method: 'POST',
+                        body: JSON.stringify(withRepoBody(repoPath, { branch: e.target.value })),
+                      });
+                      onRepoStatusChange(repoPath, s);
+                      await refreshMeta();
+                    })
+                  }
+                  className="git-panel-field git-branch-select"
+                  aria-label={`Current branch for ${repo.name}`}
+                >
+                  {branches.length === 0 && status.branch && <option value={status.branch}>{status.branch}</option>}
+                  {branches.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={15} className="git-branch-select-icon" aria-hidden="true" />
+              </span>
               <button
                 type="button"
                 onClick={() => setShowNewBranch((v) => !v)}
