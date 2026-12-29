@@ -40,11 +40,12 @@ import { InvalidSearchQueryError, MAX_READ_BYTES, PROJECT_IGNORED_DIRS, searchPr
 
 const ProjectSearchSchema = z.object({
   query: z.string().min(1).max(256).refine(value => value.trim().length > 0 && !/[\r\n\0]/.test(value)),
-  mode: z.enum(['files', 'text']),
+  mode: z.enum(['all', 'files', 'text']).optional().default('all'),
   showHidden: z.boolean().default(false),
   caseSensitive: z.boolean().optional().default(false),
   wholeWord: z.boolean().optional().default(false),
   useRegex: z.boolean().optional().default(false),
+  include: z.string().max(256).optional(),
 });
 const MAX_CONCURRENT_SEARCHES = 4;
 let activeSearches = 0;

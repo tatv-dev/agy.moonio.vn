@@ -5,9 +5,9 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   File,
-  FileText,
   Folder,
   Loader2,
+  MoreHorizontal,
   Search,
   X,
 } from 'lucide-react';
@@ -22,7 +22,6 @@ import {
 import type { SearchLocation } from '../lib/types';
 import './ProjectSearch.css';
 
-type SearchMode = 'files' | 'text';
 type SearchResponse = { results: SearchResult[]; limited: boolean; incomplete: boolean };
 
 interface ProjectSearchProps {
@@ -33,6 +32,8 @@ interface ProjectSearchProps {
   onRevealFolder: (folderPath: string) => void;
   onClose: () => void;
 }
+
+const MAX_COLLAPSED_FILES = 6;
 
 function Highlight({ text, query, options }: { text: string; query: string; options: SearchMatchOptions }) {
   return (
@@ -56,17 +57,21 @@ export function ProjectSearch({
   onRevealFolder,
   onClose,
 }: ProjectSearchProps) {
-  const [mode, setMode] = useState<SearchMode>('text');
   const [query, setQuery] = useState('');
+  const [include, setInclude] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
+
   const [response, setResponse] = useState<SearchResponse | null>(null);
   const [executedQuery, setExecutedQuery] = useState('');
-  const [executedMode, setExecutedMode] = useState<SearchMode>('text');
   const [executedOptions, setExecutedOptions] = useState<SearchMatchOptions>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const [filesSectionOpen, setFilesSectionOpen] = useState(true);
+  const [showAllFiles, setShowAllFiles] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [selectedMatchKey, setSelectedMatchKey] = useState<string | null>(null);
 
@@ -76,7 +81,7 @@ export function ProjectSearch({
 
   const runSearch = useCallback(async (
     q: string,
-    nextMode: SearchMode,
+    includeFilter: string,
     opts: SearchMatchOptions,
   ) => {
     const trimmed = q.trim();
@@ -101,20 +106,21 @@ export function ProjectSearch({
         method: 'POST',
         body: JSON.stringify({
           query: q,
-          mode: nextMode,
+          mode: 'all',
           showHidden,
           caseSensitive: Boolean(opts.caseSensitive),
           wholeWord: Boolean(opts.wholeWord),
           useRegex: Boolean(opts.useRegex),
+          ...(includeFilter.trim() ? { include: includeFilter.trim() } : {}),
         }),
         signal: controller.signal,
       });
       if (!controller.signal.aborted) {
         setResponse(data);
         setExecutedQuery(q);
-        setExecutedMode(nextMode);
         setExecutedOptions(opts);
         setCollapsed(new Set());
+        setShowAllFiles(false);
       }
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -128,7 +134,6 @@ export function ProjectSearch({
     }
   }, [projectId, showHidden]);
 
-  // Debounced live search whenever query, mode, or match options change.
   useEffect(() => {
     if (debounceRef.current) {
       window.clearTimeout(debounceRef.current);
@@ -144,7 +149,7 @@ export function ProjectSearch({
       return;
     }
     debounceRef.current = window.setTimeout(() => {
-      void runSearch(query, mode, { caseSensitive, wholeWord, useRegex });
+      void runSearch(query, include, { caseSensitive, wholeWord, useRegex });
     }, 240);
     return () => {
       if (debounceRef.current) {
@@ -152,7 +157,7 @@ export function ProjectSearch({
         debounceRef.current = null;
       }
     };
-  }, [query, mode, caseSensitive, wholeWord, useRegex, runSearch]);
+  }, [query, include, caseSensitive, wholeWord, useRegex, runSearch]);
 
   useEffect(() => () => {
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
@@ -165,7 +170,7 @@ export function ProjectSearch({
       window.clearTimeout(debounceRef.current);
       debounceRef.current = null;
     }
-    void runSearch(query, mode, { caseSensitive, wholeWord, useRegex });
+    void runSearch(query, include, { caseSensitive, wholeWord, useRegex });
   }
 
   function handleClear() {
@@ -175,18 +180,25 @@ export function ProjectSearch({
   }
 
   const fileResults = useMemo(() => {
-    if (!response || executedMode !== 'files') return [];
-    return response.results.map((item) => ({
-      path: item.path,
-      isDir: 'isDir' in item && Boolean(item.isDir),
-      ...splitResultPath(item.path),
-    }));
-  }, [response, executedMode]);
+    if (!response) return [];
+    return response.results
+      .filter((item): item is { path: string; isDir?: true } => !('line' in item))
+      .map((item) => ({
+        path: item.path,
+        isDir: Boolean(item.isDir),
+        ...splitResultPath(item.path),
+      }));
+  }, [response]);
 
   const textGroups = useMemo(() => {
-    if (!response || executedMode !== 'text') return [];
+    if (!response) return [];
     return groupTextResultsByFile(response.results);
-  }, [response, executedMode]);
+  }, [response]);
+
+  const totalTextMatches = useMemo(
+    () => textGroups.reduce((sum, group) => sum + group.matches.length, 0),
+    [textGroups],
+  );
 
   const allCollapsed = textGroups.length > 0 && collapsed.size >= textGroups.length;
 
@@ -199,15 +211,25 @@ export function ProjectSearch({
   }
 
   function toggleAllGroups() {
-    if (allCollapsed) {
-      setCollapsed(new Set());
-    } else {
-      setCollapsed(new Set(textGroups.map((g) => g.path)));
-    }
+    if (allCollapsed) setCollapsed(new Set());
+    else setCollapsed(new Set(textGroups.map((g) => g.path)));
   }
 
   const hasQuery = Boolean(query.trim());
-  const totalResults = response?.results.length ?? 0;
+  const hasFiles = fileResults.length > 0;
+  const hasText = textGroups.length > 0;
+  const visibleFiles =
+    hasText && !showAllFiles && fileResults.length > MAX_COLLAPSED_FILES
+      ? fileResults.slice(0, MAX_COLLAPSED_FILES)
+      : fileResults;
+
+  const summaryParts: string[] = [];
+  if (hasFiles) summaryParts.push(`${fileResults.length} ${fileResults.length === 1 ? 'file' : 'files'}`);
+  if (hasText) {
+    summaryParts.push(
+      `${totalTextMatches} ${totalTextMatches === 1 ? 'match' : 'matches'} in ${textGroups.length} ${textGroups.length === 1 ? 'file' : 'files'}`,
+    );
+  }
 
   return (
     <div
@@ -220,25 +242,6 @@ export function ProjectSearch({
       }}
     >
       <form className="ps-header" aria-label="Search project" onSubmit={handleSubmit}>
-        <div className="ps-tabs" role="group" aria-label="Search mode">
-          <button
-            type="button"
-            aria-pressed={mode === 'text'}
-            onClick={() => { setMode('text'); inputRef.current?.focus(); }}
-          >
-            <FileText size={12} aria-hidden="true" />
-            <span>Content</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === 'files'}
-            onClick={() => { setMode('files'); inputRef.current?.focus(); }}
-          >
-            <File size={12} aria-hidden="true" />
-            <span>Files</span>
-          </button>
-        </div>
-
         <div className="ps-input-box">
           {busy ? (
             <Loader2 size={14} className="ps-input-icon ps-spin" aria-hidden="true" />
@@ -249,8 +252,8 @@ export function ProjectSearch({
             ref={inputRef}
             autoFocus
             type="search"
-            aria-label={mode === 'files' ? 'Search file names and paths' : 'Search text in project files'}
-            placeholder={mode === 'files' ? 'Search file names & paths…' : 'Search in files…'}
+            aria-label="Search files and content"
+            placeholder="Search files & content…"
             value={query}
             maxLength={256}
             onChange={(event) => setQuery(event.target.value)}
@@ -301,18 +304,57 @@ export function ProjectSearch({
               .*
             </button>
           </div>
-          {executedMode === 'text' && textGroups.length > 1 && (
+          <div className="ps-toggles">
+            {textGroups.length > 1 && (
+              <button
+                type="button"
+                className="ps-meta-btn"
+                onClick={toggleAllGroups}
+                title={allCollapsed ? 'Expand all files' : 'Collapse all files'}
+                aria-label={allCollapsed ? 'Expand all files' : 'Collapse all files'}
+              >
+                {allCollapsed ? <ChevronsUpDown size={13} /> : <ChevronsDownUp size={13} />}
+              </button>
+            )}
             <button
               type="button"
               className="ps-meta-btn"
-              onClick={toggleAllGroups}
-              title={allCollapsed ? 'Expand all files' : 'Collapse all files'}
-              aria-label={allCollapsed ? 'Expand all files' : 'Collapse all files'}
+              aria-pressed={showFilters || Boolean(include.trim())}
+              data-active={showFilters || Boolean(include.trim()) || undefined}
+              onClick={() => setShowFilters((v) => !v)}
+              title="Toggle files to include filter"
+              aria-label="Toggle files to include filter"
             >
-              {allCollapsed ? <ChevronsUpDown size={13} /> : <ChevronsDownUp size={13} />}
+              <MoreHorizontal size={14} />
             </button>
-          )}
+          </div>
         </div>
+
+        {showFilters && (
+          <div className="ps-filter-field">
+            <label htmlFor="ps-include-input">Files to include</label>
+            <div className="ps-input-box ps-input-sm">
+              <input
+                id="ps-include-input"
+                type="search"
+                placeholder="e.g. client/src, *.tsx"
+                value={include}
+                maxLength={256}
+                onChange={(event) => setInclude(event.target.value)}
+              />
+              {include && (
+                <button
+                  type="button"
+                  className="ps-clear-btn"
+                  aria-label="Clear include filter"
+                  onClick={() => setInclude('')}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </form>
 
       {error && <p className="ps-error" role="alert">{error}</p>}
@@ -320,19 +362,11 @@ export function ProjectSearch({
       {hasQuery && (response || busy) && !error && (
         <div className="ps-meta" role="status">
           <span className="ps-meta-text">
-            {busy && !response ? (
-              'Searching…'
-            ) : executedMode === 'text' ? (
-              totalResults ? (
-                `${totalResults} ${totalResults === 1 ? 'match' : 'matches'} in ${textGroups.length} ${textGroups.length === 1 ? 'file' : 'files'}`
-              ) : (
-                'No matches found'
-              )
-            ) : totalResults ? (
-              `${totalResults} ${totalResults === 1 ? 'result' : 'results'}`
-            ) : (
-              'No matching files'
-            )}
+            {busy && !response
+              ? 'Searching…'
+              : summaryParts.length > 0
+                ? summaryParts.join(' · ')
+                : 'No results found'}
             {response?.limited && <span className="ps-meta-badge" title="Search limit reached; try a narrower query">Limit</span>}
             {response?.incomplete && <span className="ps-meta-badge" title="Some paths could not be read">Partial</span>}
           </span>
@@ -342,11 +376,7 @@ export function ProjectSearch({
       {!hasQuery && (
         <div className="ps-empty">
           <Search size={20} aria-hidden="true" />
-          <p>
-            {mode === 'text'
-              ? 'Type to search text across files in this project.'
-              : 'Type to find files and folders by name or path.'}
-          </p>
+          <p>Search file names, paths, and text content across this project.</p>
           <p>
             Press <kbd className="ps-kbd">Esc</kbd> to return to Explorer
           </p>
@@ -355,96 +385,130 @@ export function ProjectSearch({
 
       {hasQuery && response && (
         <div className="ps-results" data-loading={busy || undefined}>
-          {executedMode === 'files' && (
-            <ul className="ps-file-list" aria-label="Matching files">
-              {fileResults.map((item) => (
-                <li key={item.path}>
-                  <button
-                    type="button"
-                    className="ps-file-item"
-                    data-dir={item.isDir || undefined}
-                    data-hidden={item.isHidden || undefined}
-                    data-active={!item.isDir && activeFilePath === item.path ? 'true' : undefined}
-                    title={item.path}
-                    onClick={() => {
-                      if (item.isDir) onRevealFolder(item.path);
-                      else onOpenFile(item.path);
-                    }}
-                  >
-                    {item.isDir ? <Folder size={13} aria-hidden="true" /> : <File size={13} aria-hidden="true" />}
-                    <span className="ps-file-body">
-                      <span className="ps-file-name">
-                        <Highlight text={item.name} query={executedQuery} options={executedOptions} />
-                      </span>
-                      {item.dir && (
-                        <span className="ps-file-dir">
-                          <Highlight text={item.dir} query={executedQuery} options={executedOptions} />
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          {hasFiles && (
+            <section className="ps-section" aria-label="Matching files">
+              <button
+                type="button"
+                className="ps-section-header"
+                aria-expanded={filesSectionOpen}
+                onClick={() => setFilesSectionOpen((v) => !v)}
+              >
+                {filesSectionOpen ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+                <span>Files</span>
+                <span className="ps-count">{fileResults.length}</span>
+              </button>
 
-          {executedMode === 'text' && (
-            <div className="ps-groups" role="region" aria-label="Matching content by file">
-              {textGroups.map((group) => {
-                const isCollapsed = collapsed.has(group.path);
-                return (
-                  <section key={group.path} className="ps-group">
+              {filesSectionOpen && (
+                <>
+                  <ul className="ps-file-list">
+                    {visibleFiles.map((item) => (
+                      <li key={item.path}>
+                        <button
+                          type="button"
+                          className="ps-file-item"
+                          data-dir={item.isDir || undefined}
+                          data-hidden={item.isHidden || undefined}
+                          data-active={!item.isDir && activeFilePath === item.path ? 'true' : undefined}
+                          title={item.path}
+                          onClick={() => {
+                            if (item.isDir) onRevealFolder(item.path);
+                            else onOpenFile(item.path);
+                          }}
+                        >
+                          {item.isDir ? <Folder size={13} aria-hidden="true" /> : <File size={13} aria-hidden="true" />}
+                          <span className="ps-file-body">
+                            <span className="ps-file-name">
+                              <Highlight text={item.name} query={executedQuery} options={executedOptions} />
+                            </span>
+                            {item.dir && (
+                              <span className="ps-file-dir">
+                                <Highlight text={item.dir} query={executedQuery} options={executedOptions} />
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {hasText && !showAllFiles && fileResults.length > MAX_COLLAPSED_FILES && (
                     <button
                       type="button"
-                      className="ps-group-header"
-                      aria-expanded={!isCollapsed}
-                      data-hidden={group.isHidden || undefined}
-                      title={group.path}
-                      onClick={() => toggleGroup(group.path)}
+                      className="ps-more-btn"
+                      onClick={() => setShowAllFiles(true)}
                     >
-                      {isCollapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-                      <File size={13} aria-hidden="true" />
-                      <span className="ps-group-title">
-                        <strong>{group.name}</strong>
-                        {group.dir && <small>{group.dir}</small>}
-                      </span>
-                      <span className="ps-count">{group.matches.length}</span>
+                      Show all {fileResults.length} files
                     </button>
+                  )}
+                </>
+              )}
+            </section>
+          )}
 
-                    {!isCollapsed && (
-                      <ul className="ps-matches" aria-label={`Matches in ${group.name}`}>
-                        {group.matches.map((match) => {
-                          const key = `${group.path}:${match.line}:${match.column}`;
-                          return (
-                            <li key={key}>
-                              <button
-                                type="button"
-                                className="ps-match"
-                                data-active={selectedMatchKey === key ? 'true' : undefined}
-                                title={`${group.path}:${match.line}:${match.column}`}
-                                onClick={() => {
-                                  setSelectedMatchKey(key);
-                                  onOpenFile(group.path, {
-                                    line: match.line,
-                                    column: match.column,
-                                    length: match.length,
-                                  });
-                                }}
-                              >
-                                <span className="ps-line-num">{match.line}</span>
-                                <code className="ps-line-code">
-                                  <Highlight text={match.preview} query={executedQuery} options={executedOptions} />
-                                </code>
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </section>
-                );
-              })}
-            </div>
+          {hasText && (
+            <section className="ps-section" aria-label="Matching content by file">
+              {hasFiles && (
+                <div className="ps-section-header ps-section-label">
+                  <span>In files</span>
+                  <span className="ps-count">{totalTextMatches}</span>
+                </div>
+              )}
+              <div className="ps-groups">
+                {textGroups.map((group) => {
+                  const isCollapsed = collapsed.has(group.path);
+                  return (
+                    <section key={group.path} className="ps-group">
+                      <button
+                        type="button"
+                        className="ps-group-header"
+                        aria-expanded={!isCollapsed}
+                        data-hidden={group.isHidden || undefined}
+                        title={group.path}
+                        onClick={() => toggleGroup(group.path)}
+                      >
+                        {isCollapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+                        <File size={13} aria-hidden="true" />
+                        <span className="ps-group-title">
+                          <strong>{group.name}</strong>
+                          {group.dir && <small>{group.dir}</small>}
+                        </span>
+                        <span className="ps-count">{group.matches.length}</span>
+                      </button>
+
+                      {!isCollapsed && (
+                        <ul className="ps-matches" aria-label={`Matches in ${group.name}`}>
+                          {group.matches.map((match) => {
+                            const key = `${group.path}:${match.line}:${match.column}`;
+                            return (
+                              <li key={key}>
+                                <button
+                                  type="button"
+                                  className="ps-match"
+                                  data-active={selectedMatchKey === key ? 'true' : undefined}
+                                  title={`${group.path}:${match.line}:${match.column}`}
+                                  onClick={() => {
+                                    setSelectedMatchKey(key);
+                                    onOpenFile(group.path, {
+                                      line: match.line,
+                                      column: match.column,
+                                      length: match.length,
+                                    });
+                                  }}
+                                >
+                                  <span className="ps-line-num">{match.line}</span>
+                                  <code className="ps-line-code">
+                                    <Highlight text={match.preview} query={executedQuery} options={executedOptions} />
+                                  </code>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            </section>
           )}
         </div>
       )}
