@@ -261,6 +261,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   const isViewingOtherUser = Boolean(session?.user_id && currentUserId && session.user_id !== currentUserId);
   const canDelegate = allowOrchestration && Boolean(currentUserId) && !isViewingOtherUser && !isLocal && session?.mode !== 'headless'
     && !/(?:^|[\\/])rest-scripts[\\/]*$/i.test(project.root_path);
+  const canDelegateRef = useRef(canDelegate);
+  canDelegateRef.current = canDelegate;
   const [orchestration, setOrchestration] = useState<Orchestration>();
   const [configOpen, setConfigOpen] = useState(false);
   const [subagents, setSubagents] = useState<Subagent[]>([]);
@@ -271,14 +273,14 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     setOrchestration(settings);
     setConfigOpen(false);
   }, []);
-  const delegationScope = JSON.stringify([project.id, currentUserId, selectedProvider, canDelegate,
-    selectedProvider === 'codex' ? codexProfile?.id : externalModelId]);
+  const delegationScope = JSON.stringify([project.id, currentUserId, canDelegate]);
   const previousChat = useRef({ scope: delegationScope, id: session?.id });
   useLayoutEffect(() => {
     const previous = previousChat.current;
     previousChat.current = { scope: delegationScope, id: session?.id };
-    const firstSend = !previous.id && session && queued.current?.id === session.id;
-    if (!canDelegate || previous.scope !== delegationScope || (previous.id !== session?.id && !firstSend)) {
+    // Preserve orchestration when creating a new session from a draft (e.g. picking a main model or sending first prompt);
+    // reset when switching away from an existing conversation, project, user, or into an unsupported mode.
+    if (!canDelegate || previous.scope !== delegationScope || (previous.id && previous.id !== session?.id)) {
       applyOrchestration();
     }
     if (queued.current && queued.current.id !== session?.id) queued.current = null;
@@ -805,7 +807,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
             if (p.executionMode === 'review' || p.executionMode === 'turbo') setExecutionMode(p.executionMode);
             break;
           case 'subagents':
-            if (canDelegate && Array.isArray(p.items)) setSubagents(p.items);
+            if (canDelegateRef.current && Array.isArray(p.items)) setSubagents(p.items);
             break;
           case 'queue_update':
             if (Array.isArray(p.items)) setQueue(p.items as QueueItem[]);
@@ -848,7 +850,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
       } catch { /* Ignore invalid events. */ }
     };
     return () => { active = false; latestRequest?.abort(); if (reconnectTimer !== null) window.clearTimeout(reconnectTimer); if (socket.current === ws) socket.current = null; ws.close(); };
-  }, [session?.id, session?.mode, session?.local_model_id, codexBlocked, reconnect, canViewQuota, showLatestMessages, canDelegate, currentUserId]);
+  }, [session?.id, session?.mode, session?.local_model_id, codexBlocked, reconnect, canViewQuota, showLatestMessages, currentUserId]);
 
   // Never block switching or starting a new conversation while the current one runs in the background.
   const canStartNew = !busy;

@@ -4,7 +4,8 @@ import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 const serverName = 'delegation';
-const versions = ['2025-11-25', '2025-06-18', '2025-03-26'];
+const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const versionPattern = /^\d{4}-\d{2}-\d{2}$/;
 const maxBodyBytes = 1024 * 1024;
 type Call = (name: string, args: unknown) => Promise<unknown>;
 
@@ -18,15 +19,15 @@ function tool(name: string, description: string, fields: Record<string, string>)
 
 const id = 'Subagent ID returned by spawn_subagent.';
 const tools = [
-  tool('list_available_models', 'List available worker models and their exact IDs.', {}),
-  tool('spawn_subagent', 'Delegate a task for a text-only proposal. Subagents must not write files or make changes.', {
+  tool('list_available_models', 'Only use when AGY Orchestrator is explicitly enabled in the current turn. List approved worker models and their exact IDs.', {}),
+  tool('spawn_subagent', 'Only use when AGY Orchestrator is explicitly enabled in the current turn. Delegate a task for a text-only proposal without writes.', {
     model: 'Exact model ID returned by list_available_models, not a display name.',
     task: 'Task to answer with a text-only proposal, without writes.',
   }),
-  tool('get_subagent_status', 'Check progress without waiting for completion.', { id }),
-  tool('get_subagent_result', 'Waits for the subagent to finish and returns its text-only result.', { id }),
-  tool('send_subagent_message', 'Send follow-up instructions to a subagent.', { id, message: 'Message to send.' }),
-  tool('cancel_subagent', 'Cancel a subagent task.', { id }),
+  tool('get_subagent_status', 'Check progress of a delegated subagent without waiting for completion.', { id }),
+  tool('get_subagent_result', 'Waits for the delegated subagent to finish and returns its text-only result.', { id }),
+  tool('send_subagent_message', 'Send follow-up instructions to a completed delegated subagent.', { id, message: 'Message to send.' }),
+  tool('cancel_subagent', 'Cancel a delegated subagent task.', { id }),
 ];
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -93,7 +94,8 @@ export async function createDelegationMcp(call: Call): Promise<{
 }> {
   const bearer = `Bearer ${randomBytes(32).toString('base64url')}`;
   const expected = Buffer.from(bearer);
-  const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, async (req, res) => {
+  // Allow long-running get_subagent_result waits (subagent jobs can take up to 90s).
+  const server = createServer({ headersTimeout: 10_000, requestTimeout: 120_000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const reject = (status: number) => { res.writeHead(status, { Connection: 'close' }).end(); };
     const headers = req.headersDistinct;
@@ -112,7 +114,7 @@ export async function createDelegationMcp(call: Call): Promise<{
       return reject(415);
     }
     const version = req.headers['mcp-protocol-version'];
-    if (version !== undefined && (typeof version !== 'string' || !versions.includes(version))) return reject(400);
+    if (version !== undefined && (typeof version !== 'string' || !versionPattern.test(version))) return reject(400);
     if (Number(req.headers['content-length']) > maxBodyBytes) return reject(413);
 
     const chunks: Buffer[] = [];

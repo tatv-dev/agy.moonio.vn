@@ -106,8 +106,12 @@ export class DelegationTurn {
         job.result = result.slice(0, MAX_OUTPUT);
         job.status = 'completed';
       } catch {
-        // Never forward provider exceptions: these can contain request headers, URLs or credentials.
-        job.status = this.cancelled || cancel.signal.aborted ? 'cancelled' : 'failed';
+        // Never forward or log raw provider exceptions: they can contain headers, URLs or credentials.
+        const cancelled = this.cancelled || cancel.signal.aborted;
+        if (!cancelled) {
+          console.warn(`[Orchestrator] Worker ${model.provider}/${model.name} (${role}) ${signal.aborted ? 'timed out' : 'failed'}.`);
+        }
+        job.status = cancelled ? 'cancelled' : 'failed';
         if (job.status === 'failed') job.error = signal.aborted ? 'Subagent timed out.' : 'No result. Check model access and availability.';
       }
       job.finishedAt = Date.now();

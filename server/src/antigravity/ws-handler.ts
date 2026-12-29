@@ -256,7 +256,8 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
           try {
             delegation = createDelegation(user, sessionId, projectRow.project_id, projectRoot, projectRow.mode,
               msg.orchestration, items => runtime.emit('event', { type: 'subagents', sessionId, payload: { items } }));
-          } catch {
+          } catch (err) {
+            console.warn(`[Orchestrator] createDelegation failed for session ${sessionId}: ${err instanceof Error ? err.message : String(err)}`);
             onEvent({ type: 'error', sessionId, payload: { message: 'Cannot delegate. Check project permissions and AGY Orchestrator settings.' } });
             return;
           }

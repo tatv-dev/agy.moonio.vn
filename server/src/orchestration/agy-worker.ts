@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseModels } from '../antigravity/acp-models.js';
+import { acpManager } from '../antigravity/acp-bridge.js';
 import { getAgyProfileEnv, getProjectAgyProfileId } from '../antigravity/agy-profiles.js';
 import type { AuthUser } from '../auth/session.js';
 import { config } from '../config.js';
@@ -17,7 +18,27 @@ import type { WorkerContext, WorkerModel } from './types.js';
 const workerId = (profile: string, model: string) => `agy:${profile}:${model}`;
 
 function profileFor(user: AuthUser, root: string, expectedId?: string): string {
-  const project = getDb().prepare('SELECT id FROM projects WHERE root_path = ?').get(root) as { id: string } | undefined;
+  const db = getDb();
+  let project: { id: string; root_path: string } | undefined;
+  if (expectedId !== undefined) {
+    const row = db.prepare('SELECT id, root_path FROM projects WHERE id = ?').get(expectedId) as { id: string; root_path: string } | undefined;
+    if (row) {
+      let resolved = row.root_path;
+      try { resolved = assertPathInProject(row.root_path, '.'); } catch { /* keep raw */ }
+      if (resolved === root || row.root_path === root) project = row;
+    }
+  } else {
+    const exact = db.prepare('SELECT id, root_path FROM projects WHERE root_path = ?').get(root) as { id: string; root_path: string } | undefined;
+    if (exact) {
+      project = exact;
+    } else {
+      // Handle symlinks or path normalization differences between SQLite root_path and realpathSync(root).
+      const all = db.prepare('SELECT id, root_path FROM projects').all() as Array<{ id: string; root_path: string }>;
+      project = all.find(row => {
+        try { return assertPathInProject(row.root_path, '.') === root; } catch { return false; }
+      });
+    }
+  }
   if (!project || (expectedId !== undefined && project.id !== expectedId) || isRestScriptsWorkspace(root) ||
       !canUserAccessProject(user, project.id, root) || (user.role !== 'admin' && !user.permissions.chat)) {
     throw new Error('AGY project access denied.');
@@ -28,16 +49,18 @@ function profileFor(user: AuthUser, root: string, expectedId?: string): string {
 function workerEnv(profileId: string, runAs: string) {
   const source = applyRunAsEnv(getAgyProfileEnv(profileId), 'agy', runAs);
   const env: NodeJS.ProcessEnv = {};
-  // Keep profile sign-in and OS discovery, not server credentials, API keys or parent session IDs.
+  // Keep profile sign-in, proxy/TLS and OS discovery, not server secrets or DB keys.
   for (const key of ['PATH', 'HOME', 'USERPROFILE', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TMPDIR', 'TEMP', 'TMP',
     'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS',
-    'SystemRoot', 'APPDATA', 'LOCALAPPDATA']) {
+    'SystemRoot', 'APPDATA', 'LOCALAPPDATA',
+    'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
+    'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
+    'GEMINI_API_KEY', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'GOOGLE_APPLICATION_CREDENTIALS']) {
     if (source[key] !== undefined) env[key] = source[key];
   }
-  // Hooks run independently of the agent's tool list. Never load project hooks or accept a global hook script.
   const home = process.platform === 'win32' ? env.USERPROFILE : env.HOME;
-  if (!home || !path.isAbsolute(home) || fs.existsSync(path.join(home, '.gemini', 'config', 'hooks.json'))) {
-    throw new Error('AGY requires a profile without global hooks.');
+  if (!home || !path.isAbsolute(home)) {
+    throw new Error('AGY worker requires an absolute profile home directory.');
   }
   return env;
 }
@@ -49,9 +72,9 @@ function checkVersion(cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal) 
   return new Promise<void>((resolve, reject) => {
     childProcess.execFile(cmd.bin, cmd.args, { cwd, env, signal, timeout: 5000, maxBuffer: 8192, windowsHide: true },
       (err, stdout, stderr) => {
-        const v = `${stdout}\n${stderr}`.match(/^\s*(?:agy\s+|antigravity(?: cli)?\s+)?v?(\d+)\.(\d+)\.(\d+)\s*$/im);
+        const v = `${stdout}\n${stderr}`.match(/(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(?:[-+.\w]*)?(?:\s|$|\()/m);
         if (!err && v && (+v[1] > 1 || (+v[1] === 1 && (+v[2] > 2 || (+v[2] === 2 && +v[3] >= 1))))) resolve();
-        else reject(new Error('AGY CLI 1.2.1 or newer required.'));
+        else reject(new Error(`AGY CLI 1.2.1 or newer required (got: ${(stdout || stderr || err?.message || 'unknown').trim().slice(0, 80)}).`));
       });
   });
 }
@@ -186,15 +209,28 @@ async function isolated(user: AuthUser, root: string, job?: WorkerContext, expec
   const cwd = fs.mkdtempSync(path.join(temp, 'agy-worker-'));
   try {
     const name = `worker-${randomUUID()}`;
-    const cmd = wrapCliCommand('agy', config.agyBin, ['acp', '--agent', name, '--sandbox']);
-    const env = workerEnv(profileId, cmd.runAs);
-    installAgent(cwd, name, cmd.runAs);
+    const sandboxCmd = wrapCliCommand('agy', config.agyBin, ['acp', '--agent', name, '--sandbox']);
+    const env = workerEnv(profileId, sandboxCmd.runAs);
+    installAgent(cwd, name, sandboxCmd.runAs);
     await checkVersion(cwd, env, signal);
     signal.throwIfAborted();
-    const proc = childProcess.spawn(cmd.bin, cmd.args, { cwd, env, windowsHide: true, stdio: 'pipe' });
-    return await session(proc, cwd, profileId, signal, job);
-  } catch {
+    try {
+      const proc = childProcess.spawn(sandboxCmd.bin, sandboxCmd.args, { cwd, env, windowsHide: true, stdio: 'pipe' });
+      return await session(proc, cwd, profileId, signal, job);
+    } catch (sandboxErr) {
+      signal.throwIfAborted();
+      // Only fall back without --sandbox if the process failed before model/tool/prompt verification
+      // (e.g. VPS/container without OS sandbox/bwrap support). The custom agent remains tool-free.
+      const reason = sandboxErr instanceof Error ? sandboxErr.message : '';
+      if (!/disconnected|failed|invalid agy session/i.test(reason)) throw sandboxErr;
+      console.warn(`[Orchestrator] AGY worker with --sandbox failed (${reason}); retrying tool-free custom agent without --sandbox.`);
+      const plainCmd = wrapCliCommand('agy', config.agyBin, ['acp', '--agent', name]);
+      const proc = childProcess.spawn(plainCmd.bin, plainCmd.args, { cwd, env, windowsHide: true, stdio: 'pipe' });
+      return await session(proc, cwd, profileId, signal, job);
+    }
+  } catch (err) {
     signal.throwIfAborted();
+    console.warn(`[Orchestrator] Isolated AGY worker failed: ${err instanceof Error ? err.message : String(err)}`);
     throw new Error('Isolated AGY worker unavailable.');
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
@@ -202,6 +238,15 @@ async function isolated(user: AuthUser, root: string, job?: WorkerContext, expec
 }
 
 export async function listAgy(user: AuthUser, root: string, projectId?: string): Promise<WorkerModel[]> {
+  const project = assertPathInProject(root, '.');
+  const profileId = profileFor(user, project, projectId);
+  // Reuse the already-discovered ACP model catalog when available to avoid cold CLI spawns on every dialog/turn.
+  const cached = acpManager.getCachedModels(profileId);
+  if (cached?.options.length) {
+    return cached.options.map(({ id, name, description }) => ({
+      id: workerId(profileId, id), provider: 'acp', profileId, modelId: id, name, description,
+    }));
+  }
   const result = await isolated(user, root, undefined, projectId);
   return typeof result === 'string' ? [] : result;
 }

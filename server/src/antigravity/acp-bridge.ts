@@ -80,6 +80,7 @@ class AcpSessionRuntime extends EventEmitter {
   private pending = new Map<number, PendingRpc>();
   private initialized = false;
   private delegationMcp?: Awaited<ReturnType<typeof createDelegationMcp>>;
+  private mcpDisabled = false;
   get delegation() { return this.activePrompt?.delegation; }
   private loadingSession = false;
   private starting: Promise<void> | null = null;
@@ -380,21 +381,37 @@ class AcpSessionRuntime extends EventEmitter {
     if (this.disposed) throw new Error('Conversation was closed.');
     if (this.starting) return this.starting;
     if (this.proc && !this.proc.killed && this.initialized && this.acpSessionId) return;
-    this.starting = this.startAcp().catch(err => {
+    const wasMcpDisabled = this.mcpDisabled;
+    this.starting = this.startAcp().catch(async err => {
       if (this.proc && !this.proc.killed) this.proc.kill();
       this.initialized = false;
       this.acpSessionId = null;
+      // If the ACP process itself died while trying to attach delegation MCP, retry once cleanly without MCP.
+      if (!wasMcpDisabled && this.mcpDisabled && !this.disposed) {
+        try {
+          await this.startAcp(false);
+          return;
+        } catch (retryErr) {
+          if (this.proc && !this.proc.killed) this.proc.kill();
+          this.initialized = false;
+          this.acpSessionId = null;
+          throw retryErr;
+        }
+      }
       throw err;
     }).finally(() => { this.starting = null; });
     return this.starting;
   }
 
-  private async startAcp(): Promise<void> {
+  private async startAcp(allowMcp = !this.mcpDisabled): Promise<void> {
     const validRoot = assertPathInAllowedRoots(this.projectRoot);
     const acpCmd = wrapCliCommand('agy', config.agyBin, ['acp', '--add-dir', validRoot]);
+    const baseEnv = applyRunAsEnv(getAgyProfileEnv(this.profileId), 'agy');
+    const existingNoProxy = baseEnv.NO_PROXY ?? baseEnv.no_proxy ?? '';
+    const noProxyList = [...new Set([...existingNoProxy.split(',').map(s => s.trim()).filter(Boolean), '127.0.0.1', 'localhost'])].join(',');
     const proc = spawn(acpCmd.bin, acpCmd.args, {
       cwd: validRoot,
-      env: applyRunAsEnv(getAgyProfileEnv(this.profileId), 'agy'),
+      env: { ...baseEnv, NO_PROXY: noProxyList, no_proxy: noProxyList },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -456,7 +473,7 @@ class AcpSessionRuntime extends EventEmitter {
 
     // Session-scoped tools are inert until an explicitly enabled Auto turn. Never share a fork's token.
     const supportsHttp = (initResult as { agentCapabilities?: { mcpCapabilities?: { http?: boolean } } })?.agentCapabilities?.mcpCapabilities?.http;
-    if (supportsHttp && this.sessionId && !isRestScriptsWorkspace(validRoot)) {
+    if (allowMcp && supportsHttp && this.sessionId && !isRestScriptsWorkspace(validRoot)) {
       const mcp = await createDelegationMcp(async (name, args) => {
         if (!this.delegation || this.disposed || this.proc !== proc) throw new Error('No active delegated turn.');
         return this.delegation.call(name, args);
@@ -470,10 +487,15 @@ class AcpSessionRuntime extends EventEmitter {
       try {
         await this.sendRpcRequest(method, { ...params, mcpServers: mcp ? [mcp.config] : [] }, onResult);
       } catch (err) {
-        // Some CLI versions advertise HTTP but reject session-scoped MCP. Keep normal chat usable.
-        if (!mcp || this.disposed || this.proc !== proc || !(err instanceof Error) || !/mcp|http|invalid params/i.test(err.message)) throw err;
+        const msg = err instanceof Error ? redact(err.message) : String(err);
+        // Never let session-scoped MCP break a normal ACP or native Orchestrator session.
+        if (!mcp || this.disposed) throw err;
+        if (method === 'session/load' && /session not found/i.test(msg)) throw err;
+        console.warn(`[ACP] ${method} with delegation MCP failed (${msg}); retrying without MCP.`);
+        this.mcpDisabled = true;
         mcp.close();
         this.delegationMcp = undefined;
+        if (this.proc !== proc) throw err;
         await this.sendRpcRequest(method, { ...params, mcpServers: [] }, onResult);
       }
     };

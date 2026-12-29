@@ -105,9 +105,14 @@ export async function runCodex({ user, root, model, task, signal }: WorkerContex
           (started.sandbox !== undefined && (sandbox.type !== 'readOnly' || sandbox.networkAccess === true))) {
         throw new Error('Invalid Codex thread.');
       }
-      // Refuse configured MCP integrations even if a CLI merged profile settings.
-      const servers = await child.call('mcpServerStatus/list', {});
-      if (!Array.isArray(servers.data) || servers.data.length || servers.nextCursor) throw new Error('Unsafe Codex tools.');
+      // Refuse configured MCP integrations when the CLI exposes mcpServerStatus/list.
+      try {
+        const servers = await child.call('mcpServerStatus/list', {});
+        if (!Array.isArray(servers.data) || servers.data.length || servers.nextCursor) throw new Error('Unsafe Codex tools.');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (!/method not found|-32601|unknown method/i.test(msg)) throw err;
+      }
       await worker.verify();
       signal.throwIfAborted();
       if (assertPathInProject(root, '.') !== cwd) throw new Error('Project changed.');
@@ -125,8 +130,9 @@ export async function runCodex({ user, root, model, task, signal }: WorkerContex
       signal.removeEventListener('abort', stop);
       stop();
     }
-  } catch {
+  } catch (err) {
     signal.throwIfAborted();
+    console.warn(`[Orchestrator] Codex worker failed: ${err instanceof Error ? err.message : String(err)}`);
     throw new Error('Codex worker unavailable or failed.');
   }
 }

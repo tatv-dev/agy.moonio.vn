@@ -53,7 +53,7 @@ test('ACP delegates via the session endpoint only during enabled turns and falls
         endpoint = params.mcpServers[0];
         opens.push(`${method}:${Boolean(endpoint)}`);
         if (endpoint) proc.stderr.write(`${endpoint.headers[0].value}\n`);
-        if (rejectMcp && endpoint) return proc.stdout.write(JSON.stringify({ id, error: { message: 'MCP unavailable' } }) + '\n');
+        if (rejectMcp && endpoint) return proc.stdout.write(JSON.stringify({ id, error: { message: 'Internal error' } }) + '\n');
         return reply({ sessionId: 'acp' });
       }
       if (method === 'session/prompt') {

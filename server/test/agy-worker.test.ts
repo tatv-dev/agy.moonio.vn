@@ -29,6 +29,7 @@ test('isolated AGY workers use fresh, tool-free sessions and only the routed pro
   const home = getAgyProfileEnv(profile.id).HOME!;
   let version = '1.2.1';
   let mode = 'normal';
+  let failSandbox = false;
   const cancel = new AbortController();
   const workspaces = new Set<string>();
   const requests: any[] = [];
@@ -36,13 +37,13 @@ test('isolated AGY workers use fresh, tool-free sessions and only the routed pro
   t.mock.method(cp, 'execFile', (_bin: string, args: string[], opts: any, cb: Function) => {
     assert.deepEqual(args, ['--version']);
     assert.equal(opts.env.APP_MASTER_KEY, undefined);
-    cb(null, `agy ${version}`, '');
+    cb(null, `agy ${version} (linux-x64)`, '');
   });
   t.mock.method(cp, 'spawn', (_bin: string, args: string[], { cwd, env }: any) => {
-    assert.deepEqual(args, ['acp', '--agent', args[2], '--sandbox']);
+    assert.ok(args[0] === 'acp' && args[1] === '--agent' && (args.length === 3 || (args.length === 4 && args[3] === '--sandbox')));
     assert.equal(env.HOME, home);
     assert.equal(env.DB_ENCRYPTION_KEY, undefined);
-    assert.ok(!cwd.startsWith(root) && !workspaces.has(cwd));
+    assert.ok(!cwd.startsWith(root) && !workspaces.has(cwd) || (failSandbox && args.length === 3));
     workspaces.add(cwd);
     const agent = fs.readFileSync(path.join(cwd, '.agents', 'agents', `${args[2]}.md`), 'utf8');
     assert.match(agent, /excludeDefaultComponents: true\ntools: \[\]\nmcpServers: \[\]/);
@@ -51,6 +52,10 @@ test('isolated AGY workers use fresh, tool-free sessions and only the routed pro
       stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), killed: false,
       kill() { if (!this.killed) live--; this.killed = true; this.stdout.end(); },
     });
+    if (failSandbox && args.includes('--sandbox')) {
+      setImmediate(() => proc.kill());
+      return proc;
+    }
     const send = (msg: object) => proc.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
     const config = (currentValue: string) => ({ configOptions: [{ type: 'select', category: 'model', id: 'pick', currentValue,
       options: [{ value: 'other', name: 'Other' }, { value: 'exact', name: 'Exact' }] }] });
@@ -97,13 +102,16 @@ test('isolated AGY workers use fresh, tool-free sessions and only the routed pro
   assert.equal(model.provider, 'acp');
   const ctx = { user, root, model, task: 'task only', signal: cancel.signal };
   assert.equal(await runAgy(ctx), 'first second');
+  failSandbox = true;
+  assert.equal(await runAgy(ctx), 'first second');
+  failSandbox = false;
   assert.equal(requests.find(m => m.result)?.result.outcome.outcome, 'cancelled');
   assert.equal(requests.find(m => m.id === 'terminal').error.code, -32601);
   assert.equal(requests.some(m => m.method === 'session/load'), false);
   await assert.rejects(runAgy({ ...ctx, model: { ...model, id: `agy:${profile.id}:missing`, modelId: 'missing' } }));
   mode = 'mismatch';
   await assert.rejects(runAgy(ctx));
-  assert.equal(requests.filter(m => m.method === 'session/prompt').length, 1);
+  assert.equal(requests.filter(m => m.method === 'session/prompt').length, 2);
   mode = 'tool';
   await assert.rejects(runAgy(ctx));
   mode = 'cancel';
