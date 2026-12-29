@@ -2,12 +2,24 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { WorkerModel } from './types.js';
 
+export const WORKER_ROLES = {
+  system: { label: 'System / Exec', rule: 'System operations, shell commands, DevOps/deployment, and execution plans (propose exact commands/steps for the main agent to run).' },
+  ui: { label: 'UI / Frontend', rule: 'UI components, layout, CSS styling, responsive UX, accessibility, and frontend interactions.' },
+  logic: { label: 'Complex Logic', rule: 'Complex business logic, algorithms, backend architecture, data modeling, and deep debugging.' },
+  docs: { label: 'Docs / Research', rule: 'Reading documentation, summarizing specs/codebases, research synthesis, and writing technical docs.' },
+  review: { label: 'Code Review', rule: 'Auditing code/diffs, spotting bugs, edge cases, security/performance issues, and refactors.' },
+  testing: { label: 'Testing / QA', rule: 'Unit/integration tests, reproduction cases, edge-case matrices, and verification checklists.' },
+} as const;
+export type WorkerRoleId = keyof typeof WORKER_ROLES;
+
 const modelId = z.string().min(1).max(640);
+const workerRoleId = z.enum(['system', 'ui', 'logic', 'docs', 'review', 'testing']);
 export const orchestrationSchema = z.object({
   mode: z.enum(['auto', 'pipeline']),
   allowExternal: z.boolean().default(false),
   maxParallel: z.number().int().min(1).max(3).default(1),
   allowedModels: z.array(modelId).max(24),
+  modelRoles: z.record(modelId, z.array(workerRoleId).max(6)).refine(r => Object.keys(r).length <= 24).optional(),
   planner: modelId.optional(), executor: modelId.optional(), reviewer: modelId.optional(),
 }).strict().refine(c => c.mode === 'pipeline' ? Boolean(c.executor) : c.allowedModels.length > 0);
 export type OrchestrationConfig = z.infer<typeof orchestrationSchema>;
@@ -79,6 +91,22 @@ export class DelegationTurn {
   }
   cancel(id: string) { this.jobs.get(id)?.cancel.abort(); }
 
+  private rolesFor(id: string): WorkerRoleId[] {
+    const raw = this.config.modelRoles?.[id];
+    if (!raw?.length) return [];
+    return [...new Set(raw)];
+  }
+
+  private describeModel(model: WorkerModel) {
+    const base = publicModel(model);
+    const roleIds = this.rolesFor(model.id);
+    const roles = roleIds.map(id => ({ id, ...WORKER_ROLES[id] }));
+    const roleSummary = roleIds.length
+      ? `Assigned roles: ${roles.map(r => r.label).join(', ')}.`
+      : 'Assigned roles: General (any task).';
+    return { ...base, roles, description: `${base.description} ${roleSummary}` };
+  }
+
   private check() {
     if (this.cancelled) throw new Error('Delegation cancelled.');
     this.deps.checkAccess();
@@ -91,14 +119,21 @@ export class DelegationTurn {
     if (this.jobs.size >= MAX_CALLS || task.length > this.inputBudget) throw new Error('Subagent budget exhausted.');
     if (this.items.filter(j => j.status === 'running').length >= this.config.maxParallel) throw new Error('Wait for a running subagent to finish.');
     this.inputBudget -= task.length;
-    const job: Job = { id: randomUUID(), name: model.name, task, role, startedAt: Date.now(), status: 'running' };
+    const roleIds = this.rolesFor(id);
+    const displayRole = role === 'Specialist' && roleIds.length
+      ? roleIds.map(r => WORKER_ROLES[r].label).join(' · ')
+      : role;
+    const job: Job = { id: randomUUID(), name: model.name, task, role: displayRole, startedAt: Date.now(), status: 'running' };
     const cancel = new AbortController();
     const signal = AbortSignal.any([cancel.signal, this.controller.signal, AbortSignal.timeout(90000)]);
     const done = Promise.resolve().then(async () => {
       try {
         this.check();
         signal.throwIfAborted();
-        const prompt = `You are a ${role} subagent. Provide a concise analysis or proposed patch only. Do not modify files, request permissions or delegate. Never expose credentials.\n\n${task}`;
+        const specialty = roleIds.length
+          ? ` Assigned specialty: ${roleIds.map(r => `${WORKER_ROLES[r].label} — ${WORKER_ROLES[r].rule}`).join(' ')}`
+          : '';
+        const prompt = `You are a ${displayRole} subagent.${specialty} Provide a concise analysis or proposed patch only. Do not modify files, request permissions or delegate. Never expose credentials.\n\n${task}`;
         const result = await interruptible(this.deps.run(model, prompt, signal), signal);
         signal.throwIfAborted();
         this.check();
@@ -126,7 +161,7 @@ export class DelegationTurn {
   async call(name: string, args: unknown): Promise<unknown> {
     this.check();
     if (!this.toolsEnabled) throw new Error('Automatic delegation is disabled.');
-    if (name === 'list_available_models') return { models: [...this.models.values()].map(publicModel), maxParallel: this.config.maxParallel, remaining: MAX_CALLS - this.jobs.size };
+    if (name === 'list_available_models') return { models: [...this.models.values()].map(m => this.describeModel(m)), maxParallel: this.config.maxParallel, remaining: MAX_CALLS - this.jobs.size };
     if (name === 'spawn_subagent') {
       const { model, task } = assignment.parse(args);
       return { id: this.start(model, task, 'Specialist').id };
@@ -170,12 +205,12 @@ export class DelegationTurn {
       if (reviewer) await this.start(reviewer, `Review the proposed implementation for:\n${request}\n${advisory}\n${context()}`, 'Reviewer').done;
     } else if (supportsMcp && !planner) {
       this.toolsEnabled = true;
-      return `AGY Orchestrator is enabled for this turn. Use the AGY delegation MCP tools: list_available_models first, choose appropriate approved models, spawn_subagent for useful independent tasks (up to ${maxParallel} concurrent, ${MAX_CALLS} total), then get_subagent_result for each before answering. Use minimal context and never send secrets. ${advisory} If tools are unavailable say so, do not simulate results.`;
+      return `AGY Orchestrator is enabled for this turn. Use the AGY delegation MCP tools: list_available_models first, inspect each model's assigned roles, and route subtasks strictly to matching approved models (models without assigned roles are generalists). Call spawn_subagent for useful independent tasks (up to ${maxParallel} concurrent, ${MAX_CALLS} total), then get_subagent_result for each before answering. Use minimal context and never send secrets. ${advisory} If tools are unavailable say so, do not simulate results.`;
     } else if (planner || pool.length > 1) {
       // Non-MCP runtimes use an explicit routing step, not a prompt pretending that tools exist.
       const router = planner ?? pool[0].id;
-      const choices = pool.map(publicModel).map(({ id, ...info }) => ({ model: id, ...info }));
-      const plan = await this.start(router, `Assign 1 to ${maxParallel} independent tasks for this request. Reply ONLY with JSON {"tasks":[{"model":"exact allowed id","task":"specific instructions"}]}. Allowed: ${JSON.stringify(choices)}\nRequest: ${request}`, 'Planner').done;
+      const choices = pool.map(m => this.describeModel(m)).map(({ id, ...info }) => ({ model: id, ...info }));
+      const plan = await this.start(router, `Assign 1 to ${maxParallel} independent tasks for this request. Match each subtask to a model whose assigned roles fit that task (models with no assigned roles are generalists). Reply ONLY with JSON {"tasks":[{"model":"exact allowed id","task":"specific instructions"}]}. Allowed: ${JSON.stringify(choices)}\nRequest: ${request}`, 'Planner').done;
       let tasks: z.infer<typeof assignment>[] = [];
       if (plan.status === 'completed') {
         try {

@@ -111,3 +111,36 @@ test('cancellation releases discovery and pending results even if an adapter ign
   await turn.call('cancel_subagent', first);
   assert.equal(turn.items[0].status, 'cancelled');
 });
+
+test('multi-role worker rules are validated, exposed to MCP/routing, and applied to worker prompts', async () => {
+  assert.equal(orchestrationSchema.safeParse({ ...auto, modelRoles: { codex: ['unknown'] } }).success, false);
+  const cfg = {
+    mode: 'auto',
+    allowedModels: ['codex', 'local'],
+    maxParallel: 2,
+    modelRoles: { codex: ['logic', 'review'], local: ['ui', 'docs'] },
+  };
+  const { turn: mcpTurn } = create(cfg, async () => 'done');
+  const intro = await mcpTurn.prepare('Build UI and fix logic', true);
+  assert.match(intro, /assigned roles/i);
+  const list = await mcpTurn.call('list_available_models', {}) as {
+    models: Array<{ id: string; description: string; roles: Array<{ id: string; label: string }> }>;
+  };
+  const codexModel = list.models.find(m => m.id === 'codex')!;
+  assert.deepEqual(codexModel.roles.map(r => r.id), ['logic', 'review']);
+  assert.match(codexModel.description, /Assigned roles: Complex Logic, Code Review/);
+
+  const prompts: string[] = [];
+  const { turn: routedTurn } = create({ ...cfg, planner: 'acp' }, async (model, task) => {
+    prompts.push(`${model.id}::${task}`);
+    if (model.id === 'acp') {
+      assert.match(task, /Complex Logic/);
+      assert.match(task, /UI \/ Frontend/);
+      return JSON.stringify({ tasks: [{ model: 'local', task: 'Design layout' }] });
+    }
+    return 'layout proposal';
+  });
+  await routedTurn.prepare('Design layout');
+  assert.equal(routedTurn.items[1].role, 'UI / Frontend · Docs / Research');
+  assert.match(prompts[1], /Assigned specialty: UI \/ Frontend/);
+});

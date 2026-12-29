@@ -5,6 +5,17 @@ import type { ChatProvider } from '../lib/types';
 import { SearchableSelect } from './ui/SearchableSelect';
 import './ChatOrchestration.css';
 
+export type WorkerRoleId = 'system' | 'ui' | 'logic' | 'docs' | 'review' | 'testing';
+
+const WORKER_ROLE_OPTIONS: Array<{ id: WorkerRoleId; label: string; hint: string }> = [
+  { id: 'system', label: 'System / Exec', hint: 'System operations, shell commands, DevOps, and execution plans' },
+  { id: 'ui', label: 'UI / Frontend', hint: 'UI components, layout, CSS styling, UX, and frontend interactions' },
+  { id: 'logic', label: 'Complex Logic', hint: 'Complex business logic, algorithms, backend architecture, and debugging' },
+  { id: 'docs', label: 'Docs / Research', hint: 'Reading documentation, summarizing specs/codebases, and technical docs' },
+  { id: 'review', label: 'Code Review', hint: 'Auditing code/diffs, spotting bugs, security/performance issues, and refactors' },
+  { id: 'testing', label: 'Testing / QA', hint: 'Unit/integration tests, reproduction cases, edge cases, and verification' },
+];
+
 type WorkerModel = { id: string; name: string; provider: ChatProvider; description?: string };
 export type Orchestration = {
   mode: 'auto' | 'pipeline';
@@ -14,6 +25,7 @@ export type Orchestration = {
   allowExternal: boolean;
   maxParallel: number;
   allowedModels: string[];
+  modelRoles?: Record<string, WorkerRoleId[]>;
 };
 export type Subagent = {
   id: string;
@@ -77,15 +89,45 @@ export function OrchestrationDialog({ projectId, main, value, onApply, onClose }
     if (allowExternal) { setDraft({ ...draft, allowExternal }); return; }
     const internal = new Set(models?.filter(m => m.provider !== 'external').map(m => m.id));
     const keep = (id?: string) => id && internal.has(id) ? id : undefined;
+    const nextRoles: Record<string, WorkerRoleId[]> = {};
+    for (const [id, list] of Object.entries(draft.modelRoles ?? {})) {
+      if (internal.has(id) && list.length) nextRoles[id] = list;
+    }
     setDraft({ ...draft, allowExternal, planner: keep(draft.planner), executor: keep(draft.executor),
-      reviewer: keep(draft.reviewer), allowedModels: draft.allowedModels.filter(id => internal.has(id)) });
+      reviewer: keep(draft.reviewer), allowedModels: draft.allowedModels.filter(id => internal.has(id)),
+      modelRoles: Object.keys(nextRoles).length ? nextRoles : undefined });
+  }
+
+  function toggleModelRole(modelId: string, roleId: WorkerRoleId) {
+    const current = draft.modelRoles?.[modelId] ?? [];
+    const next = current.includes(roleId) ? current.filter(r => r !== roleId) : [...current, roleId];
+    const nextRoles = { ...(draft.modelRoles ?? {}) };
+    if (next.length) nextRoles[modelId] = next;
+    else delete nextRoles[modelId];
+    setDraft({ ...draft, modelRoles: Object.keys(nextRoles).length ? nextRoles : undefined });
+  }
+
+  function removePoolModel(modelId: string) {
+    const nextRoles = { ...(draft.modelRoles ?? {}) };
+    delete nextRoles[modelId];
+    setDraft({
+      ...draft,
+      allowedModels: draft.allowedModels.filter(item => item !== modelId),
+      modelRoles: Object.keys(nextRoles).length ? nextRoles : undefined,
+    });
   }
 
   function apply() {
     if (!valid) return;
-    const { mode, planner, executor, reviewer, allowExternal, maxParallel, allowedModels } = draft;
+    const { mode, planner, executor, reviewer, allowExternal, maxParallel, allowedModels, modelRoles } = draft;
+    const cleanedRoles: Record<string, WorkerRoleId[]> = {};
+    if (auto && modelRoles) {
+      for (const id of allowedModels) {
+        if (modelRoles[id]?.length) cleanedRoles[id] = [...new Set(modelRoles[id])];
+      }
+    }
     onApply({ mode, planner, allowExternal, ...(auto
-      ? { maxParallel, allowedModels }
+      ? { maxParallel, allowedModels, ...(Object.keys(cleanedRoles).length ? { modelRoles: cleanedRoles } : {}) }
       : { executor, reviewer, maxParallel: 1, allowedModels: [] }) });
   }
 
@@ -120,11 +162,31 @@ export function OrchestrationDialog({ projectId, main, value, onApply, onClose }
               {available.length > 0 && draft.allowedModels.length < 24 && <SearchableSelect label="Add worker model" icon={<Plus size={14} />} width={336}
                 value="" options={available}
                 onChange={id => { if (id) setDraft({ ...draft, allowedModels: [...draft.allowedModels, id] }); }} />}
-              {draft.allowedModels.length > 0 && <div className="orch-pool">
-                {draft.allowedModels.map(id => <button key={id} type="button" aria-label={`Remove ${selected.get(id) ?? id}`}
-                  title={selected.get(id) ?? id} onClick={() => setDraft({ ...draft, allowedModels: draft.allowedModels.filter(item => item !== id) })}>
-                  <span>{selected.get(id) ?? id}</span><X size={13} />
-                </button>)}
+              {draft.allowedModels.length > 0 && <div className="orch-pool-list">
+                {draft.allowedModels.map(id => {
+                  const assigned = draft.modelRoles?.[id] ?? [];
+                  const modelLabel = selected.get(id) ?? id;
+                  return <div key={id} className="orch-pool-card">
+                    <div className="orch-pool-head">
+                      <span title={modelLabel}>{modelLabel}</span>
+                      {assigned.length === 0 && <small>General</small>}
+                      <button type="button" className="orch-pool-remove" aria-label={`Remove ${modelLabel}`}
+                        title={`Remove ${modelLabel}`} onClick={() => removePoolModel(id)}>
+                        <X size={13} />
+                      </button>
+                    </div>
+                    <div className="orch-role-chips" role="group" aria-label={`Roles for ${modelLabel}`}>
+                      {WORKER_ROLE_OPTIONS.map(role => {
+                        const active = assigned.includes(role.id);
+                        return <button key={role.id} type="button" className="orch-role-chip"
+                          aria-pressed={active} title={role.hint}
+                          onClick={() => toggleModelRole(id, role.id)}>
+                          {role.label}
+                        </button>;
+                      })}
+                    </div>
+                  </div>;
+                })}
               </div>}
             </div>
             <div className="orch-limit"><span>Max parallel workers</span>
