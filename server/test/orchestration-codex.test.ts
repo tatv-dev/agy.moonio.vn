@@ -46,7 +46,11 @@ test('Codex workers use only bound profiles, isolated restricted turns and job-l
         case 'initialize': return reply({});
         case 'initialized': return;
         case 'account/read': return reply({ account: email && { type: 'chatgpt', email } });
-        case 'model/list': return reply({ data: [{ model: 'review', displayName: 'Review' }, { model: 'hidden', hidden: true }] });
+        case 'model/list': return reply({ data: [{
+          model: 'review', displayName: 'Review',
+          supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
+          defaultReasoningEffort: 'low',
+        }, { model: 'hidden', hidden: true }] });
         case 'thread/start': return reply({ thread: { id: 'fresh', ephemeral: true }, sandbox: { type: sandbox }, cwd: root, approvalPolicy: 'never' });
         case 'mcpServerStatus/list': return reply({ data: mcp ? [{ name: 'unrestricted' }] : [] });
         case 'turn/start': {
@@ -82,8 +86,13 @@ test('Codex workers use only bound profiles, isolated restricted turns and job-l
     assert.deepEqual(await listCodex(user, root), []);
     email = 'fixture@example.invalid';
     const models = await listCodex(user, root);
-    assert.deepEqual(models, [{ id: 'codex:default:review', modelId: 'review', profileId: 'default', name: 'Review (Original)', provider: 'codex' }]);
-    const ctx = { user, root, model: models[0], task: 'Review changes', signal: new AbortController().signal };
+    assert.deepEqual(models, [{
+      id: 'codex:default:review', modelId: 'review', profileId: 'default', name: 'Review (Original)', provider: 'codex',
+      efforts: [{ id: 'low', name: 'Low', description: undefined }, { id: 'high', name: 'High', description: undefined }],
+      defaultEffort: 'low',
+    }]);
+    const ctx = { user, root, model: models[0], task: 'Review changes', signal: new AbortController().signal, effort: 'high' };
+    await assert.rejects(runCodex({ ...ctx, effort: 'bogus' }), /worker unavailable/);
     await assert.rejects(runCodex({ ...ctx, root: tmp }));
     await assert.rejects(runCodex({ ...ctx, model: { ...ctx.model, id: 'codex:default:hidden', modelId: 'hidden' } }));
     email = 'different@example.invalid';
@@ -105,6 +114,7 @@ test('Codex workers use only bound profiles, isolated restricted turns and job-l
     assert.equal(thread.approvalPolicy, 'never');
     assert.equal(thread.sandbox, 'read-only');
     assert.equal(start.params.approvalPolicy, 'never');
+    assert.equal(start.params.effort, 'high');
     assert.equal(start.params.cwd, root);
     assert.equal(start.params.sandboxPolicy.type, 'readOnly');
     assert.equal(start.params.sandboxPolicy.networkAccess, false);

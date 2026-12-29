@@ -144,3 +144,28 @@ test('multi-role worker rules are validated, exposed to MCP/routing, and applied
   assert.equal(routedTurn.items[1].role, 'UI / Frontend · Docs / Research');
   assert.match(prompts[1], /Assigned specialty: UI \/ Frontend/);
 });
+
+test('reasoning effort selection passes through pipeline and worker pool and rejects invalid levels', async () => {
+  const richModels: WorkerModel[] = [
+    { id: 'codex', name: 'GPT', provider: 'codex', modelId: 'gpt', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+    { id: 'acp', name: 'Gemini', provider: 'acp', modelId: 'gem', efforts: [{ id: 'medium', name: 'Medium' }, { id: 'xhigh', name: 'Extra' }] },
+  ];
+  const calls: Array<{ id: string; effort?: string }> = [];
+  const pipe = new DelegationTurn(orchestrationSchema.parse({
+    mode: 'pipeline', planner: 'acp', plannerEffort: 'xhigh', executor: 'codex', executorEffort: 'high', allowedModels: [],
+  }), {
+    catalog: async () => richModels, checkAccess() {}, publish() {},
+    run: async (model, _task, _signal, effort) => { calls.push({ id: model.id, effort }); return 'ok'; },
+  });
+  await pipe.prepare('task');
+  assert.deepEqual(calls, [{ id: 'acp', effort: 'xhigh' }, { id: 'codex', effort: 'high' }]);
+  assert.deepEqual(pipe.items.map(i => i.name), ['Gemini · Extra', 'GPT · High']);
+
+  const bad = new DelegationTurn(orchestrationSchema.parse({
+    mode: 'auto', allowedModels: ['codex'], modelEfforts: { codex: 'bogus' },
+  }), {
+    catalog: async () => richModels, checkAccess() {}, publish() {},
+    run: async () => 'never',
+  });
+  await assert.rejects(bad.prepare('task', true), /reasoning level/i);
+});

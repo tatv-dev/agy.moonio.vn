@@ -1,5 +1,11 @@
 import type { AuthUser } from '../auth/session.js';
 
+export interface WorkerEffortOption {
+  id: string;
+  name: string;
+  description?: string;
+}
+
 export interface WorkerModel {
   id: string;
   name: string;
@@ -7,6 +13,8 @@ export interface WorkerModel {
   modelId: string;
   profileId?: string;
   description?: string;
+  efforts?: WorkerEffortOption[];
+  defaultEffort?: string | null;
 }
 
 export interface WorkerContext {
@@ -15,4 +23,5 @@ export interface WorkerContext {
   model: WorkerModel;
   task: string;
   signal: AbortSignal;
+  effort?: string;
 }

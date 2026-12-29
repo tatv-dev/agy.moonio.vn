@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseModels } from '../antigravity/acp-models.js';
+import { parseModels, type ModelState } from '../antigravity/acp-models.js';
 import { acpManager } from '../antigravity/acp-bridge.js';
 import { getAgyProfileEnv, getProjectAgyProfileId } from '../antigravity/agy-profiles.js';
 import type { AuthUser } from '../auth/session.js';
@@ -16,6 +16,16 @@ import { applyRunAsEnv, wrapCliCommand } from '../system/cli-identity.js';
 import type { WorkerContext, WorkerModel } from './types.js';
 
 const workerId = (profile: string, model: string) => `agy:${profile}:${model}`;
+
+function toWorkerModels(profileId: string, state: ModelState): WorkerModel[] {
+  const efforts = state.reasoning?.options.length ? state.reasoning.options : undefined;
+  const defaultEffort = efforts && state.reasoning?.currentId ? state.reasoning.currentId : undefined;
+  return state.options.map(({ id, name, description }) => ({
+    id: workerId(profileId, id), provider: 'acp', profileId, modelId: id, name, description,
+    ...(efforts ? { efforts } : {}),
+    ...(defaultEffort ? { defaultEffort } : {}),
+  }));
+}
 
 function profileFor(user: AuthUser, root: string, expectedId?: string): string {
   const db = getDb();
@@ -119,6 +129,7 @@ async function session(proc: ChildProcessWithoutNullStreams, cwd: string, profil
   const incoming = frames(proc);
   let sequence = 0;
   let sessionId: string | undefined;
+  let activeModels: ModelState | undefined;
   let output = '';
   const send = (msg: object) => proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
   const stop = () => {
@@ -148,8 +159,10 @@ async function session(proc: ChildProcessWithoutNullStreams, cwd: string, profil
         const kind = update?.sessionUpdate;
         if (kind === 'tool_call' || kind === 'tool_call_update') throw new Error('AGY tools disabled.');
         if (method !== 'session/prompt') continue;
-        if (kind === 'config_option_update' && parseModels(update).currentId !== job?.model.modelId) {
-          throw new Error('AGY model changed.');
+        if (kind === 'config_option_update') {
+          const parsed = parseModels(update, activeModels);
+          if (parsed.currentId !== job?.model.modelId) throw new Error('AGY model changed.');
+          activeModels = parsed;
         }
         if ((kind === 'agent_message_chunk' || kind === 'agent_message') && update.content?.type === 'text' &&
             typeof update.content.text === 'string') output += update.content.text.slice(0, 8192 - output.length);
@@ -167,22 +180,33 @@ async function session(proc: ChildProcessWithoutNullStreams, cwd: string, profil
     const opened = await rpc('session/new', { cwd, mcpServers: [] });
     if (typeof opened.sessionId !== 'string' || !opened.sessionId) throw new Error('Invalid AGY session.');
     sessionId = opened.sessionId;
-    const models = parseModels(opened);
-    if (!job) return models.options.map(({ id, name, description }) => ({
-      id: workerId(profileId, id), provider: 'acp', profileId, modelId: id, name, description,
-    }));
+    activeModels = parseModels(opened);
+    if (!job) return toWorkerModels(profileId, activeModels);
     const { modelId } = job.model;
-    if (!models.options.some(option => option.id === modelId)) throw new Error('AGY model unavailable.');
-    if (models.currentId !== modelId) {
-      if (models.configId) {
-        const changed = await rpc('session/set_config_option', { sessionId, configId: models.configId, value: modelId });
-        if (parseModels(changed).currentId !== modelId) throw new Error('AGY model not confirmed.');
+    if (!activeModels.options.some(option => option.id === modelId)) throw new Error('AGY model unavailable.');
+    if (activeModels.currentId !== modelId) {
+      if (activeModels.configId) {
+        const changed = await rpc('session/set_config_option', { sessionId, configId: activeModels.configId, value: modelId });
+        activeModels = parseModels(changed, activeModels);
+        if (activeModels.currentId !== modelId) throw new Error('AGY model not confirmed.');
       } else {
         // Legacy set_model acknowledges with an empty result on success.
         const changed = await rpc('session/set_model', { sessionId, modelId });
-        if ((changed.models || changed.configOptions) && parseModels(changed).currentId !== modelId) {
-          throw new Error('AGY model not confirmed.');
+        if (changed.models || changed.configOptions) {
+          activeModels = parseModels(changed, activeModels);
+          if (activeModels.currentId !== modelId) throw new Error('AGY model not confirmed.');
         }
+      }
+    }
+    if (job.effort) {
+      const reasoning = activeModels.reasoning;
+      if (!reasoning?.configId || !reasoning.options.some(o => o.id === job.effort)) {
+        throw new Error('AGY reasoning level unavailable.');
+      }
+      if (reasoning.currentId !== job.effort) {
+        const changed = await rpc('session/set_config_option', { sessionId, configId: reasoning.configId, value: job.effort });
+        activeModels = parseModels(changed, activeModels);
+        if (activeModels.reasoning?.currentId !== job.effort) throw new Error('AGY reasoning level not confirmed.');
       }
     }
     if (profileFor(job.user, job.root) !== profileId) throw new Error('AGY profile changed.');
@@ -242,11 +266,7 @@ export async function listAgy(user: AuthUser, root: string, projectId?: string):
   const profileId = profileFor(user, project, projectId);
   // Reuse the already-discovered ACP model catalog when available to avoid cold CLI spawns on every dialog/turn.
   const cached = acpManager.getCachedModels(profileId);
-  if (cached?.options.length) {
-    return cached.options.map(({ id, name, description }) => ({
-      id: workerId(profileId, id), provider: 'acp', profileId, modelId: id, name, description,
-    }));
-  }
+  if (cached?.options.length) return toWorkerModels(profileId, cached);
   const result = await isolated(user, root, undefined, projectId);
   return typeof result === 'string' ? [] : result;
 }

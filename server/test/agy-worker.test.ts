@@ -57,8 +57,12 @@ test('isolated AGY workers use fresh, tool-free sessions and only the routed pro
       return proc;
     }
     const send = (msg: object) => proc.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
-    const config = (currentValue: string) => ({ configOptions: [{ type: 'select', category: 'model', id: 'pick', currentValue,
-      options: [{ value: 'other', name: 'Other' }, { value: 'exact', name: 'Exact' }] }] });
+    const config = (currentValue: string, thought = 'medium') => ({ configOptions: [
+      { type: 'select', category: 'model', id: 'pick', currentValue, options: [{ value: 'other', name: 'Other' }, { value: 'exact', name: 'Exact' }] },
+      { type: 'select', category: 'thought_level', id: 'think', currentValue: thought, options: [{ value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
+    ] });
+    let activeModel = 'other';
+    let activeThought = 'medium';
     proc.stdin.on('data', raw => {
       const msg = JSON.parse(String(raw));
       requests.push(msg);
@@ -71,10 +75,18 @@ test('isolated AGY workers use fresh, tool-free sessions and only the routed pro
           return reply({ protocolVersion: 1 });
         case 'session/new':
           assert.deepEqual(msg.params, { cwd, mcpServers: [] });
-          return reply({ sessionId: 'new', ...config('other') });
+          activeModel = 'other';
+          activeThought = 'medium';
+          return reply({ sessionId: 'new', ...config(activeModel, activeThought) });
         case 'session/set_config_option':
-          assert.deepEqual(msg.params, { sessionId: 'new', configId: 'pick', value: 'exact' });
-          return reply(config(mode === 'mismatch' ? 'other' : 'exact'));
+          if (msg.params.configId === 'pick') {
+            assert.deepEqual(msg.params, { sessionId: 'new', configId: 'pick', value: 'exact' });
+            activeModel = mode === 'mismatch' ? 'other' : 'exact';
+          } else {
+            assert.deepEqual(msg.params, { sessionId: 'new', configId: 'think', value: 'high' });
+            activeThought = 'high';
+          }
+          return reply(config(activeModel, activeThought));
         case 'session/prompt':
           assert.deepEqual(msg.params, { sessionId: 'new', prompt: [{ type: 'text', text: 'task only' }] });
           if (mode === 'cancel') return cancel.abort();
@@ -100,8 +112,10 @@ test('isolated AGY workers use fresh, tool-free sessions and only the routed pro
   const [, model] = await listAgy(user, root);
   assert.equal(model.id, `agy:${profile.id}:exact`);
   assert.equal(model.provider, 'acp');
-  const ctx = { user, root, model, task: 'task only', signal: cancel.signal };
+  assert.deepEqual(model.efforts?.map(e => e.id), ['medium', 'high']);
+  const ctx = { user, root, model, task: 'task only', signal: cancel.signal, effort: 'high' };
   assert.equal(await runAgy(ctx), 'first second');
+  assert.ok(requests.some(m => m.method === 'session/set_config_option' && m.params?.configId === 'think' && m.params?.value === 'high'));
   failSandbox = true;
   assert.equal(await runAgy(ctx), 'first second');
   failSandbox = false;

@@ -16,16 +16,28 @@ const WORKER_ROLE_OPTIONS: Array<{ id: WorkerRoleId; label: string; hint: string
   { id: 'testing', label: 'Testing / QA', hint: 'Unit/integration tests, reproduction cases, edge cases, and verification' },
 ];
 
-type WorkerModel = { id: string; name: string; provider: ChatProvider; description?: string };
+type WorkerEffort = { id: string; name: string; description?: string };
+type WorkerModel = {
+  id: string;
+  name: string;
+  provider: ChatProvider;
+  description?: string;
+  efforts?: WorkerEffort[];
+  defaultEffort?: string | null;
+};
 export type Orchestration = {
   mode: 'auto' | 'pipeline';
   planner?: string;
   executor?: string;
   reviewer?: string;
+  plannerEffort?: string;
+  executorEffort?: string;
+  reviewerEffort?: string;
   allowExternal: boolean;
   maxParallel: number;
   allowedModels: string[];
   modelRoles?: Record<string, WorkerRoleId[]>;
+  modelEfforts?: Record<string, string>;
 };
 export type Subagent = {
   id: string;
@@ -80,6 +92,7 @@ export function OrchestrationDialog({ projectId, main, value, onApply, onClose }
     return { value: m.id, label: `${m.name} · ${providers[m.provider]}${duplicate ? ` · ${m.id}` : ''}` };
   });
   const selected = new Map(options.map(o => [o.value, o.label]));
+  const modelById = new Map(visible.map(m => [m.id, m]));
   const available = options.filter(o => !draft.allowedModels.includes(o.value));
   const roles = auto ? [draft.planner, ...draft.allowedModels] : [draft.planner, draft.executor, draft.reviewer];
   const unavailable = roles.some(id => id && !selected.has(id));
@@ -93,9 +106,22 @@ export function OrchestrationDialog({ projectId, main, value, onApply, onClose }
     for (const [id, list] of Object.entries(draft.modelRoles ?? {})) {
       if (internal.has(id) && list.length) nextRoles[id] = list;
     }
-    setDraft({ ...draft, allowExternal, planner: keep(draft.planner), executor: keep(draft.executor),
-      reviewer: keep(draft.reviewer), allowedModels: draft.allowedModels.filter(id => internal.has(id)),
-      modelRoles: Object.keys(nextRoles).length ? nextRoles : undefined });
+    const nextEfforts: Record<string, string> = {};
+    for (const [id, effort] of Object.entries(draft.modelEfforts ?? {})) {
+      if (internal.has(id) && effort) nextEfforts[id] = effort;
+    }
+    const planner = keep(draft.planner);
+    const executor = keep(draft.executor);
+    const reviewer = keep(draft.reviewer);
+    setDraft({
+      ...draft, allowExternal, planner, executor, reviewer,
+      plannerEffort: planner ? draft.plannerEffort : undefined,
+      executorEffort: executor ? draft.executorEffort : undefined,
+      reviewerEffort: reviewer ? draft.reviewerEffort : undefined,
+      allowedModels: draft.allowedModels.filter(id => internal.has(id)),
+      modelRoles: Object.keys(nextRoles).length ? nextRoles : undefined,
+      modelEfforts: Object.keys(nextEfforts).length ? nextEfforts : undefined,
+    });
   }
 
   function toggleModelRole(modelId: string, roleId: WorkerRoleId) {
@@ -107,35 +133,99 @@ export function OrchestrationDialog({ projectId, main, value, onApply, onClose }
     setDraft({ ...draft, modelRoles: Object.keys(nextRoles).length ? nextRoles : undefined });
   }
 
+  function setModelEffort(modelId: string, effort?: string) {
+    const nextEfforts = { ...(draft.modelEfforts ?? {}) };
+    if (effort) nextEfforts[modelId] = effort;
+    else delete nextEfforts[modelId];
+    setDraft({ ...draft, modelEfforts: Object.keys(nextEfforts).length ? nextEfforts : undefined });
+  }
+
   function removePoolModel(modelId: string) {
     const nextRoles = { ...(draft.modelRoles ?? {}) };
     delete nextRoles[modelId];
+    const nextEfforts = { ...(draft.modelEfforts ?? {}) };
+    delete nextEfforts[modelId];
     setDraft({
       ...draft,
       allowedModels: draft.allowedModels.filter(item => item !== modelId),
       modelRoles: Object.keys(nextRoles).length ? nextRoles : undefined,
+      modelEfforts: Object.keys(nextEfforts).length ? nextEfforts : undefined,
     });
   }
 
   function apply() {
     if (!valid) return;
-    const { mode, planner, executor, reviewer, allowExternal, maxParallel, allowedModels, modelRoles } = draft;
+    const { mode, planner, executor, reviewer, plannerEffort, executorEffort, reviewerEffort, allowExternal, maxParallel, allowedModels, modelRoles, modelEfforts } = draft;
     const cleanedRoles: Record<string, WorkerRoleId[]> = {};
-    if (auto && modelRoles) {
-      for (const id of allowedModels) {
-        if (modelRoles[id]?.length) cleanedRoles[id] = [...new Set(modelRoles[id])];
+    const cleanedEfforts: Record<string, string> = {};
+    if (auto) {
+      if (modelRoles) {
+        for (const id of allowedModels) {
+          if (modelRoles[id]?.length) cleanedRoles[id] = [...new Set(modelRoles[id])];
+        }
+      }
+      if (modelEfforts) {
+        for (const id of allowedModels) {
+          const effort = modelEfforts[id];
+          if (effort && modelById.get(id)?.efforts?.some(e => e.id === effort)) cleanedEfforts[id] = effort;
+        }
       }
     }
-    onApply({ mode, planner, allowExternal, ...(auto
-      ? { maxParallel, allowedModels, ...(Object.keys(cleanedRoles).length ? { modelRoles: cleanedRoles } : {}) }
-      : { executor, reviewer, maxParallel: 1, allowedModels: [] }) });
+    const validEffortFor = (id?: string, effort?: string) =>
+      id && effort && modelById.get(id)?.efforts?.some(e => e.id === effort) ? effort : undefined;
+    const validPlannerEffort = validEffortFor(planner, plannerEffort);
+    const validExecutorEffort = validEffortFor(executor, executorEffort);
+    const validReviewerEffort = validEffortFor(reviewer, reviewerEffort);
+    onApply({
+      mode, planner,
+      ...(validPlannerEffort ? { plannerEffort: validPlannerEffort } : {}),
+      allowExternal,
+      ...(auto
+        ? {
+            maxParallel, allowedModels,
+            ...(Object.keys(cleanedRoles).length ? { modelRoles: cleanedRoles } : {}),
+            ...(Object.keys(cleanedEfforts).length ? { modelEfforts: cleanedEfforts } : {}),
+          }
+        : {
+            executor, reviewer,
+            ...(validExecutorEffort ? { executorEffort: validExecutorEffort } : {}),
+            ...(validReviewerEffort ? { reviewerEffort: validReviewerEffort } : {}),
+            maxParallel: 1, allowedModels: [],
+          }),
+    });
+  }
+
+  function effortPicker(modelId: string | undefined, value: string | undefined, onChange: (effort?: string) => void, label: string) {
+    const model = modelId ? modelById.get(modelId) : undefined;
+    const efforts = model?.efforts;
+    if (!model || !efforts?.length) return null;
+    const active = value && efforts.some(e => e.id === value) ? value : undefined;
+    const defaultLabel = model.defaultEffort ? efforts.find(e => e.id === model.defaultEffort)?.name : undefined;
+    return <div className="orch-effort-row" role="group" aria-label={`Reasoning level for ${label}`}>
+      <span className="orch-effort-label">Reasoning</span>
+      <div className="orch-role-chips">
+        <button type="button" className="orch-role-chip" aria-pressed={!active}
+          title={defaultLabel ? `Model default (${defaultLabel})` : 'Model default'}
+          onClick={() => onChange(undefined)}>
+          {defaultLabel ? `Default (${defaultLabel})` : 'Default'}
+        </button>
+        {efforts.map(e => (
+          <button key={e.id} type="button" className="orch-role-chip" aria-pressed={active === e.id}
+            title={e.description || e.name} onClick={() => onChange(e.id)}>
+            {e.name}
+          </button>
+        ))}
+      </div>
+    </div>;
   }
 
   function rolePicker(role: 'planner' | 'executor' | 'reviewer', label: string, fallback?: string) {
+    const effortKey = role === 'planner' ? 'plannerEffort' : role === 'executor' ? 'executorEffort' : 'reviewerEffort';
     return <div className="orch-field">
       <span>{label} <small>{fallback ? 'Optional' : 'Required'}</small></span>
       <SearchableSelect label={label} value={draft[role] ?? ''} options={options} width={336}
-        allLabel={fallback} onChange={id => setDraft({ ...draft, [role]: id || undefined })} />
+        allLabel={fallback} onChange={id => setDraft({ ...draft, [role]: id || undefined, [effortKey]: undefined })} />
+      {effortPicker(draft[role], draft[effortKey], next => setDraft({ ...draft, [effortKey]: next }), label)}
     </div>;
   }
 
@@ -185,6 +275,7 @@ export function OrchestrationDialog({ projectId, main, value, onApply, onClose }
                         </button>;
                       })}
                     </div>
+                    {effortPicker(id, draft.modelEfforts?.[id], next => setModelEffort(id, next), modelLabel)}
                   </div>;
                 })}
               </div>}

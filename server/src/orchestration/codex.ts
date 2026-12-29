@@ -16,6 +16,8 @@ export async function listCodex(user: AuthUser, root: string): Promise<WorkerMod
       return models.map((model): WorkerModel => ({
         id: workerId(profile.id, model.id), name: `${model.name} (${profile.name})`,
         provider: 'codex', profileId: profile.id, modelId: model.id,
+        ...(model.efforts.length ? { efforts: model.efforts } : {}),
+        ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
       }));
     } catch { return []; } // One unavailable account must not hide other profiles.
   }));
@@ -70,7 +72,7 @@ function collectTurn(child: CodexRpc, params: RpcObject): Promise<string> {
   });
 }
 
-export async function runCodex({ user, root, model, task, signal }: WorkerContext): Promise<string> {
+export async function runCodex({ user, root, model, task, signal, effort }: WorkerContext): Promise<string> {
   signal.throwIfAborted();
   const { profileId, modelId } = model;
   if (model.provider !== 'codex' || !profileId || model.id !== workerId(profileId, modelId) ||
@@ -86,7 +88,9 @@ export async function runCodex({ user, root, model, task, signal }: WorkerContex
     timer.unref();
     try {
       await child.ready;
-      if (!(await worker.models()).some(m => m.id === modelId)) throw new Error('Model unavailable.');
+      const liveModel = (await worker.models()).find(m => m.id === modelId);
+      if (!liveModel) throw new Error('Model unavailable.');
+      if (effort && !liveModel.efforts.some(e => e.id === effort)) throw new Error('Invalid reasoning effort.');
       const common = { cwd, model: modelId, approvalPolicy: 'never' };
       const started = await child.call('thread/start', {
         ...common, ephemeral: true, sandbox: 'read-only',
@@ -119,6 +123,7 @@ export async function runCodex({ user, root, model, task, signal }: WorkerContex
       const access = { type: 'restricted', includePlatformDefaults: true, readableRoots: [cwd] };
       const response = await collectTurn(child, {
         ...common, threadId,
+        ...(effort ? { effort } : {}),
         sandboxPolicy: { type: 'readOnly', networkAccess: false, access, readOnlyAccess: access },
         input: [{ type: 'text', text: wrapRestAiPrompt(cwd, task), text_elements: [] }],
       });
