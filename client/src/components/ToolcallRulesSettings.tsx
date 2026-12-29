@@ -21,6 +21,37 @@ const SCOPE_LABELS: Record<RedactionScope, string> = {
   custom: 'Custom regex',
 };
 
+function renderRuleExamples(scope: RedactionScope, replacement: string, valuePattern?: string) {
+  const rep = replacement || '***';
+  const codeStyle = { fontSize: 11, display: 'block', marginTop: 2, wordBreak: 'break-all' as const };
+  if (scope === 'git_config') {
+    return (
+      <div style={{ whiteSpace: 'normal', fontSize: 12 }}>
+        <div>Masks Git remote URL tokens, extraheader &amp; credential values</div>
+        <code style={codeStyle}>https://token@github.com/... → https://{rep}@github.com/...</code>
+        <code style={codeStyle}>https://user:token@github.com/... → https://user:{rep}@github.com/...</code>
+        <code style={codeStyle}>extraheader = ... / token = ... → = {rep}</code>
+      </div>
+    );
+  }
+  if (scope === 'env_file') {
+    return (
+      <div style={{ whiteSpace: 'normal', fontSize: 12 }}>
+        <div>Masks right-hand side (RHS) of every KEY=value line</div>
+        <code style={codeStyle}>DB_PASSWORD=secret → DB_PASSWORD={rep}</code>
+        <code style={codeStyle}>export API_KEY=&quot;abc&quot; → export API_KEY={rep}</code>
+        <small style={{ color: 'var(--muted)', display: 'block', marginTop: 2 }}>(Keeps # comments and empty KEY= lines)</small>
+      </div>
+    );
+  }
+  return (
+    <div style={{ whiteSpace: 'normal', fontSize: 12 }}>
+      <div>Replaces every regex match with <code>{rep}</code></div>
+      <code style={codeStyle}>/{valuePattern || '...'}/gm → {rep}</code>
+    </div>
+  );
+}
+
 export function ToolcallRulesSettings() {
   const [rules, setRules] = useState<ToolcallRedactionRule[]>([]);
   const [loading, setLoading] = useState(true);
@@ -238,6 +269,17 @@ export function ToolcallRulesSettings() {
               />
             </label>
           </div>
+          <div
+            style={{
+              background: 'var(--surface-2)',
+              border: '1px solid var(--border)',
+              borderRadius: 6,
+              padding: '8px 10px',
+            }}
+          >
+            <strong style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>Masking behavior</strong>
+            {renderRuleExamples(scope, replacement.trim() || '***', valuePattern.trim())}
+          </div>
           <div className="settings-actions">
             <button type="submit" className="ui-button settings-save" disabled={busy || !name.trim() || (scope === 'custom' && !valuePattern.trim())}>
               <Check size={14} /> {editingRule ? 'Save' : 'Create'}
@@ -256,6 +298,7 @@ export function ToolcallRulesSettings() {
               <th>On</th>
               <th>Rule</th>
               <th>Type</th>
+              <th>How it masks</th>
               <th>Path pattern</th>
               <th>Replace</th>
               <th>Actions</th>
@@ -263,9 +306,9 @@ export function ToolcallRulesSettings() {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={6}>Loading rules…</td></tr>
+              <tr><td colSpan={7}>Loading rules…</td></tr>
             ) : rules.length === 0 ? (
-              <tr><td colSpan={6}>No rules configured.</td></tr>
+              <tr><td colSpan={7}>No rules configured.</td></tr>
             ) : (
               rules.map((rule) => (
                 <tr key={rule.id}>
@@ -286,7 +329,12 @@ export function ToolcallRulesSettings() {
                     )}
                   </td>
                   <td>{SCOPE_LABELS[rule.scope]}</td>
-                  <td className="settings-audit-target"><code>{rule.pathPattern || '*'}</code></td>
+                  <td style={{ whiteSpace: 'normal', minWidth: 260 }}>
+                    {renderRuleExamples(rule.scope, rule.replacement, rule.valuePattern)}
+                  </td>
+                  <td className="settings-audit-target" style={{ whiteSpace: 'normal', maxWidth: 220 }}>
+                    <code>{rule.pathPattern || '*'}</code>
+                  </td>
                   <td><code>{rule.replacement}</code></td>
                   <td>
                     <div className="settings-actions">
