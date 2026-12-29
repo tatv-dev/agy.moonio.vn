@@ -36,12 +36,15 @@ import {
   unstageFiles,
 } from './git.js';
 import { getGitCommitDetails, getGitCommitFileDiff, GitHistoryError } from './git-history.js';
-import { MAX_READ_BYTES, PROJECT_IGNORED_DIRS, searchProject } from './project-search.js';
+import { InvalidSearchQueryError, MAX_READ_BYTES, PROJECT_IGNORED_DIRS, searchProject } from './project-search.js';
 
 const ProjectSearchSchema = z.object({
   query: z.string().min(1).max(256).refine(value => value.trim().length > 0 && !/[\r\n\0]/.test(value)),
   mode: z.enum(['files', 'text']),
   showHidden: z.boolean().default(false),
+  caseSensitive: z.boolean().optional().default(false),
+  wholeWord: z.boolean().optional().default(false),
+  useRegex: z.boolean().optional().default(false),
 });
 const MAX_CONCURRENT_SEARCHES = 4;
 let activeSearches = 0;
@@ -370,6 +373,7 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
       return await searchProject(root, { ...parsed.data, signal: controller.signal });
     } catch (err) {
       if (controller.signal.aborted) return;
+      if (err instanceof InvalidSearchQueryError) return reply.code(400).send({ error: err.message });
       return handlePathError(err, reply);
     } finally {
       activeSearches--;

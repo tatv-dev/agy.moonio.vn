@@ -3,6 +3,48 @@ import type { FileEntry, SearchLocation } from './types';
 export type TextSearchMatch = SearchLocation & { path: string; preview: string };
 export type SearchResult = { path: string; isDir?: true } | TextSearchMatch;
 
+export interface SearchMatchOptions {
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  useRegex?: boolean;
+}
+
+export interface FileMatchGroup {
+  path: string;
+  name: string;
+  dir: string;
+  isHidden: boolean;
+  matches: TextSearchMatch[];
+}
+
+export function splitResultPath(fullPath: string): { name: string; dir: string; isHidden: boolean } {
+  const sep = fullPath.lastIndexOf('/');
+  const name = sep < 0 ? fullPath : fullPath.slice(sep + 1);
+  const dir = sep < 0 ? '' : fullPath.slice(0, sep);
+  const isHidden = fullPath.split('/').some((part) => part.startsWith('.'));
+  return { name, dir, isHidden };
+}
+
+export function groupTextResultsByFile(results: SearchResult[]): FileMatchGroup[] {
+  const byFile = new Map<string, FileMatchGroup>();
+  for (const item of results) {
+    if (!('line' in item)) continue;
+    let group = byFile.get(item.path);
+    if (!group) {
+      const { name, dir, isHidden } = splitResultPath(item.path);
+      group = { path: item.path, name, dir, isHidden, matches: [] };
+      byFile.set(item.path, group);
+    }
+    group.matches.push(item);
+  }
+  const groups = [...byFile.values()];
+  groups.sort((a, b) => a.path.localeCompare(b.path));
+  for (const group of groups) {
+    group.matches.sort((a, b) => a.line - b.line || a.column - b.column);
+  }
+  return groups;
+}
+
 export function buildSearchTree(results: SearchResult[]) {
   const nodes = new Map<string, FileEntry>();
   const matchedPaths = new Set<string>();
@@ -37,13 +79,30 @@ export function buildSearchTree(results: SearchResult[]) {
   return { children, matchedPaths, matches };
 }
 
-export function searchHighlightParts(text: string, query: string, start = 0) {
-  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  if (!literal) return [{ text: text.slice(start), match: false }];
+export function searchHighlightParts(
+  text: string,
+  query: string,
+  start = 0,
+  options: SearchMatchOptions = {},
+) {
+  if (!query) return [{ text: text.slice(start), match: false }];
+  const { caseSensitive = false, wholeWord = false, useRegex = false } = options;
+  let source = useRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (wholeWord) source = `\\b(?:${source})\\b`;
+  let regex: RegExp;
+  try {
+    regex = new RegExp(source, caseSensitive ? 'gu' : 'giu');
+  } catch {
+    return [{ text: text.slice(start), match: false }];
+  }
+
   const parts: { text: string; match: boolean }[] = [];
   let offset = start;
-  for (const { 0: match, index } of text.matchAll(new RegExp(literal, 'giu'))) {
-    const end = index + match.length;
+  for (const match of text.matchAll(regex)) {
+    const raw = match[0];
+    const index = match.index ?? 0;
+    if (!raw.length) continue;
+    const end = index + raw.length;
     if (end <= start) continue;
     if (index > offset) parts.push({ text: text.slice(offset, index), match: false });
     parts.push({ text: text.slice(Math.max(start, index), end), match: true });

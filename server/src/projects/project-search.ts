@@ -14,18 +14,38 @@ export type ProjectSearchResult =
   | { path: string; isDir?: true }
   | { path: string; line: number; column: number; length: number; preview: string };
 
+export class InvalidSearchQueryError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidSearchQueryError';
+  }
+}
+
 interface SearchOptions {
   query: string;
   mode: 'files' | 'text';
   showHidden: boolean;
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  useRegex?: boolean;
   signal?: AbortSignal;
 }
 
 // The caller must pass the canonical root validated against ALLOWED_ROOTS.
-export async function searchProject(root: string, { query, mode, showHidden, signal }: SearchOptions) {
+export async function searchProject(
+  root: string,
+  { query, mode, showHidden, caseSensitive = false, wholeWord = false, useRegex = false, signal }: SearchOptions,
+) {
   const results: ProjectSearchResult[] = [];
-  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const matcher = new RegExp(literal, 'iu');
+  const flags = caseSensitive ? 'u' : 'iu';
+  let source = useRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (wholeWord) source = `\\b(?:${source})\\b`;
+  let matcher: RegExp;
+  try {
+    matcher = new RegExp(source, flags);
+  } catch (err) {
+    throw new InvalidSearchQueryError(err instanceof Error ? err.message : 'Invalid regular expression');
+  }
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const deadline = Date.now() + MAX_TIME_MS;
   let entries = 0;
@@ -79,10 +99,12 @@ export async function searchProject(root: string, { query, mode, showHidden, sig
       const lineText = content.slice(start, end);
       const match = matcher.exec(lineText);
       if (match) {
-        const from = Math.max(0, match.index - 60);
-        const to = Math.min(lineText.length, Math.max(from + 240, match.index + match[0].length));
-        const preview = `${from ? '…' : ''}${lineText.slice(from, to)}${to < lineText.length ? '…' : ''}`;
-        results.push({ path: relative, line, column: match.index + 1, length: match[0].length, preview });
+        const firstNonSpace = lineText.search(/\S/);
+        const baseStart = firstNonSpace >= 0 ? firstNonSpace : 0;
+        const from = match.index > baseStart + 44 ? match.index - 44 : baseStart;
+        const to = Math.min(lineText.length, Math.max(from + 200, match.index + match[0].length + 24));
+        const preview = `${from > baseStart ? '…' : ''}${lineText.slice(from, to)}${to < lineText.length ? '…' : ''}`;
+        results.push({ path: relative, line, column: match.index + 1, length: Math.max(1, match[0].length), preview });
         if (results.length >= MAX_RESULTS) { limited = true; return; }
       }
       if (!separator[0]) break;
