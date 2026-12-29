@@ -315,6 +315,7 @@ export class ExternalSessionRuntime extends EventEmitter {
     const pending = this.queue.find((item) => item.id === id);
     if (pending && (trimmed || pending.attachments.length > 0)) {
       pending.text = trimmed;
+      pending.delegation = undefined; // Consent was for the original message.
       this.emitEvent('queue_update', { items: this.getQueueView() });
     }
   }
@@ -329,10 +330,12 @@ export class ExternalSessionRuntime extends EventEmitter {
     }
   }
 
-  async sendPrompt(text: string, attachments: PromptAttachment[] = []): Promise<void> {
+  get delegation() { return this.activePrompt?.delegation; }
+
+  async sendPrompt(text: string, attachments: PromptAttachment[] = [], delegation?: QueuedPrompt['delegation']): Promise<void> {
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0) || this.disposed) return;
-    const item: QueuedPrompt = { id: crypto.randomUUID(), text: trimmed, attachments, createdAt: Date.now() };
+    const item: QueuedPrompt = { id: crypto.randomUUID(), text: trimmed, attachments, delegation, createdAt: Date.now() };
     if (this.turnActive) {
       if (this.queue.length >= 20) {
         this.emitEvent('error', { message: 'Queue limit reached (20 messages).' });
@@ -373,16 +376,26 @@ export class ExternalSessionRuntime extends EventEmitter {
     this.abortController = new AbortController();
 
     try {
-      const resolved = this.modelCompositeId ? resolveExternalModelSelection(this.modelCompositeId) : null;
-      const fallback = !resolved ? listExternalCatalogModels()[0] : null;
+      const mainModel = this.modelCompositeId;
+      const resolved = mainModel ? resolveExternalModelSelection(mainModel) : null;
+      const fallback = !resolved && !item.delegation ? listExternalCatalogModels()[0] : null;
       const activeTarget = resolved ?? (fallback ? resolveExternalModelSelection(fallback.id) : null);
       if (!activeTarget) {
         throw new Error('No enabled external provider model is configured.');
       }
       recordSessionUsage(this.sessionId, { modelId: `${activeTarget.provider.name} · ${activeTarget.modelId}` });
 
+      const reports = await item.delegation?.prepare(item.text);
+      this.abortController.signal.throwIfAborted();
+      if (item.delegation) {
+        const current = mainModel && mainModel === this.modelCompositeId ? resolveExternalModelSelection(mainModel) : null;
+        if (!current || current.provider.baseUrl !== activeTarget.provider.baseUrl || current.provider.apiKey !== activeTarget.provider.apiKey) {
+          throw new Error('Selected main model changed. Please resend your message.');
+        }
+      }
       const handoff = consumeSessionHandoff(this.sessionId);
       const history = this.loadConversationHistory();
+      if (reports && !item.text) history.push({ role: 'user', text: 'Please inspect the attached files.' });
       const lastBeforeHandoff = history[history.length - 1];
       if (handoff && lastBeforeHandoff?.role === 'user') {
         history[history.length - 1] = { role: 'user', text: `${handoff}${lastBeforeHandoff.text}` };
@@ -399,6 +412,7 @@ export class ExternalSessionRuntime extends EventEmitter {
 
       const isRestScripts = isRestScriptsWorkspace(this.projectRoot);
       const lastTurn = history[history.length - 1];
+      if (reports && lastTurn?.role === 'user') lastTurn.text += `\n\n${reports}`;
       if (isRestScripts && lastTurn?.role === 'user') {
         history[history.length - 1] = { role: 'user', text: wrapRestAiPrompt(this.projectRoot, lastTurn.text) };
       }
@@ -457,6 +471,7 @@ export class ExternalSessionRuntime extends EventEmitter {
         this.emitEvent('error', { message: msg });
       }
     } finally {
+      item.delegation?.stop();
       this.turnActive = false;
       this.activePrompt = null;
       this.abortController = null;
@@ -464,6 +479,7 @@ export class ExternalSessionRuntime extends EventEmitter {
       this.emitEvent('queue_update', { items: this.getQueueView() });
       const next = this.queue.shift();
       if (next && !this.disposed) {
+        this.emitEvent('status', { status: 'running', mode: 'external', fromQueue: true });
         void this.executePrompt(next);
       }
     }
@@ -930,6 +946,7 @@ export class ExternalSessionRuntime extends EventEmitter {
   }
 
   cancel(): void {
+    this.delegation?.stop();
     this.abortController?.abort();
     for (const pending of this.pendingPermissions.values()) {
       pending.resolve(null);

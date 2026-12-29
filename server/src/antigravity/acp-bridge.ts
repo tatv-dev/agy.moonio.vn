@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import readline from 'node:readline';
 import { config } from '../config.js';
+import type { DelegationTurn } from '../orchestration/turn.js';
+import { createDelegationMcp } from '../orchestration/mcp.js';
 import { applyRunAsEnv, wrapCliCommand } from '../system/cli-identity.js';
 import { getDb, recordSessionUsage } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
@@ -23,6 +25,7 @@ export interface PromptAttachment {
 }
 
 export interface QueuedPrompt {
+  delegation?: DelegationTurn;
   id: string;
   text: string;
   attachments: PromptAttachment[];
@@ -49,6 +52,7 @@ export interface AcpEvent {
     | 'tool_call'
     | 'tool_call_update'
     | 'permission_request'
+    | 'subagents'
     | 'turn_snapshot'
     | 'queue_update'
     | 'turn_complete'
@@ -75,6 +79,8 @@ class AcpSessionRuntime extends EventEmitter {
   private rpcSeq = 1;
   private pending = new Map<number, PendingRpc>();
   private initialized = false;
+  private delegationMcp?: Awaited<ReturnType<typeof createDelegationMcp>>;
+  get delegation() { return this.activePrompt?.delegation; }
   private loadingSession = false;
   private starting: Promise<void> | null = null;
   private turnActive = false;
@@ -396,6 +402,9 @@ class AcpSessionRuntime extends EventEmitter {
 
     const close = (err: Error) => {
       if (this.proc !== proc) return;
+      this.delegation?.stop();
+      this.delegationMcp?.close();
+      this.delegationMcp = undefined;
       for (const pending of this.pending.values()) pending.reject(err);
       this.pending.clear();
       this.initialized = false;
@@ -408,9 +417,12 @@ class AcpSessionRuntime extends EventEmitter {
     proc.stdin.on('error', () => { /* write callback rejects the request */ });
     proc.on('close', code => close(new Error(`AGY CLI exited (${code ?? 'terminated'}). Check the service logs and AGY login.`)));
 
+    // Never relay an echoed session credential through stderr, RPC errors, or persisted tool events.
+    let secret: string | undefined;
+    const redact = (line: string) => secret ? line.replaceAll(secret, '[redacted]') : line;
     const rl = readline.createInterface({ input: proc.stdout });
     rl.on('line', (line) => {
-      const trimmed = line.trim();
+      const trimmed = redact(line.trim());
       if (!trimmed || this.proc !== proc) return;
       try {
         const msg = JSON.parse(trimmed) as {
@@ -429,7 +441,7 @@ class AcpSessionRuntime extends EventEmitter {
     const errRl = readline.createInterface({ input: proc.stderr });
     errRl.on('line', (line) => {
       if (line.trim()) {
-        this.emitEvent('stderr', { text: line });
+        this.emitEvent('stderr', { text: redact(line) });
       }
     });
 
@@ -442,6 +454,29 @@ class AcpSessionRuntime extends EventEmitter {
     const loadSupported =
       (initResult as { agentCapabilities?: { loadSession?: boolean } } | undefined)?.agentCapabilities?.loadSession !== false;
 
+    // Session-scoped tools are inert until an explicitly enabled Auto turn. Never share a fork's token.
+    const supportsHttp = (initResult as { agentCapabilities?: { mcpCapabilities?: { http?: boolean } } })?.agentCapabilities?.mcpCapabilities?.http;
+    if (supportsHttp && this.sessionId && !isRestScriptsWorkspace(validRoot)) {
+      const mcp = await createDelegationMcp(async (name, args) => {
+        if (!this.delegation || this.disposed || this.proc !== proc) throw new Error('No active delegated turn.');
+        return this.delegation.call(name, args);
+      }).catch(() => undefined);
+      if (this.disposed || this.proc !== proc) { mcp?.close(); throw new Error('Session closed.'); }
+      this.delegationMcp = mcp;
+      secret = mcp?.config.headers[0].value.slice('Bearer '.length);
+    }
+    const openSession = async (method: 'session/load' | 'session/new', params: Record<string, unknown>, onResult: (value: unknown) => void) => {
+      const mcp = this.delegationMcp;
+      try {
+        await this.sendRpcRequest(method, { ...params, mcpServers: mcp ? [mcp.config] : [] }, onResult);
+      } catch (err) {
+        // Some CLI versions advertise HTTP but reject session-scoped MCP. Keep normal chat usable.
+        if (!mcp || this.disposed || this.proc !== proc || !(err instanceof Error) || !/mcp|http|invalid params/i.test(err.message)) throw err;
+        mcp.close();
+        this.delegationMcp = undefined;
+        await this.sendRpcRequest(method, { ...params, mcpServers: [] }, onResult);
+      }
+    };
     let loaded = false;
     if (this.sessionId && loadSupported) {
       const db = getDb();
@@ -452,9 +487,9 @@ class AcpSessionRuntime extends EventEmitter {
       if (savedAcpSessionId) {
         this.loadingSession = true;
         try {
-          await this.sendRpcRequest(
+          await openSession(
             'session/load',
-            { sessionId: savedAcpSessionId, cwd: validRoot, mcpServers: [] },
+            { sessionId: savedAcpSessionId, cwd: validRoot },
             (value) => {
               if (this.disposed || this.proc !== proc) throw new Error('AGY CLI session was closed.');
               this.acpSessionId = savedAcpSessionId;
@@ -482,10 +517,7 @@ class AcpSessionRuntime extends EventEmitter {
     }
 
     if (!loaded) {
-      await this.sendRpcRequest('session/new', {
-        cwd: validRoot,
-        mcpServers: [],
-      }, value => {
+      await openSession('session/new', { cwd: validRoot }, value => {
         const sessionRes = value as { sessionId?: string } | undefined;
         if (!sessionRes?.sessionId || this.disposed || this.proc !== proc) throw new Error('AGY CLI did not open an ACP session.');
         this.acpSessionId = sessionRes.sessionId;
@@ -609,7 +641,7 @@ class AcpSessionRuntime extends EventEmitter {
     }
   }
 
-  async sendPrompt(text: string, attachments: PromptAttachment[] = []): Promise<void> {
+  async sendPrompt(text: string, attachments: PromptAttachment[] = [], delegation?: DelegationTurn): Promise<void> {
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0) || this.disposed) return;
     if (this.selectionChanging) {
@@ -621,11 +653,11 @@ class AcpSessionRuntime extends EventEmitter {
         this.emitEvent('error', { message: 'Queue limit reached (20 messages).' });
         return;
       }
-      this.queue.push({ id: crypto.randomUUID(), text: trimmed, attachments, createdAt: Date.now() });
+      this.queue.push({ id: crypto.randomUUID(), text: trimmed, attachments, delegation, createdAt: Date.now() });
       this.emitQueueUpdate();
       return;
     }
-    await this.executePrompt({ id: crypto.randomUUID(), text: trimmed, attachments, createdAt: Date.now() }, false);
+    await this.executePrompt({ id: crypto.randomUUID(), text: trimmed, attachments, delegation, createdAt: Date.now() }, false);
   }
 
   editQueuedPrompt(id: string, newText: string): void {
@@ -635,6 +667,7 @@ class AcpSessionRuntime extends EventEmitter {
     if (pending) {
       if (!trimmed && pending.attachments.length === 0) return;
       pending.text = trimmed;
+      pending.delegation = undefined; // Consent was for the original message.
       this.emitQueueUpdate();
       return;
     }
@@ -700,6 +733,7 @@ class AcpSessionRuntime extends EventEmitter {
         this.emitEvent('error', { message: err instanceof Error ? err.message : 'Agent request failed.' });
       }
     } finally {
+      entry.delegation?.stop();
       this.turnActive = false;
       if (this.activePrompt) {
         this.activePrompt = null;
@@ -761,12 +795,14 @@ class AcpSessionRuntime extends EventEmitter {
     try {
       await this.ensureAcpStarted();
       this.recordActiveModel();
+      const reports = await this.delegation?.prepare(trimmed, Boolean(this.delegationMcp));
       const promptBlocks: Record<string, unknown>[] = [];
       let hasText = false;
       if (promptText) {
         promptBlocks.push({ type: 'text', text: promptText });
         hasText = true;
       }
+      if (reports) promptBlocks.push({ type: 'text', text: `\n\n${reports}` });
       for (const att of attachments) {
         if (att.kind === 'image') {
           promptBlocks.push({ type: 'image', mimeType: att.mimeType, data: att.data });
@@ -887,6 +923,7 @@ class AcpSessionRuntime extends EventEmitter {
   }
 
   cancel(): void {
+    this.delegation?.stop();
     if (this.mode === 'acp' && this.acpSessionId) {
       this.sendRpcNotification('session/cancel', { sessionId: this.acpSessionId });
     } else if (this.proc && !this.proc.killed) {
@@ -896,6 +933,9 @@ class AcpSessionRuntime extends EventEmitter {
 
   stop(): void {
     this.disposed = true;
+    this.delegation?.stop();
+    this.delegationMcp?.close();
+    this.delegationMcp = undefined;
     const proc = this.proc;
     if (proc && proc.exitCode === null && proc.signalCode === null) {
       proc.kill('SIGTERM');

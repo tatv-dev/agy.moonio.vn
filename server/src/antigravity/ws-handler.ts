@@ -1,3 +1,4 @@
+import { createDelegation } from '../orchestration/registry.js';
 import { hasProfileAccess, sessionProfile } from '../codex/profiles.js';
 import type { IncomingMessage } from 'node:http';
 import type { FastifyInstance } from 'fastify';
@@ -189,6 +190,9 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
   );
 
   const snapshot = runtime.getSnapshot();
+  if (runtime.delegation) {
+    ws.send(JSON.stringify({ type: 'subagents', sessionId, payload: { items: runtime.delegation.items } }));
+  }
   if (snapshot) {
     ws.send(
       JSON.stringify({
@@ -222,6 +226,7 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
         reasoningId?: string;
         mode?: string;
         attachments?: unknown;
+        orchestration?: unknown;
         rpcId?: number | string;
         optionId?: string | null;
       };
@@ -246,7 +251,19 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
           ...attachments,
           ...skillAttachments.filter((s) => !existingNames.has(s.name)),
         ];
-        await runtime.sendPrompt(text, mergedAttachments);
+        let delegation;
+        if (msg.orchestration !== undefined) {
+          try {
+            delegation = createDelegation(user, sessionId, projectRow.project_id, projectRoot, projectRow.mode,
+              msg.orchestration, items => runtime.emit('event', { type: 'subagents', sessionId, payload: { items } }));
+          } catch {
+            onEvent({ type: 'error', sessionId, payload: { message: 'Cannot delegate. Check project permissions and AGY Orchestrator settings.' } });
+            return;
+          }
+        }
+        await runtime.sendPrompt(text, mergedAttachments, delegation);
+      } else if (msg.type === 'cancel_subagent' && typeof msg.id === 'string') {
+        runtime.delegation?.cancel(msg.id);
       } else if (msg.type === 'queue_edit' && typeof msg.id === 'string' && typeof msg.text === 'string' && msg.text.length <= 16000) {
         runtime.editQueuedPrompt(msg.id, msg.text);
       } else if (msg.type === 'queue_delete' && typeof msg.id === 'string') {

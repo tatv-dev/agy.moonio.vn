@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import {
-  ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Cpu, FileText, GitFork, Globe, History,
+  ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Cpu, FileText, GitFork, Globe, History, Network,
   Paperclip, Pencil, Plus, RefreshCw, ShieldCheck, Sparkles, Square, Trash2, X, Zap,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
@@ -10,6 +10,7 @@ import { api, buildWsUrl } from '../lib/api';
 import { remarkChatBreaks } from '../lib/remark-chat-breaks';
 import { type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
+import { OrchestrationDialog, SubagentCards, type Orchestration, type Subagent } from './ChatOrchestration';
 import { FilePreviewModal } from './FilePreviewModal';
 import { EXPLORER_DRAG_MIME } from './ProjectSidebar';
 import { REST_API_DRAG_MIME, type RestApiDragPayload } from './rest/types';
@@ -119,8 +120,9 @@ function formatTokenCount(n: number): string {
   return `${(n / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`;
 }
 
-export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexProfiles, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange, onOpenFile, onOpenDiff, welcomeTitle, welcomeSubtitle, welcomeSuggestions }: {
+export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestration = false, onOpenProjects, canViewQuota, isAdmin = false, currentUserId, quotaUsage, onQuotaUsage, onOpenAccounts, codexProfiles, requestConfirm, initialSessionId, onSessionChange, historyOpen, historyTarget, onToggleHistory, onCloseHistory, onFilesChanged, skillsRevision = 0, onOpenSkills, defaultModel = null, sharedAgyCatalog, onAgyCatalogChange, onOpenFile, onOpenDiff, welcomeTitle, welcomeSubtitle, welcomeSuggestions }: {
   project: Project;
+  allowOrchestration?: boolean;
   onOpenProjects: () => void;
   canViewQuota: boolean;
   isAdmin?: boolean;
@@ -227,7 +229,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   onSessionChangeRef.current = onSessionChange;
   const restoringSession = useRef(Boolean(initialSessionId));
   const initialSessionRef = useRef(initialSessionId ?? '');
-  const queued = useRef<{ id: string; text: string; attachments: ClientAttachment[] } | null>(null);
+  const queued = useRef<{ id: string; text: string; attachments: ClientAttachment[]; consentRevision: number } | null>(null);
   const pendingSelection = useRef<{ provider: Provider; modelId: string; reasoningId?: string } | null>(null);
   const pendingReasoning = useRef<string | null>(null);
   const onFilesChangedRef = useRef(onFilesChanged);
@@ -256,6 +258,33 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   const localModelId = isLocal ? (session ? session.local_model_id ?? null : defaultModel?.provider === 'local' ? defaultModel.modelId : null) : null;
   const externalModelId = isExternal ? (session ? (session.external_model_id ?? models?.currentId ?? null) : defaultModel?.provider === 'external' ? defaultModel.modelId : null) : null;
   const scope = JSON.stringify([project.id, session?.id, selectedProvider, localModelId]);
+  const isViewingOtherUser = Boolean(session?.user_id && currentUserId && session.user_id !== currentUserId);
+  const canDelegate = allowOrchestration && Boolean(currentUserId) && !isViewingOtherUser && !isLocal && session?.mode !== 'headless'
+    && !/(?:^|[\\/])rest-scripts[\\/]*$/i.test(project.root_path);
+  const [orchestration, setOrchestration] = useState<Orchestration>();
+  const [configOpen, setConfigOpen] = useState(false);
+  const [subagents, setSubagents] = useState<Subagent[]>([]);
+  // Socket callbacks outlive renders. Never capture consent in a callback or queued prompt.
+  const consent = useRef<{ revision: number; settings?: Orchestration }>({ revision: 0 });
+  const applyOrchestration = useCallback((settings?: Orchestration) => {
+    consent.current = { revision: consent.current.revision + 1, settings };
+    setOrchestration(settings);
+    setConfigOpen(false);
+  }, []);
+  const delegationScope = JSON.stringify([project.id, currentUserId, selectedProvider, canDelegate,
+    selectedProvider === 'codex' ? codexProfile?.id : externalModelId]);
+  const previousChat = useRef({ scope: delegationScope, id: session?.id });
+  useLayoutEffect(() => {
+    const previous = previousChat.current;
+    previousChat.current = { scope: delegationScope, id: session?.id };
+    const firstSend = !previous.id && session && queued.current?.id === session.id;
+    if (!canDelegate || previous.scope !== delegationScope || (previous.id !== session?.id && !firstSend)) {
+      applyOrchestration();
+    }
+    if (queued.current && queued.current.id !== session?.id) queued.current = null;
+    setSubagents([]);
+  }, [delegationScope, session?.id, canDelegate, applyOrchestration]);
+
   const attachmentScope = useRef(0);
   useLayoutEffect(() => {
     attachmentScope.current += 1;
@@ -462,7 +491,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       if (keepBottom.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
     });
     return () => cancelAnimationFrame(frame);
-  }, [messages, stream, activity, permissions, tools]);
+  }, [messages, stream, activity, permissions, tools, subagents]);
 
   useEffect(() => {
     if (input.current) {
@@ -530,10 +559,16 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     if (anchor && el && !keepBottom.current) el.scrollTop = anchor.top + el.scrollHeight - anchor.height;
   }, [history]);
 
-  function publish(text: string, files: ClientAttachment[], ws: WebSocket) {
+  function sendPrompt(text: string, files: ClientAttachment[], ws: WebSocket, revision = consent.current.revision) {
+    const attachments = isLocal ? undefined : files.map(({ name, mimeType, kind, data, size }) => ({ name, mimeType, kind, data, size }));
+    const settings = canDelegate && socket.current === ws && revision === consent.current.revision ? consent.current.settings : undefined;
+    ws.send(JSON.stringify({ type: 'prompt', text, attachments, orchestration: settings }));
+  }
+
+  function publish(text: string, files: ClientAttachment[], ws: WebSocket, revision?: number) {
     showLatestMessages();
-    const wireAttachments = files.map(({ name, mimeType, kind, data, size }) => ({ name, mimeType, kind, data, size }));
-    ws.send(JSON.stringify({ type: 'prompt', text, ...(!isLocal ? { attachments: wireAttachments } : {}) }));
+    sendPrompt(text, files, ws, revision);
+    setSubagents([]);
     setHistory(previous => ({ ...previous, messages: [...previous.messages, {
       id: `local-${Date.now()}`,
       role: 'user',
@@ -555,6 +590,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     setStream('');
     setActivity('');
     setTools({});
+    setSubagents([]);
     setPermissions([]);
     setQueue([]);
     setEditingQueueId(null);
@@ -619,7 +655,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         } else {
           queued.current = null;
           sending.current = true;
-          publish(first.text, first.attachments, ws);
+          publish(first.text, first.attachments, ws, first.consentRevision);
         }
       } else if (session.mode !== 'headless') {
         ws.send(JSON.stringify({ type: 'prepare' }));
@@ -657,7 +693,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               if (isRunning) return [{ ...session, status: nextStatus, updated_at: Date.now() }, ...previous];
               return previous;
             });
-            if (p.fromQueue) void refresh(true);
+            if (p.fromQueue) { setSubagents([]); void refresh(true); }
             break;
           }
           case 'models': {
@@ -688,7 +724,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
                 const first = queued.current;
                 queued.current = null;
                 sending.current = true;
-                publish(first.text, first.attachments, ws);
+                publish(first.text, first.attachments, ws, first.consentRevision);
               }
               break;
             }
@@ -727,7 +763,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               const first = queued.current;
               queued.current = null;
               sending.current = true;
-              publish(first.text, first.attachments, ws);
+              publish(first.text, first.attachments, ws, first.consentRevision);
             }
             break;
           }
@@ -740,7 +776,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               const first = queued.current;
               queued.current = null;
               sending.current = true;
-              publish(first.text, first.attachments, ws);
+              publish(first.text, first.attachments, ws, first.consentRevision);
             }
             break;
           case 'execution_mode':
@@ -767,6 +803,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               setPermissions(p.permissions as PermissionRequest[]);
             }
             if (p.executionMode === 'review' || p.executionMode === 'turbo') setExecutionMode(p.executionMode);
+            break;
+          case 'subagents':
+            if (canDelegate && Array.isArray(p.items)) setSubagents(p.items);
             break;
           case 'queue_update':
             if (Array.isArray(p.items)) setQueue(p.items as QueueItem[]);
@@ -809,7 +848,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
       } catch { /* Ignore invalid events. */ }
     };
     return () => { active = false; latestRequest?.abort(); if (reconnectTimer !== null) window.clearTimeout(reconnectTimer); if (socket.current === ws) socket.current = null; ws.close(); };
-  }, [session?.id, session?.mode, session?.local_model_id, codexBlocked, reconnect, canViewQuota, showLatestMessages]);
+  }, [session?.id, session?.mode, session?.local_model_id, codexBlocked, reconnect, canViewQuota, showLatestMessages, canDelegate, currentUserId]);
 
   // Never block switching or starting a new conversation while the current one runs in the background.
   const canStartNew = !busy;
@@ -817,6 +856,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
 
   function startDraft(next: Provider = preferredProvider, keepPrompt = false) {
     if (busy) return;
+    applyOrchestration();
     pendingSelection.current = null;
     pendingReasoning.current = null;
     queued.current = null;
@@ -832,6 +872,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
   async function create(text?: string, files: ClientAttachment[] = [], targetProvider: Provider = mode, modelId?: string) {
     if (busy || (targetProvider === 'codex' && !codexConnected) || ((targetProvider === 'local' || targetProvider === 'external') && !modelId)) return;
     setBusy(true); setError('');
+    const consentRevision = consent.current.revision;
     try {
       if (!pendingSelection.current && defaultModel && defaultModel.provider === targetProvider && targetProvider !== 'local' && targetProvider !== 'external') {
         pendingSelection.current = {
@@ -845,7 +886,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         method: 'POST',
         body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'codex' ? { codexProfileId: codexProfile?.id } : {}), ...((targetProvider === 'local' || targetProvider === 'external') ? { modelId } : {}), ...(titleSource ? { title: titleSource.replace(/\s+/g, ' ').slice(0, 70) } : {}) }),
       });
-      if (text || files.length) queued.current = { id: data.session.id, text: text ?? '', attachments: files };
+      if (text || files.length) queued.current = { id: data.session.id, text: text ?? '', attachments: files, consentRevision };
       setMode(targetProvider);
       setSession(data.session);
       if (isLocal && targetProvider !== 'local') {
@@ -882,8 +923,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     const ws = socket.current;
     if (ws?.readyState === WebSocket.OPEN) {
       if (running || sending.current) {
-        const wireAttachments = files.map(({ name, mimeType, kind, data, size }) => ({ name, mimeType, kind, data, size }));
-        ws.send(JSON.stringify({ type: 'prompt', text, ...(!isLocal ? { attachments: wireAttachments } : {}) }));
+        sendPrompt(text, files, ws);
         setPrompt(previous => previous.trim() === text ? '' : previous);
         setAttachments([]);
       } else {
@@ -1178,11 +1218,10 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
     }
   }
 
-  const isEmpty = !messages.length && !stream && !activity && !Object.keys(tools).length;
+  const isEmpty = !messages.length && !stream && !activity && !Object.keys(tools).length && !subagents.length;
   const provider = session?.mode ?? mode;
   const isHeadless = provider === 'headless';
   const isCodex = selectedProvider === 'codex';
-  const isViewingOtherUser = Boolean(session?.user_id && currentUserId && session.user_id !== currentUserId);
   const settingsDisabled = busy || changing || Boolean(session && !isLocal && link !== 'ready');
   const localChatAvailable = Boolean(localModelId && localCatalog.some(model => model.id === localModelId) && !localLoading);
   const localCatalogStatus = localLoading ? 'Loading local models…' : localCatalogError || (!localCatalog.length ? 'No local models configured.' : '');
@@ -1365,6 +1404,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         {groupedMessages.map(entry => entry.kind === 'tools'
           ? <ToolCallGroup key={entry.key} items={entry.items} projectRoot={project.root_path} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />
           : <Message key={entry.message.id} message={entry.message} providerName={providerLabel(selectedProvider)} projectId={project.id} projectRoot={project.root_path} onPreviewFile={handlePreviewFile} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />)}
+        {canDelegate && subagents.length > 0 && <SubagentCards items={subagents} onCancel={id => {
+          if (!send({ type: 'cancel_subagent', id })) setError('Reconnect to cancel this worker.');
+        }} />}
         {!isLocal && activity && <details className="chat-detail"><summary><ChevronRight size={13} className="chat-disclosure-arrow" aria-hidden="true" /><CircleHelp size={14} aria-hidden="true" /><span className="chat-detail-title">Agent activity</span></summary><pre>{activity}</pre></details>}
         {!isLocal && liveTools.length > 0 && <ToolCallGroup items={liveTools} live projectRoot={project.root_path} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />}
         {streamMessage && <Message providerName={providerLabel(selectedProvider)} message={streamMessage} projectId={project.id} projectRoot={project.root_path} onPreviewFile={handlePreviewFile} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />}
@@ -1645,6 +1687,11 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
               >
                 {close => (
                   <UnifiedModelMenu
+                    orchestration={canDelegate ? {
+                      mode: orchestration?.mode,
+                      configure: () => setConfigOpen(true),
+                      disable: () => applyOrchestration(),
+                    } : undefined}
                     selectedProvider={selectedProvider}
                     agyModels={menuAgyModels}
                     codexModels={codexCatalog}
@@ -1692,8 +1739,18 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, onOpenProjects
         </div>
       </form>
       )}
-      <div className="composer-caption"><button type="button" onClick={onOpenProjects}>Project: {project.name}</button><span>{changing ? 'Applying settings…' : 'Shift + Enter for a new line'}</span></div>
+      <div className="composer-caption">
+        <button type="button" onClick={onOpenProjects}>Project: {project.name}</button>
+        {canDelegate && orchestration ? <div className="orch-active">
+          <button type="button" title="Configure AGY Orchestrator" onClick={() => setConfigOpen(true)}>
+            <Network size={13} /> AGY · {orchestration.mode === 'auto' ? 'Auto' : 'Pipeline'}{orchestration.allowExternal && ' · External'}
+          </button>
+          <button type="button" title="Turn off AGY Orchestrator" aria-label="Turn off AGY Orchestrator" onClick={() => applyOrchestration()}><X size={13} /></button>
+        </div> : <span>{changing ? 'Applying settings…' : 'Shift + Enter for a new line'}</span>}
+      </div>
     </footer>
+    {canDelegate && configOpen && <OrchestrationDialog projectId={project.id} main={activeModelName} value={orchestration}
+      onApply={applyOrchestration} onClose={() => setConfigOpen(false)} />}
     {previewFile && (
       <FilePreviewModal
         projectId={project.id}

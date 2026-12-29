@@ -140,15 +140,18 @@ function createRuntime(profileId: string) {
   let process: CodexRpc | undefined;
   let changing = false;
   let active: CodexSession | undefined;
+  const workers = new Map<CodexRpc, string>();
   let codexQuotaCache: { snapshot: CodexQuotaSnapshot; fetchedAt: number } | undefined;
 
   function clearLogin() { if (login) clearTimeout(login.timer); login = undefined; }
   function resetProfile() {
+    stopWorkers();
     codexQuotaCache = undefined;
     getDb().prepare('UPDATE codex_profiles SET account_key = NULL, identity = NULL WHERE id = ?').run(profileId);
     getDb().prepare('DELETE FROM codex_grants WHERE profile_id = ?').run(profileId);
   }
   function stopCodex() { clearLogin(); codexQuotaCache = undefined; process?.stop(); }
+  function stopWorkers() { for (const child of workers.keys()) child.stop(); }
 
   async function rpc() {
     if (maintenance) throw new Error('Codex profile maintenance in progress.');
@@ -170,20 +173,68 @@ function createRuntime(profileId: string) {
     return child;
   }
 
-  async function account() {
-    const child = await rpc();
+  async function readAccount(child: CodexRpc) {
     const { account } = await child.call('account/read', { refreshToken: false });
     const a = object(account);
     if (a.type !== 'chatgpt' || typeof a.email !== 'string' || !a.email) return null;
     const identity = crypto.createHash('sha256').update(JSON.stringify([a.email.toLowerCase(), a.workspaceName ?? ''])).digest('hex');
+    return { identity, email: a.email, plan: typeof a.planType === 'string' ? a.planType : null };
+  }
+
+  function storedProfile() {
+    return getDb().prepare('SELECT account_key, identity FROM codex_profiles WHERE id = ?').get(profileId) as Profile | undefined;
+  }
+
+  async function account() {
+    const current = await readAccount(await rpc());
+    if (!current) return null;
+    const { identity, email, plan } = current;
     const db = getDb();
-    const profile = db.prepare('SELECT account_key, identity FROM codex_profiles WHERE id = ?').get(profileId) as Profile | undefined;
+    const profile = storedProfile();
     const key = profile?.identity === identity && profile.account_key ? profile.account_key : crypto.randomUUID();
     if (key !== profile?.account_key) {
       if (profile?.identity) resetProfile();
       db.prepare('UPDATE codex_profiles SET account_key = ?, identity = ? WHERE id = ?').run(key, identity, profileId);
     }
-    return { key, email: a.email, plan: typeof a.planType === 'string' ? a.planType : null };
+    return { key, email, plan };
+  }
+
+  // Workers may use an existing connection, never establish or rebind one. Verify
+  // the actual process that will receive the prompt, not just the shared RPC.
+  function workerAccess(userId: string) {
+    const binding = storedProfile();
+    function check() {
+      const current = storedProfile();
+      if (!enabled() || maintenance || changing || login || !binding?.account_key || !binding.identity ||
+          current?.account_key !== binding.account_key || current.identity !== binding.identity ||
+          !hasProfileAccess(userId, profileId)) throw new Error('Codex profile unavailable.');
+    }
+    async function verify(child: CodexRpc) {
+      const current = await readAccount(child);
+      check();
+      if (!current || current.identity !== binding?.identity) throw new Error('Codex account unavailable.');
+    }
+    async function models(child: CodexRpc) {
+      await verify(child);
+      const catalog = await listModels(child);
+      check();
+      return catalog;
+    }
+    check();
+    return {
+      async list() { return models(await rpc()); },
+      open() {
+        check();
+        const child = new CodexRpc(profileHome(profileId));
+        workers.set(child, userId);
+        child.once('stopped', () => workers.delete(child));
+        return { child, models: () => models(child), verify: () => verify(child) };
+      },
+    };
+  }
+
+  function revokeWorkers() {
+    for (const [child, userId] of workers) if (!hasProfileAccess(userId, profileId)) child.stop();
   }
 
   async function accountState(session: string) {
@@ -194,7 +245,7 @@ function createRuntime(profileId: string) {
   }
 
   async function startLogin(session: string) {
-    if (changing || login || active) throw new Error('Another Codex operation is running');
+    if (changing || login || active || workers.size) throw new Error('Another Codex operation is running');
     changing = true;
     try {
       if (await account()) throw new Error('Disconnect the existing Codex account first');
@@ -224,7 +275,7 @@ function createRuntime(profileId: string) {
   }
 
   async function disconnect() {
-    if (changing || login || active) throw new Error('Stop the active Codex operation before disconnecting');
+    if (changing || login || active || workers.size) throw new Error('Stop the active Codex operation before disconnecting');
     changing = true;
     try { await (await rpc()).call('account/logout'); resetProfile(); codexQuotaCache = undefined; }
     finally { stopCodex(); changing = false; }
@@ -258,6 +309,8 @@ function createRuntime(profileId: string) {
 
   return {
     accountState, startLogin, cancelLogin, disconnect, getCodexQuota, connectedKey, listCodexModels, rpc, stopCodex,
+    workerAccess, revokeWorkers, stopWorkers,
+    get hasWorkers() { return workers.size > 0; },
     get active() { return active; },
     set active(session: CodexSession | undefined) { active = session; },
     get changing() { return changing; },
@@ -280,7 +333,7 @@ let maintenance = false;
 export const codexMaintenance = () => maintenance;
 export async function withIdleCodex<T>(work: () => Promise<T>): Promise<T> {
   const all = [...providers.values()];
-  if (maintenance || all.some(p => p.active || p.login || p.changing)) throw new Error('Finish Codex turns and sign-ins before syncing.');
+  if (maintenance || all.some(p => p.active || p.login || p.changing || p.hasWorkers)) throw new Error('Finish Codex turns and sign-ins before syncing.');
   maintenance = true;
   try {
     const exits = all.map(p => p.process?.exited);
@@ -291,7 +344,10 @@ export async function withIdleCodex<T>(work: () => Promise<T>): Promise<T> {
 }
 
 export function stopCodex() {
-  for (const provider of providers.values()) provider.stopCodex();
+  for (const provider of providers.values()) {
+    provider.stopWorkers();
+    provider.stopCodex();
+  }
 }
 
 export function getCodexLiveProcesses(): Array<{ profileId: string; pid: number; runAs: string }> {
@@ -306,6 +362,7 @@ export function getCodexLiveProcesses(): Array<{ profileId: string; pid: number;
 }
 
 export function revokeCodexSessions(profileId: string) {
+  providers.get(profileId)?.revokeWorkers();
   for (const [id, session] of runtimes) {
     if (session.profileId === profileId && !hasProfileAccess(session.userId, profileId)) deleteCodexSession(id);
   }
@@ -432,17 +489,19 @@ export class CodexSession extends EventEmitter {
     this.event('execution_mode', { mode });
   }
 
-  async sendPrompt(text: string, attachments: PromptAttachment[] = []) {
+  get delegation() { return this.activePrompt?.delegation; }
+
+  async sendPrompt(text: string, attachments: PromptAttachment[] = [], delegation?: QueuedPrompt['delegation']) {
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0) || this.stopping) return;
     if (this.provider.active === this) {
       if (this.queue.length >= 20) { this.event('error', { message: 'Queue limit reached (20 messages).' }); return; }
-      this.queue.push({ id: crypto.randomUUID(), text: trimmed, attachments, createdAt: Date.now() });
+      this.queue.push({ id: crypto.randomUUID(), text: trimmed, attachments, delegation, createdAt: Date.now() });
       this.emitQueueUpdate();
       return;
     }
     if (this.provider.active || this.provider.changing || this.provider.login) { this.event('error', { message: 'Another Codex operation is running.' }); return; }
-    await this.startTurn({ id: crypto.randomUUID(), text: trimmed, attachments, createdAt: Date.now() }, false);
+    await this.startTurn({ id: crypto.randomUUID(), text: trimmed, attachments, delegation, createdAt: Date.now() }, false);
   }
 
   editQueuedPrompt(id: string, newText: string) {
@@ -452,6 +511,7 @@ export class CodexSession extends EventEmitter {
     if (pending) {
       if (!trimmed && pending.attachments.length === 0) return;
       pending.text = trimmed;
+      pending.delegation = undefined; // Consent was for the original message.
       this.emitQueueUpdate();
       return;
     }
@@ -528,8 +588,22 @@ export class CodexSession extends EventEmitter {
       const promptText = isRestScriptsWorkspace(this.root)
         ? wrapRestAiPrompt(this.root, rawPromptText)
         : rawPromptText;
+      if (entry.delegation) this.event('status', { status: 'running', mode: this.mode });
+      let reports: string | undefined;
+      try {
+        if (entry.delegation) reports = await entry.delegation.prepare(trimmed);
+      } catch {
+        if (this.provider.active === this && this.activePrompt === entry) {
+          if (!this.cancelRequested && !this.stopping) this.event('error', { message: 'Cannot delegate. Check model access and AGY Orchestrator settings.' });
+          this.finish(false);
+        }
+        return;
+      }
+      if (this.provider.active !== this || this.activePrompt !== entry) return;
+      if (this.cancelRequested || this.stopping) { this.finish(false); return; }
       const textParts = [
         promptText,
+        reports ? `\n\n${reports}` : '',
         ...attachments
           .filter((a) => a.kind === 'text')
           .map((a) => `\n\n--- Attached file: ${a.name} ---\n${a.data}`),
@@ -547,7 +621,7 @@ export class CodexSession extends EventEmitter {
       if (this.provider.active === this && !this.turn) this.turn = typeof object(started.turn).id === 'string' ? String(object(started.turn).id) : null;
       if (this.cancelRequested && this.provider.active === this) this.cancel();
     } catch {
-      if (this.provider.active === this) { this.event('error', { message: 'Codex turn could not start. Check the connected account and selected model.' }); this.finish(false); }
+      if (this.provider.active === this && this.activePrompt === entry) { this.event('error', { message: 'Codex turn could not start. Check the connected account and selected model.' }); this.finish(false); }
     }
   }
 
@@ -620,6 +694,7 @@ export class CodexSession extends EventEmitter {
   finish(save: boolean) {
     if (this.provider.active !== this) return;
     clearTimeout(this.turnTimer);
+    this.delegation?.stop();
     this.provider.active = undefined;
     this.turn = null;
     this.activePrompt = null;
@@ -646,11 +721,12 @@ export class CodexSession extends EventEmitter {
 
   cancel() {
     if (this.provider.active !== this) return;
+    this.delegation?.stop();
     this.cancelRequested = true;
     if (this.thread && this.turn) void this.provider.process?.call('turn/interrupt', { threadId: this.thread, turnId: this.turn }).catch(() => this.provider.stopCodex());
   }
   sendPermissionResponse() { /* Never accept approvals for this provider. */ }
-  stop() { this.stopping = true; if (this.provider.active === this) this.provider.stopCodex(); }
+  stop() { this.stopping = true; this.delegation?.stop(); if (this.provider.active === this) this.provider.stopCodex(); }
   private save(role: string, text: string, attachments?: Array<Pick<PromptAttachment, 'name' | 'mimeType' | 'kind' | 'size'>>) {
     const content = attachments?.length ? { text, attachments } : { text };
     getDb().prepare('INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at) VALUES (?, ?, ?, ?, ?)').run(crypto.randomUUID(), this.id, role, JSON.stringify(content), Date.now());

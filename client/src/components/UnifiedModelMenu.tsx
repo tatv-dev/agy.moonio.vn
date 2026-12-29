@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Bot, Check, ChevronDown, ChevronRight, Cpu, Gauge, Globe, RefreshCw, Search, Sparkles, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, ChevronRight, Cpu, Gauge, Globe, Network, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { AgyQuota, CodexUsage, type AgyQuotaUsage } from './AgyQuota';
 import type { ChatProvider as Provider, ExternalCatalogModel, LocalCatalogModel } from '../lib/types';
 
@@ -49,6 +49,7 @@ type GroupedModelRow = {
 
 interface UnifiedModelMenuProps {
   cloudOnly?: boolean;
+  orchestration?: { mode?: 'auto' | 'pipeline'; configure: () => void; disable: () => void };
   selectedProvider: Provider;
   agyModels: AgyModelsState | undefined;
   codexModels: CodexCatalogModel[];
@@ -253,7 +254,7 @@ function ModelIcon({ provider, name }: { provider: Provider; name: string }) {
 }
 
 export function UnifiedModelMenu({
-  cloudOnly = false, selectedProvider, agyModels, codexModels, activeCodexModelId, activeCodexReasoningId,
+  cloudOnly = false, orchestration, selectedProvider, agyModels, codexModels, activeCodexModelId, activeCodexReasoningId,
   externalModels = [], activeExternalModelId = null,
   localModels, activeLocalModelId, localCatalogStatus,
   codexProfiles, codexProfile, onCodexProfileChange, loading, canViewQuota: canViewAgyQuota, quotaRevision, quotaUsage, onQuotaUsage, projectId, sessionId,
@@ -430,6 +431,7 @@ export function UnifiedModelMenu({
                   <ModelIcon provider={row.provider} name={row.name} />
                   <span className="composer-model-text">
                     <strong>{row.name}</strong>
+                    {orchestration && row.key === 'acp-orchestrator' && <small className="composer-model-sub">Native</small>}
                     {row.activeSubLabel && <small className="composer-model-sub">{row.activeSubLabel}</small>}
                   </span>
                   {row.selected && <Check size={15} aria-hidden="true" />}
@@ -515,6 +517,17 @@ export function UnifiedModelMenu({
             <Bot size={15} className="composer-provider-icon codex" aria-hidden="true" />
             <span><strong>ChatGPT · Codex</strong><small>Connect account to list GPT models</small></span>
           </button>
+        )}
+        {orchestration && (
+          <div className="composer-menu-footer orch-menu" onPointerEnter={() => { closeSubPanels(); setUsageOpen(false); }}>
+            <button type="button" className="composer-option" aria-haspopup="dialog"
+              onClick={() => { onClose(); orchestration.configure(); }}>
+              <Network size={15} aria-hidden="true" />
+              <span><strong>AGY Orchestrator</strong><small>{orchestration.mode ? `${orchestration.mode === 'auto' ? 'Auto' : 'Pipeline'} · Configure workers` : 'Off · Configure workers'}</small></span>
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+            {orchestration.mode && <button type="button" className="ui-button" onClick={orchestration.disable}>Turn off</button>}
+          </div>
         )}
         {canViewQuota && (
           <div className="composer-menu-footer">

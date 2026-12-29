@@ -8,6 +8,16 @@ In Explorer, click the magnifying glass beside **Files**. Choose **Names / paths
 
 The hidden-files toggle also applies to search. Search skips symlinks and common dependency/build directories (such as `.git`, `node_modules`, and `dist`). Content search skips binary files and files over 2 MB. Large searches can return partial results and show a limit warning.
 
+## AGY Orchestrator
+
+Open the model menu in a project chat (ACP, Codex or External), choose **AGY Orchestrator**, then **Enable**. This is separate from the native Antigravity Orchestrator. The main chat model keeps its existing permissions and writes the final answer. Workers return suggestions, not applied edits.
+
+- **Auto:** select a worker pool. With no explicit planner, an ACP main model can discover approved workers and delegate through session-scoped HTTP MCP tools if supported. Otherwise a single worker receives the task directly, or the first worker routes it among the pool. Select a planner to run a separate routing step instead.
+- **Pipeline:** choose an executor and optionally a planner and reviewer. Each role sees the request and earlier proposals. Codex workers use a read-only project session; AGY, local and external workers receive text only. AGY workers require a compatible CLI (1.2.1 or newer), a profile without global hooks and a separate temporary workspace.
+- **Sharing and limits:** selected models, including the main model, can receive task text, code and worker results. External API workers require explicit opt-in; ACP and Codex may also use cloud accounts. Calls may consume quota. Up to three workers can run concurrently per user, with six calls per turn and 90 seconds per call. Cancel a worker on its progress card or stop the main turn to cancel all workers.
+
+Switching chats or reloading clears the selection for new messages. Already submitted messages keep their settings; editing a queued message removes delegation. Local-only, headless and REST scripts chats do not offer orchestration.
+
 ## Security Architecture
 
 - **Encrypted SQLite (SQLCipher)**: Full-database encryption via `better-sqlite3-multiple-ciphers` (`PRAGMA cipher = 'sqlcipher'`).

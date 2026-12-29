@@ -1,0 +1,83 @@
+.orch-menu, .orch-active, .orch-active button, .orch-dialog header, .orch-dialog footer,
+.orch-limit, .orch-segments, .orch-pool, .orch-pool button, .orch-consent label,
+.orch-progress > strong, .orch-progress header, .orch-progress [role=status], .orch-progress summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.composer-model-picker:has(.orch-menu) { display: flex; flex-direction: column; }
+.composer-model-picker:has(.orch-menu) > :not(.composer-model-list) { flex: none; }
+.composer-model-picker:has(.orch-menu) .composer-model-list { min-height: 86px; }
+.composer-model-picker:has(.orch-menu) .composer-model-text .composer-model-sub:last-child { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.orch-menu .composer-option { min-width: 0; flex: 1; }
+.orch-menu .composer-option > svg:first-child, .orch-dialog header > svg, .orch-progress > strong svg { color: var(--accent); }
+.orch-menu .ui-button { min-height: 28px; font-size: 12px; }
+.orch-active { flex: none; gap: 0; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-radius: 6px; }
+.orch-active button { padding: 3px 6px; min-height: 23px; border-radius: inherit; font-weight: 600; }
+.orch-active button:hover, .orch-pool button:hover { background: var(--hover); color: var(--text); }
+
+.orch-dialog {
+  margin: auto;
+  width: min(430px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 20px 80px rgb(0 0 0 / .34);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.orch-dialog[open] { display: flex; flex-direction: column; }
+.orch-dialog::backdrop { background: rgb(0 0 0 / .48); }
+.orch-dialog header, .orch-dialog footer { flex: none; gap: 8px; padding: 11px 16px; }
+.orch-dialog header { border-bottom: 1px solid var(--border); font-size: 15px; }
+.orch-dialog header button { margin-left: auto; min-height: 28px; padding: 4px; }
+.orch-dialog footer { border-top: 1px solid var(--border); justify-content: flex-end; }
+.orch-dialog .settings-danger { margin-right: auto; }
+.orch-dialog button:disabled { opacity: .55; cursor: not-allowed; }
+.orch-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px 16px; overflow: auto; overscroll-behavior: contain; }
+.orch-body p { margin: 0; color: var(--muted); overflow-wrap: anywhere; font-size: 12px; }
+.orch-body p strong, .orch-progress b { color: var(--text); font-weight: 600; }
+.orch-segments { background: var(--bg); padding: 3px; border-radius: 9px; gap: 2px; }
+.orch-segments button { flex: 1; min-width: 32px; padding: 5px 8px; color: var(--muted); border-radius: 6px; font-weight: 600; cursor: pointer; }
+.orch-segments button:hover { color: var(--text); }
+.orch-segments [aria-pressed=true] { color: var(--accent); background: var(--surface-2); box-shadow: 0 1px 4px rgb(0 0 0 / .1); }
+.orch-limit { justify-content: space-between; }
+.orch-field { display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr); }
+.orch-field > span { display: flex; justify-content: space-between; font-weight: 550; }
+.orch-field small { color: var(--muted); font-weight: 400; font-size: 11px; }
+.orch-field .ui-picker-trigger { background: var(--surface-2); width: 100%; height: 34px; }
+.orch-field .ui-select-list button { overflow-wrap: anywhere; }
+.orch-pool { flex-wrap: wrap; margin-top: 2px; }
+.orch-pool button { padding: 4px 7px; border-radius: 6px; border: 1px solid var(--border); max-width: 100%; background: var(--surface-2); font-size: 11px; cursor: pointer; }
+.orch-pool span, .orch-progress header strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.orch-pool svg { flex: none; color: var(--muted); }
+.orch-consent { padding: 10px; background: var(--surface-2); border-radius: 9px; }
+.orch-consent label { width: fit-content; cursor: pointer; font-weight: 550; }
+.orch-consent input { accent-color: var(--accent); width: 15px; height: 15px; }
+.orch-consent p { display: flex; gap: 6px; margin-top: 6px; }
+.orch-consent svg { flex: none; margin-top: 2px; }
+
+.orch-progress { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-size: 12px; color: var(--muted); }
+.orch-progress article { border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; background: var(--surface); }
+.orch-progress header { min-height: 22px; }
+.orch-progress header strong { color: var(--text); }
+.orch-progress [role=status] { margin-left: auto; font-size: 11px; text-transform: capitalize; }
+.orch-progress [data-status=completed] [role=status] { color: var(--success); }
+.orch-progress [data-status=running] [role=status] { color: var(--accent); }
+.orch-progress [data-status=failed] [role=status], .orch-progress [role=alert], .orch-body [role=alert] { color: var(--danger); }
+.orch-progress .ui-button { min-height: 24px; padding: 3px 5px; }
+.orch-progress p, .orch-progress pre { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
+.orch-progress summary { margin-top: 5px; color: var(--text); cursor: pointer; }
+.orch-progress details[open] svg { transform: rotate(90deg); }
+.orch-progress pre { padding: 8px; border-radius: 6px; background: var(--surface-2); max-height: 18em; font: inherit; }
+@media (prefers-reduced-motion: no-preference) {
+  .orch-progress [data-status=running] [role=status] svg { animation: orch-spin 1.2s linear infinite; }
+  @keyframes orch-spin { to { transform: rotate(360deg); } }
+}
+@media (max-width: 380px) {
+  .orch-dialog footer { padding-inline: 10px; gap: 4px; }
+  .orch-dialog footer button { font-size: 12px; padding-inline: 7px; }
+}

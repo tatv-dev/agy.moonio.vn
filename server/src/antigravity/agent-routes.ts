@@ -1,4 +1,6 @@
 import { config } from '../config.js';
+import { workerCatalog } from '../orchestration/registry.js';
+import { publicModel } from '../orchestration/turn.js';
 import { resolveProfile, sessionProfile } from '../codex/profiles.js';
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -50,6 +52,19 @@ function canUserUseProjectChat(user: AuthUser, rootPath: string | null | undefin
 }
 
 export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/projects/:id/orchestration/models', {
+    preHandler: requireChatAccess, config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = req.params as { id: string };
+    const project = getProjectById(id);
+    if (!project || !canUserAccessProject(req.authUser!, id) || isRestScriptsWorkspace(project.root_path)) {
+      return reply.code(403).send({ error: 'Delegation unavailable for this project.' });
+    }
+    const models = await workerCatalog(req.authUser!, project.root_path, id);
+    return { models: models.map(publicModel) };
+  });
+
   app.get('/api/local/models', {
     onRequest: async (_req, reply) => { reply.header('Cache-Control', 'no-store'); },
     preHandler: requireAnyChatAccess,
