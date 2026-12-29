@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
-import { DelegationTurn, orchestrationSchema } from '../src/orchestration/turn.js';
 
 test('ACP delegates via the session endpoint only during enabled turns and falls back if MCP is rejected', { timeout: 10000 }, async t => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bridge-')));
@@ -15,6 +14,7 @@ test('ACP delegates via the session endpoint only during enabled turns and falls
     APP_MASTER_KEY: 'a'.repeat(64), DB_ENCRYPTION_KEY: 'b'.repeat(64), AGY_BIN: path.join(root, 'fake') });
   const { getDb, closeDb } = await import('../src/db/index.js');
   const { acpManager } = await import('../src/antigravity/acp-bridge.js');
+  const { DelegationTurn, orchestrationSchema } = await import('../src/orchestration/turn.js');
   t.after(() => {
     acpManager.stopAll();
     t.mock.restoreAll();

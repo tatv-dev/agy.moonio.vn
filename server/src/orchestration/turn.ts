@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { redactToolOutput } from '../security/toolcall-redaction.js';
 import type { WorkerModel } from './types.js';
 
 export const WORKER_ROLES = {
@@ -161,7 +162,7 @@ export class DelegationTurn {
         signal.throwIfAborted();
         this.check();
         if (!result.trim()) throw new Error('Empty response');
-        job.result = result.slice(0, MAX_OUTPUT);
+        job.result = redactToolOutput(result).slice(0, MAX_OUTPUT);
         job.status = 'completed';
       } catch {
         // Never forward or log raw provider exceptions: they can contain headers, URLs or credentials.

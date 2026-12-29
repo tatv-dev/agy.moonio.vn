@@ -1,12 +1,13 @@
 import { ComposerPopover } from './ComposerPopover';
 import { DefaultProfileButton, ProfileQuotaLine } from './ProfileControls';
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Bot, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, Globe, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Sparkles, Terminal, Trash2, Users, X } from 'lucide-react';
+import { AlertTriangle, Bot, Check, CheckCircle2, ChevronDown, CircleOff, Cpu, ExternalLink, Gauge, Globe, HelpCircle, LogIn, Pencil, Plus, RefreshCw, Route, RotateCcw, ScrollText, Server, Shield, Sparkles, Terminal, Trash2, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { CodexAccount, type CodexAccountState } from './CodexAccount';
 import { ExternalProvidersSettings } from './ExternalProvidersSettings';
 import { AuditSettings, PasswordDisclosure } from './SecuritySettings';
 import { ServerSettings } from './ServerSettings';
+import { ToolcallRulesSettings } from './ToolcallRulesSettings';
 import { UsersSettings } from './UsersSettings';
 import { UnifiedModelMenu, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
 import type { AllowedRoot, AuthUser, ChatProvider, DefaultModelPref, ExternalCatalogModel, LocalCatalogModel, Project } from '../lib/types';
@@ -14,6 +15,7 @@ import type { AllowedRoot, AuthUser, ChatProvider, DefaultModelPref, ExternalCat
 const sections = [
   { id: 'users', label: 'Users', icon: Users, admin: false },
   { id: 'server', label: 'Server', icon: Server, admin: true },
+  { id: 'rules', label: 'Toolcall Rules', icon: Shield, admin: true },
   { id: 'audit', label: 'Audit', icon: ScrollText, admin: true },
 ] as const;
 export type SettingsTab = typeof sections[number]['id'];
@@ -707,6 +709,7 @@ export function WorkspaceSettings({ user, roots, projects = [], initialTab = 'us
     <div className="ide-settings-content settings-stack" key={active.id}>
       {active.id === 'users' && (admin ? <UsersSettings currentUser={user} projects={projects} /> : <PasswordDisclosure user={user} />)}
       {active.id === 'server' && admin && <ServerSettings roots={roots} onOpenAccounts={() => onOpenAccounts?.()} />}
+      {active.id === 'rules' && admin && <ToolcallRulesSettings />}
       {active.id === 'audit' && admin && <AuditSettings />}
     </div>
   </div>;

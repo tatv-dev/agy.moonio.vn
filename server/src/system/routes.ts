@@ -1,6 +1,13 @@
 import os from 'node:os';
 import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
 import { logAudit, requireAdmin, requireAuth } from '../auth/session.js';
+import {
+  createRedactionRule,
+  deleteRedactionRule,
+  listRedactionRules,
+  updateRedactionRule,
+} from '../security/toolcall-redaction.js';
 import { diagnosticCache } from './diagnostic-cache.js';
 import { historyCaches } from './cli-history-cache.js';
 import { checkAgyRuntime, checkAgyVersion, checkCliUpdate, checkCodexRuntime, updateCli } from './runtime-status.js';
@@ -309,5 +316,57 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
       },
       agy: { available: cli === 'available', version },
     };
+  });
+
+  const ruleBody = z.object({
+    name: z.string().trim().min(1).max(120),
+    scope: z.enum(['git_config', 'env_file', 'custom']),
+    pathPattern: z.string().max(500).default(''),
+    valuePattern: z.string().max(200).default(''),
+    replacement: z.string().min(1).max(64).default('***'),
+    enabled: z.boolean().default(true),
+  });
+
+  app.get('/api/system/toolcall-rules', { preHandler: requireAdmin }, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return { rules: listRedactionRules() };
+  });
+
+  app.post('/api/system/toolcall-rules', { preHandler: requireAdmin }, async (req, reply) => {
+    const parsed = ruleBody.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid rule payload.' });
+    try {
+      const rule = createRedactionRule(parsed.data);
+      logAudit(req.authUser!.id, 'toolcall_rule.create', `${rule.name} (${rule.scope})`, req.ip);
+      return reply.code(201).send({ rule });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Could not create rule.' });
+    }
+  });
+
+  app.patch('/api/system/toolcall-rules/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = ruleBody.partial().safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid rule payload.' });
+    try {
+      const rule = updateRedactionRule(id, parsed.data);
+      if (!rule) return reply.code(404).send({ error: 'Rule not found.' });
+      logAudit(req.authUser!.id, 'toolcall_rule.update', `${rule.name} (${rule.enabled ? 'enabled' : 'disabled'})`, req.ip);
+      return { rule };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Could not update rule.' });
+    }
+  });
+
+  app.delete('/api/system/toolcall-rules/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    try {
+      const deleted = deleteRedactionRule(id);
+      if (!deleted) return reply.code(404).send({ error: 'Rule not found.' });
+      logAudit(req.authUser!.id, 'toolcall_rule.delete', id, req.ip);
+      return { ok: true };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Could not delete rule.' });
+    }
   });
 }

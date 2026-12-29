@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+test('toolcall redaction masks git config tokens, .env RHS values, and custom patterns', async t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-redact-')));
+  Object.assign(process.env, {
+    DB_PATH: path.join(root, 'test.db'),
+    DB_ENCRYPTION_KEY: 'a'.repeat(64),
+    APP_MASTER_KEY: 'b'.repeat(64),
+    ALLOWED_ROOTS: root,
+  });
+  const { closeDb } = await import('../src/db/index.js');
+  const {
+    createRedactionRule,
+    deleteRedactionRule,
+    invalidateRedactionCache,
+    listRedactionRules,
+    redactToolOutput,
+    redactToolPayload,
+    updateRedactionRule,
+  } = await import('../src/security/toolcall-redaction.js');
+
+  t.after(() => {
+    invalidateRedactionCache();
+    closeDb();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  invalidateRedactionCache();
+  const initial = listRedactionRules();
+  assert.equal(initial.length, 2);
+  assert.ok(initial.every(r => r.enabled && r.isBuiltin));
+
+  // 1. Git config tokens & credentials
+  const gitConfigSample = [
+    '[remote "origin"]',
+    '\turl = https://octocat:ghp_SuperSecretToken123@github.com/org/repo.git',
+    '[remote "backup"]',
+    '\turl = https://x-access-token@github.com/org/backup.git',
+    '[http "https://github.com/"]',
+    '\textraheader = AUTHORIZATION: basic dXNlcjpwYXNz',
+    '[credential]',
+    '\ttoken = secret_value_here',
+  ].join('\n');
+
+  const redactedGit = redactToolOutput(gitConfigSample, { filePath: '.git/config' });
+  assert.match(redactedGit, /https:\/\/octocat:\*\*\*@github\.com/);
+  assert.match(redactedGit, /https:\/\/\*\*\*@github\.com/);
+  assert.match(redactedGit, /extraheader = \*\*\*/);
+  assert.match(redactedGit, /token = \*\*\*/);
+  assert.doesNotMatch(redactedGit, /ghp_SuperSecretToken123|x-access-token|dXNlcjpwYXNz|secret_value_here/);
+
+  // 2. .env right-hand side masking (including numbered read_file & search_files output)
+  const envSample = [
+    '1: # Database credentials',
+    '2: DB_PASSWORD=my-super-secret-pass',
+    '3: export API_KEY="sk-1234567890"',
+    '4: EMPTY_VAR=',
+    '5: APP_URL=https://api.example.com?key=abc',
+  ].join('\n');
+
+  const redactedEnv = redactToolOutput(envSample, { filePath: '.env.production', toolName: 'read_file' });
+  assert.match(redactedEnv, /1: # Database credentials/);
+  assert.match(redactedEnv, /2: DB_PASSWORD=\*\*\*/);
+  assert.match(redactedEnv, /3: export API_KEY=\*\*\*/);
+  assert.match(redactedEnv, /4: EMPTY_VAR=/);
+  assert.match(redactedEnv, /5: APP_URL=\*\*\*/);
+  assert.doesNotMatch(redactedEnv, /my-super-secret-pass|sk-1234567890|api\.example\.com/);
+
+  const searchOutput = [
+    '.env:4: SECRET_TOKEN=topsecret999',
+    'src/app.ts:10: const SECRET_TOKEN = process.env.SECRET_TOKEN;',
+  ].join('\n');
+  const redactedSearch = redactToolOutput(searchOutput, { toolName: 'search_files' });
+  assert.match(redactedSearch, /\.env:4: SECRET_TOKEN=\*\*\*/);
+  assert.match(redactedSearch, /src\/app\.ts:10: const SECRET_TOKEN = process\.env\.SECRET_TOKEN;/);
+  assert.doesNotMatch(redactedSearch, /topsecret999/);
+
+  // 3. run_command output & ACP payload redaction
+  const cmdOut = redactToolOutput('JWT_SECRET=dont_leak_this', { command: 'cat .env', toolName: 'run_command' });
+  assert.equal(cmdOut, 'JWT_SECRET=***');
+
+  const payload = redactToolPayload({
+    locations: [{ path: '.env' }],
+    content: [{ type: 'text', text: 'STRIPE_KEY=sk_live_secret' }],
+    rawOutput: { stdout: 'STRIPE_KEY=sk_live_secret', stderr: '' },
+  });
+  assert.equal((payload.content as Array<{ text: string }>)[0].text, 'STRIPE_KEY=***');
+  assert.equal((payload.rawOutput as { stdout: string }).stdout, 'STRIPE_KEY=***');
+
+  // 4. Custom rules CRUD, validation, and toggle
+  assert.throws(() => createRedactionRule({ name: 'Bad regex', scope: 'custom', valuePattern: '[' }), /Invalid regex/);
+  const custom = createRedactionRule({
+    name: 'Stripe keys',
+    scope: 'custom',
+    pathPattern: '',
+    valuePattern: 'sk_live_[A-Za-z0-9]+',
+    replacement: '***',
+  });
+  assert.equal(redactToolOutput('key=sk_live_987654', { filePath: 'src/config.ts' }), 'key=***');
+
+  updateRedactionRule(custom.id, { enabled: false });
+  assert.equal(redactToolOutput('key=sk_live_987654', { filePath: 'src/config.ts' }), 'key=sk_live_987654');
+
+  assert.throws(() => deleteRedactionRule('builtin-env-file'), /Built-in/);
+  assert.equal(deleteRedactionRule(custom.id), true);
+});

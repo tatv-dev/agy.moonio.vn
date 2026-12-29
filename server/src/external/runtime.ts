@@ -8,6 +8,7 @@ import { consumeSessionHandoff } from '../antigravity/session-handoff.js';
 import { maybeAutoTitleSession } from '../antigravity/session-title.js';
 import { getDb, recordSessionUsage } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
+import { redactToolOutput } from '../security/toolcall-redaction.js';
 import { listExternalCatalogModels, resolveExternalModelSelection } from './store.js';
 import { buildRestAiPolicyPrompt, isRestScriptsWorkspace, wrapRestAiPrompt } from '../rest-client/ai-policy.js';
 
@@ -403,7 +404,7 @@ export class ExternalSessionRuntime extends EventEmitter {
 
       const attachmentText = item.attachments
         .filter((a) => a.kind === 'text')
-        .map((a) => `\n\n--- Attached file: ${a.name} ---\n${a.data}`)
+        .map((a) => `\n\n--- Attached file: ${a.name} ---\n${redactToolOutput(a.data, { filePath: a.name })}`)
         .join('');
       const lastBeforeAttachment = history[history.length - 1];
       if (attachmentText && lastBeforeAttachment?.role === 'user') {
@@ -589,13 +590,16 @@ export class ExternalSessionRuntime extends EventEmitter {
         output = lines.join('\n') || '(empty directory)';
         content.push({ type: 'text', text: output });
       } else if (name === 'read_file') {
-        const { fullPath } = resolveWorkspacePath(this.projectRoot, String(args.path ?? ''));
+        const { fullPath, relPath } = resolveWorkspacePath(this.projectRoot, String(args.path ?? ''));
         const stat = fs.statSync(fullPath);
         if (!stat.isFile() || stat.size > 512_000) throw new Error('File is missing or larger than 500 KB.');
         const allLines = fs.readFileSync(fullPath, 'utf8').split(/\r?\n/);
         const start = Math.max(1, Number(args.startLine) || 1);
         const end = Math.min(allLines.length, Number(args.endLine) || Math.min(allLines.length, start + 299));
-        output = allLines.slice(start - 1, end).map((l, idx) => `${start + idx}: ${l}`).join('\n');
+        output = redactToolOutput(
+          allLines.slice(start - 1, end).map((l, idx) => `${start + idx}: ${l}`).join('\n'),
+          { filePath: relPath, toolName: 'read_file' },
+        );
         content.push({ type: 'text', text: output });
       } else if (name === 'write_file') {
         const { fullPath, relPath } = resolveWorkspacePath(this.projectRoot, String(args.path ?? ''));
@@ -636,9 +640,10 @@ export class ExternalSessionRuntime extends EventEmitter {
                 if (text.includes('\0')) continue;
                 const lines = text.split(/\r?\n/);
                 for (let i = 0; i < lines.length; i++) {
-                  if (lines[i].toLowerCase().includes(query)) {
-                    const rel = path.relative(validRoot, p).replace(/\\/g, '/');
-                    matches.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 140)}`);
+                  const rel = path.relative(validRoot, p).replace(/\\/g, '/');
+                  const safeLine = redactToolOutput(lines[i], { filePath: rel, toolName: 'search_files' });
+                  if (safeLine.toLowerCase().includes(query)) {
+                    matches.push(`${rel}:${i + 1}: ${safeLine.trim().slice(0, 140)}`);
                     if (matches.length >= 60) return;
                   }
                 }
@@ -654,11 +659,21 @@ export class ExternalSessionRuntime extends EventEmitter {
         if (!cmd) throw new Error('command is required.');
         const { fullPath } = resolveWorkspacePath(this.projectRoot, typeof args.cwd === 'string' ? args.cwd : '.');
         const res = await runShellCommand(cmd, fullPath, signal);
-        const combined = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join('\n');
+        const rawCombined = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join('\n');
+        const combined = redactToolOutput(rawCombined, { command: cmd, toolName: 'run_command' });
         output = `Exit code: ${res.exitCode ?? 'null'}\n${combined}`.trim();
         if (combined) content.push({ type: 'text', text: combined.slice(0, 6000) });
         if (res.exitCode !== 0) {
-          this.upsertToolMessage(toolId, { ...basePayload, status: 'failed', content, rawOutput: res }, true);
+          this.upsertToolMessage(toolId, {
+            ...basePayload,
+            status: 'failed',
+            content,
+            rawOutput: {
+              ...res,
+              stdout: redactToolOutput(res.stdout, { command: cmd, toolName: 'run_command' }),
+              stderr: redactToolOutput(res.stderr, { command: cmd, toolName: 'run_command' }),
+            },
+          }, true);
           return output;
         }
       } else {

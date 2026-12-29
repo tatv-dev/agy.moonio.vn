@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { config } from '../config.js';
 import { getDb, recordSessionUsage } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
+import { redactToolOutput } from '../security/toolcall-redaction.js';
 import { CodexRpc, object, type RpcObject } from './rpc.js';
 import { getProcessIdentity } from '../system/cli-identity.js';
 import type { ExecutionMode, PromptAttachment, QueueItemView, QueuedPrompt } from '../antigravity/acp-bridge.js';
@@ -606,7 +607,7 @@ export class CodexSession extends EventEmitter {
         reports ? `\n\n${reports}` : '',
         ...attachments
           .filter((a) => a.kind === 'text')
-          .map((a) => `\n\n--- Attached file: ${a.name} ---\n${a.data}`),
+          .map((a) => `\n\n--- Attached file: ${a.name} ---\n${redactToolOutput(a.data, { filePath: a.name })}`),
         ...attachments
           .filter((a) => a.kind === 'audio' || a.kind === 'file')
           .map((a) => `\n\n[Attached ${a.kind}: ${a.name} (${a.mimeType})]`),

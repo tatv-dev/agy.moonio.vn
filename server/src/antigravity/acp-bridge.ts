@@ -8,6 +8,7 @@ import { createDelegationMcp } from '../orchestration/mcp.js';
 import { applyRunAsEnv, wrapCliCommand } from '../system/cli-identity.js';
 import { getDb, recordSessionUsage } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
+import { redactToolOutput, redactToolPayload } from '../security/toolcall-redaction.js';
 import { parseModels, type ModelState } from './acp-models.js';
 import { maybeAutoTitleSession, updateSessionTitle } from './session-title.js';
 import { clearSessionHandoff, consumeSessionHandoff, markSessionHandoff } from './session-handoff.js';
@@ -624,7 +625,7 @@ class AcpSessionRuntime extends EventEmitter {
         }
       } else if (kind === 'tool_call' || kind === 'tool_call_update') {
         const toolId = String(update.toolCallId ?? update.id ?? `tool-${Date.now()}-${this.activeTools.size}`);
-        const merged = this.mergeToolPayload(this.activeTools.get(toolId), update, toolId);
+        const merged = redactToolPayload(this.mergeToolPayload(this.activeTools.get(toolId), update, toolId));
         this.activeTools.set(toolId, merged);
         this.emitEvent(kind === 'tool_call' ? 'tool_call' : 'tool_call_update', merged);
         const existingMsgId = this.activeToolMsgIds.get(toolId);
@@ -831,7 +832,7 @@ class AcpSessionRuntime extends EventEmitter {
         } else if (att.kind === 'audio') {
           promptBlocks.push({ type: 'audio', mimeType: att.mimeType, data: att.data });
         } else if (att.kind === 'text') {
-          promptBlocks.push({ type: 'text', text: `\n\n--- Attached file: ${att.name} ---\n${att.data}` });
+          promptBlocks.push({ type: 'text', text: `\n\n--- Attached file: ${att.name} ---\n${redactToolOutput(att.data, { filePath: att.name })}` });
           hasText = true;
         } else {
           promptBlocks.push({

@@ -344,6 +344,19 @@ function runMigrations(db: Database.Database): void {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS toolcall_redaction_rules (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      scope TEXT NOT NULL CHECK (scope IN ('git_config', 'env_file', 'custom')),
+      path_pattern TEXT NOT NULL DEFAULT '',
+      value_pattern TEXT NOT NULL DEFAULT '',
+      replacement TEXT NOT NULL DEFAULT '***',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      is_builtin INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   // Keep the original account key and CODEX_HOME so existing threads still resume.
