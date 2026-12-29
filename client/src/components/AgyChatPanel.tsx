@@ -5,7 +5,9 @@ import {
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { api, buildWsUrl } from '../lib/api';
+import { remarkChatBreaks } from '../lib/remark-chat-breaks';
 import { type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
 import { FilePreviewModal } from './FilePreviewModal';
@@ -62,6 +64,8 @@ const TEXT_EXTENSIONS = new Set([
   'css', 'scss', 'less', 'html', 'htm', 'xml', 'svg', 'yaml', 'yml', 'toml', 'ini',
   'conf', 'env', 'sh', 'bash', 'zsh', 'ps1', 'sql', 'csv', 'tsv', 'log',
 ]);
+
+const CHAT_REMARK_PLUGINS = [remarkGfm, remarkChatBreaks];
 
 const suggestions = ['Explain this codebase', 'Review the current changes', 'Help me plan a feature'];
 
@@ -1784,8 +1788,14 @@ const Message = memo(function Message({
       <div className="chat-markdown">
         <Markdown
           skipHtml
+          remarkPlugins={CHAT_REMARK_PLUGINS}
           urlTransform={safeUrlTransform}
           components={{
+            table: ({ node: _node, ...props }) => (
+              <div className="chat-markdown-table" tabIndex={0} role="region" aria-label="Markdown table">
+                <table {...props} />
+              </div>
+            ),
             a: ({ href, children }) => {
               if (isLocalPreviewHref(href) && onPreviewFile) {
                 const title = typeof children === 'string' ? children : undefined;
