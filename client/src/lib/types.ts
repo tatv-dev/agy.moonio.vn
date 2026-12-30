@@ -101,7 +101,13 @@ export interface GitReposResult {
   error?: string;
 }
 
-export type ChatProvider = 'acp' | 'codex' | 'external' | 'local';
+export type ChatProvider = 'acp' | 'codex' | 'external' | 'local' | 'opencode';
+
+export interface OpenCodeCatalogModel {
+  id: string;
+  name: string;
+  modelId: string;
+}
 
 export interface LocalCatalogModel {
   id: string;

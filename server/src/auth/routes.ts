@@ -59,7 +59,7 @@ const ChangePasswordSchema = z.object({
 });
 
 const DefaultModelSchema = z.object({
-  provider: z.enum(['acp', 'codex', 'external', 'local']),
+  provider: z.enum(['acp', 'codex', 'external', 'local', 'opencode']),
   modelId: z.string().trim().min(1).max(256),
   reasoningId: z.string().trim().min(1).max(256).nullable().optional(),
   label: z.string().trim().min(1).max(160).optional(),

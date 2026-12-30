@@ -19,6 +19,8 @@ import { listLocalModels } from '../local/inference.js';
 import { localManager } from './local-runtime.js';
 import { isValidTerminalId, ptyManager } from './pty-manager.js';
 import { externalManager } from '../external/runtime.js';
+import { opencodeManager } from '../orchestration/opencode-runtime.js';
+import { listOpenCodeModels } from '../orchestration/opencode-worker.js';
 import { listExternalCatalogModels } from '../external/store.js';
 import { compactSession, computeContextUsage } from './session-compaction.js';
 import { askSideQuestion } from './session-btw.js';
@@ -32,20 +34,22 @@ const SwitchProviderSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.enum(['acp', 'codex']), codexProfileId: z.string().min(1).max(64).optional() }),
   z.object({ mode: z.literal('local'), modelId: LocalModelId }),
   z.object({ mode: z.literal('external'), modelId: ExternalModelId }),
+  z.object({ mode: z.literal('opencode'), modelId: ExternalModelId }),
 ]);
 
 const CreateSessionSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
-  mode: z.enum(['acp', 'headless', 'codex', 'local', 'external']).default('acp'),
+  mode: z.enum(['acp', 'headless', 'codex', 'local', 'external', 'opencode']).default('acp'),
   modelId: LocalModelId.optional(),
   codexProfileId: z.string().min(1).max(64).optional(),
-}).refine(session => (session.mode !== 'local' && session.mode !== 'external') || session.modelId !== undefined);
+}).refine(session => (session.mode !== 'local' && session.mode !== 'external' && session.mode !== 'opencode') || session.modelId !== undefined);
 
 const LOCAL_UNAVAILABLE = 'The local inference service is unavailable.';
 
 function getLiveStatus(sessionId: string, mode: string) {
   if (mode === 'local') return localManager.getLiveStatus(sessionId);
   if (mode === 'external') return externalManager.getLiveStatus(sessionId);
+  if (mode === 'opencode') return opencodeManager.getLiveStatus(sessionId);
   if (mode === 'codex') return getCodexLiveStatus(sessionId);
   return acpManager.getLiveStatus(sessionId);
 }
@@ -220,6 +224,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     const title = parsed.data.title || `Session ${new Date(now).toISOString().slice(11, 16)}`;
     const localModelId = parsed.data.mode === 'local' ? parsed.data.modelId! : null;
     const externalModelId = parsed.data.mode === 'external' ? parsed.data.modelId! : null;
+    const opencodeModelId = parsed.data.mode === 'opencode' ? parsed.data.modelId! : null;
     if (localModelId) {
       const models = await listLocalModels().catch(() => null);
       if (!models) return reply.code(503).send({ error: LOCAL_UNAVAILABLE });
@@ -233,6 +238,12 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).send({ error: 'Choose an enabled external model.' });
       }
     }
+    if (opencodeModelId) {
+      const ocModels = await listOpenCodeModels().catch(() => []);
+      if (!ocModels.some(model => model.modelId === opencodeModelId)) {
+        return reply.code(400).send({ error: 'Choose a listed OpenCode CLI model.' });
+      }
+    }
 
     let profileId: string | undefined;
     let accountKey: string | null = null;
@@ -244,8 +255,8 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       if (!accountKey) return reply.code(409).send({ error: 'Connect ChatGPT in Settings before starting a Codex conversation.' });
     }
     db.transaction(() => {
-      db.prepare('INSERT INTO agent_sessions (id, project_id, user_id, title, mode, status, acp_session_id, local_model_id, external_model_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)')
-        .run(sessionId, id, req.authUser!.id, title, parsed.data.mode, 'idle', localModelId, externalModelId, now, now);
+      db.prepare('INSERT INTO agent_sessions (id, project_id, user_id, title, mode, status, acp_session_id, local_model_id, external_model_id, model_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)')
+        .run(sessionId, id, req.authUser!.id, title, parsed.data.mode, 'idle', localModelId, externalModelId, opencodeModelId, now, now);
       if (accountKey) db.prepare('INSERT INTO codex_sessions (session_id, account_key, profile_id) VALUES (?, ?, ?)').run(sessionId, accountKey, profileId);
     })();
 
@@ -304,6 +315,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     }
     const localModelId = targetMode === 'local' ? parsed.data.modelId : null;
     const externalModelId = targetMode === 'external' ? parsed.data.modelId : null;
+    const opencodeModelId = targetMode === 'opencode' ? parsed.data.modelId : null;
     let profileId: string | undefined;
     let accountKey: string | null = null;
     let localModels: Awaited<ReturnType<typeof listLocalModels>> | null = null;
@@ -349,8 +361,8 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
 
       const now = Date.now();
       db.transaction(() => {
-        db.prepare('UPDATE agent_sessions SET mode = ?, status = ?, acp_session_id = NULL, local_model_id = ?, external_model_id = ?, updated_at = ? WHERE id = ?')
-          .run(targetMode, 'idle', localModelId, externalModelId, now, sessionId);
+        db.prepare('UPDATE agent_sessions SET mode = ?, status = ?, acp_session_id = NULL, local_model_id = ?, external_model_id = ?, model_id = ?, updated_at = ? WHERE id = ?')
+          .run(targetMode, 'idle', localModelId, externalModelId, opencodeModelId, now, sessionId);
         if (targetMode === 'codex' && accountKey) {
           db.prepare('INSERT OR REPLACE INTO codex_sessions (session_id, account_key, profile_id, thread_id, model_id) VALUES (?, ?, ?, NULL, NULL)')
             .run(sessionId, accountKey, profileId);
@@ -370,6 +382,10 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
           .run(externalModelId, Date.now(), sessionId);
       }
       void externalManager.getOrCreate(sessionId, req.authUser!.id)?.setModel(externalModelId);
+    } else if (opencodeModelId) {
+      db.prepare('UPDATE agent_sessions SET model_id = ?, updated_at = ? WHERE id = ?')
+        .run(opencodeModelId, Date.now(), sessionId);
+      void opencodeManager.getOrCreate(sessionId, req.authUser!.id)?.setModel(opencodeModelId);
     } else if (localModelId && localModels) {
       if (current.local_model_id !== localModelId) {
         db.prepare('UPDATE agent_sessions SET local_model_id = ?, updated_at = ? WHERE id = ?')
@@ -471,6 +487,7 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     localManager.stopSession(sessionId);
     acpManager.stopSession(sessionId);
     externalManager.stopSession(sessionId);
+    opencodeManager.stopSession(sessionId);
     deleteCodexSession(sessionId);
     db.prepare('DELETE FROM agent_sessions WHERE id = ?').run(sessionId);
     return { ok: true };

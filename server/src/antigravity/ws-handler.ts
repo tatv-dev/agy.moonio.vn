@@ -19,6 +19,7 @@ import { getDb } from '../db/index.js';
 import { resolveSkillAttachments } from '../skills/routes.js';
 import { localManager } from './local-runtime.js';
 import { externalManager } from '../external/runtime.js';
+import { opencodeManager } from '../orchestration/opencode-runtime.js';
 import { getSshServerWithSecrets } from '../ssh/store.js';
 import { openSshConnection, sftpManager } from '../ssh/connection.js';
 import { isRestScriptsWorkspace } from '../rest-client/ai-policy.js';
@@ -123,6 +124,7 @@ export function attachWebSocketServer(app: FastifyInstance): () => void {
     localManager.stopAll();
     acpManager.stopAll();
     externalManager.stopAll();
+    opencodeManager.stopAll();
     acpWss.close();
     ptyWss.close();
     sshWss.close();
@@ -172,7 +174,9 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
     ? findCodexSession(sessionId, user.id)
     : projectRow.mode === 'external'
       ? externalManager.getOrCreate(sessionId, user.id)
-      : acpManager.getOrCreate(sessionId, user.id);
+      : projectRow.mode === 'opencode'
+        ? opencodeManager.getOrCreate(sessionId, user.id)
+        : acpManager.getOrCreate(sessionId, user.id);
   if (!runtime) {
     ws.send(JSON.stringify({ type: 'error', payload: { message: 'Agent session not found' } }));
     ws.close();

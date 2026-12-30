@@ -20,7 +20,7 @@ type WorkerEffort = { id: string; name: string; description?: string };
 type WorkerModel = {
   id: string;
   name: string;
-  provider: ChatProvider | 'opencode';
+  provider: ChatProvider;
   description?: string;
   efforts?: WorkerEffort[];
   defaultEffort?: string | null;

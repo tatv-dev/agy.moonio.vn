@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Bot, Check, ChevronDown, ChevronRight, Cpu, Gauge, Globe, Network, RefreshCw, Search, Sparkles, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, ChevronRight, Cpu, Gauge, Globe, Network, RefreshCw, Search, Sparkles, Terminal, X } from 'lucide-react';
 import { AgyQuota, CodexUsage, type AgyQuotaUsage } from './AgyQuota';
-import type { ChatProvider as Provider, ExternalCatalogModel, LocalCatalogModel } from '../lib/types';
+import type { ChatProvider as Provider, ExternalCatalogModel, LocalCatalogModel, OpenCodeCatalogModel } from '../lib/types';
 
 export type ChoiceOption = { id: string; name: string; description?: string };
 export type SelectionGroup = { options: ChoiceOption[]; currentId: string | null };
@@ -61,6 +61,8 @@ interface UnifiedModelMenuProps {
   codexModels: CodexCatalogModel[];
   externalModels?: ExternalCatalogModel[];
   activeExternalModelId?: string | null;
+  opencodeModels?: OpenCodeCatalogModel[];
+  activeOpenCodeModelId?: string | null;
   localModels: LocalCatalogModel[];
   activeLocalModelId: string | null;
   localCatalogStatus: string;
@@ -255,6 +257,7 @@ export function buildAgyModelRows(agyModels: AgyModelsState | undefined, selecte
 function ModelIcon({ provider, name }: { provider: Provider; name: string }) {
   if (provider === 'codex') return <Bot size={15} className="composer-provider-icon codex" aria-hidden="true" />;
   if (provider === 'external') return <Globe size={15} className="composer-provider-icon" aria-hidden="true" />;
+  if (provider === 'opencode') return <Terminal size={15} className="composer-provider-icon" aria-hidden="true" />;
   if (provider === 'acp' && /gemini|orchestrator/i.test(name)) return <Sparkles size={15} className="composer-provider-icon gemini" aria-hidden="true" />;
   return <Cpu size={15} className="composer-provider-icon" aria-hidden="true" />;
 }
@@ -262,6 +265,7 @@ function ModelIcon({ provider, name }: { provider: Provider; name: string }) {
 export function UnifiedModelMenu({
   cloudOnly = false, orchestration, selectedProvider, agyModels, codexModels, activeCodexModelId, activeCodexReasoningId,
   externalModels = [], activeExternalModelId = null,
+  opencodeModels = [], activeOpenCodeModelId = null,
   localModels, activeLocalModelId, localCatalogStatus,
   codexProfiles, codexProfile, onCodexProfileChange, loading, canViewQuota: canViewAgyQuota, quotaRevision, quotaUsage, onQuotaUsage, projectId, sessionId,
   onSelectModel, onRefresh, onOpenAccounts, onClose,
@@ -325,7 +329,16 @@ export function UnifiedModelMenu({
     selected: selectedProvider === 'external' && model.id === activeExternalModelId,
   }));
 
-  const allRows = [...agyRows, ...codexRows, ...externalRows, ...localModels.map((model): GroupedModelRow => ({
+  const opencodeRows: GroupedModelRow[] = opencodeModels.map((model) => ({
+    key: `opencode-${model.id}`,
+    provider: 'opencode',
+    name: model.name,
+    defaultModelId: model.modelId,
+    activeSubLabel: model.modelId.includes('/') ? model.modelId.split('/')[0] : 'CLI',
+    selected: selectedProvider === 'opencode' && model.modelId === activeOpenCodeModelId,
+  }));
+
+  const allRows = [...agyRows, ...codexRows, ...externalRows, ...opencodeRows, ...localModels.map((model): GroupedModelRow => ({
     key: `local-${model.id}`,
     provider: 'local',
     name: model.name,
@@ -491,6 +504,23 @@ export function UnifiedModelMenu({
                 <div className="composer-model-row" key={row.key}>
                   <button type="button" className="composer-option composer-model-main" aria-pressed={row.selected} title={row.name} onClick={() => select('external', row.defaultModelId)}>
                     <ModelIcon provider="external" name={row.name} />
+                    <span className="composer-model-text">
+                      <strong>{row.name}</strong>
+                      {row.activeSubLabel && <small className="composer-model-sub">{row.activeSubLabel}</small>}
+                    </span>
+                    {row.selected && <Check size={15} aria-hidden="true" />}
+                  </button>
+                </div>
+              ))}
+            </section>
+          )}
+          {!cloudOnly && (!term || filtered.some(row => row.provider === 'opencode')) && opencodeRows.length > 0 && (
+            <section aria-label="OpenCode CLI">
+              <h3 className="composer-popover-heading font-semibold">OpenCode CLI</h3>
+              {filtered.filter(row => row.provider === 'opencode').map(row => (
+                <div className="composer-model-row" key={row.key}>
+                  <button type="button" className="composer-option composer-model-main" aria-pressed={row.selected} title={row.defaultModelId} onClick={() => select('opencode', row.defaultModelId)}>
+                    <ModelIcon provider="opencode" name={row.name} />
                     <span className="composer-model-text">
                       <strong>{row.name}</strong>
                       {row.activeSubLabel && <small className="composer-model-sub">{row.activeSubLabel}</small>}

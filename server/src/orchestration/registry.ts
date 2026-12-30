@@ -28,7 +28,7 @@ export function createDelegation(user: AuthUser, sessionId: string, projectId: s
   input: unknown, publish: ConstructorParameters<typeof DelegationTurn>[1]['publish']) {
   const config = orchestrationSchema.parse(input);
   const cwd = assertPathInAllowedRoots(root);
-  if (isRestScriptsWorkspace(cwd) || !['acp', 'codex', 'external'].includes(mode)) throw new Error('Unsupported workspace.');
+  if (isRestScriptsWorkspace(cwd) || !['acp', 'codex', 'external', 'opencode'].includes(mode)) throw new Error('Unsupported workspace.');
   const checkAccess = () => {
     // A queue may outlive the login, project grant or selected provider.
     const row = getDb().prepare(`SELECT p.root_path FROM agent_sessions a JOIN projects p ON p.id=a.project_id

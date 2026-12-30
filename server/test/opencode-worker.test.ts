@@ -61,27 +61,27 @@ test('opencode_sessions persists native sessionID mapping and accumulates token/
     const db = getDb();
     const now = Date.now();
     db.prepare(
-      "INSERT INTO users (id, username, password_hash, role, is_active, created_at, updated_at) VALUES ('u1', 'admin', 'x', 'admin', 1, ?, ?)",
+      "INSERT OR REPLACE INTO users (id, username, password_hash, role, is_active, created_at, updated_at) VALUES ('u_oc1', 'opencode_test_user', 'x', 'admin', 1, ?, ?)",
     ).run(now, now);
     db.prepare(
-      "INSERT INTO projects (id, name, root_path, created_at) VALUES ('p1', 'demo', ?, ?)",
+      "INSERT OR REPLACE INTO projects (id, name, root_path, created_at) VALUES ('p_oc1', 'demo', ?, ?)",
     ).run(tmpDir, now);
     db.prepare(
-      "INSERT INTO agent_sessions (id, project_id, user_id, title, mode, status, created_at, updated_at) VALUES ('s1', 'p1', 'u1', 'chat', 'acp', 'idle', ?, ?)",
+      "INSERT OR REPLACE INTO agent_sessions (id, project_id, user_id, title, mode, status, created_at, updated_at) VALUES ('s_oc1', 'p_oc1', 'u_oc1', 'chat', 'opencode', 'idle', ?, ?)",
     ).run(now, now);
 
-    assert.equal(getMappedOpenCodeSession('s1', 'opencode/deepseek-v4.1-flash-free'), null);
-    saveMappedOpenCodeSession('s1', 'opencode/deepseek-v4.1-flash-free', 'ses_first', {
+    assert.equal(getMappedOpenCodeSession('s_oc1', 'opencode/deepseek-v4.1-flash-free'), null);
+    saveMappedOpenCodeSession('s_oc1', 'opencode/deepseek-v4.1-flash-free', 'ses_first', {
       input: 1000, output: 50, reasoning: 10, cacheRead: 400, cacheWrite: 0,
     });
-    assert.equal(getMappedOpenCodeSession('s1', 'opencode/deepseek-v4.1-flash-free'), 'ses_first');
+    assert.equal(getMappedOpenCodeSession('s_oc1', 'opencode/deepseek-v4.1-flash-free'), 'ses_first');
 
-    saveMappedOpenCodeSession('s1', 'opencode/deepseek-v4.1-flash-free', 'ses_first', {
+    saveMappedOpenCodeSession('s_oc1', 'opencode/deepseek-v4.1-flash-free', 'ses_first', {
       input: 500, output: 20, reasoning: 0, cacheRead: 450, cacheWrite: 0,
     });
     const row = db
       .prepare('SELECT opencode_session_id, input_tokens, output_tokens, cache_read_tokens FROM opencode_sessions WHERE agent_session_id = ?')
-      .get('s1') as { opencode_session_id: string; input_tokens: number; output_tokens: number; cache_read_tokens: number };
+      .get('s_oc1') as { opencode_session_id: string; input_tokens: number; output_tokens: number; cache_read_tokens: number };
     assert.equal(row.opencode_session_id, 'ses_first');
     assert.equal(row.input_tokens, 1500);
     assert.equal(row.output_tokens, 70);

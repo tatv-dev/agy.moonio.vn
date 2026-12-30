@@ -31,7 +31,7 @@ import {
   type SlashCommandDef,
 } from './ChatSlashFeatures';
 import type { RequestConfirm } from './WorkspaceConfirm';
-import type { AgentMessage, AgentSession, ChatProvider as Provider, DefaultModelPref, ExternalCatalogModel, LocalCatalogModel, PermissionRequest, Project, SearchLocation } from '../lib/types';
+import type { AgentMessage, AgentSession, ChatProvider as Provider, DefaultModelPref, ExternalCatalogModel, LocalCatalogModel, OpenCodeCatalogModel, PermissionRequest, Project, SearchLocation } from '../lib/types';
 
 const CHAT_PAGE_SIZE = 40;
 type MessagePage = { messages: AgentMessage[]; olderCursor: string | null; contextUsage?: ContextUsageInfo };
@@ -47,7 +47,15 @@ function chatProvider(mode: AgentSession['mode']): Provider {
 }
 
 function providerLabel(provider: Provider) {
-  return provider === 'local' ? 'Local' : provider === 'codex' ? 'Codex' : provider === 'external' ? 'External' : 'Antigravity';
+  return provider === 'local'
+    ? 'Local'
+    : provider === 'codex'
+      ? 'Codex'
+      : provider === 'external'
+        ? 'External'
+        : provider === 'opencode'
+          ? 'OpenCode'
+          : 'Antigravity';
 }
 const composerChevronSpacing = { marginInlineStart: 1, marginInlineEnd: 4 };
 
@@ -241,14 +249,17 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   const [localCatalogError, setLocalCatalogError] = useState('');
   const localCatalogRequest = useRef<AbortController | null>(null);
   const [externalCatalog, setExternalCatalog] = useState<ExternalCatalogModel[]>([]);
+  const [opencodeCatalog, setOpencodeCatalog] = useState<OpenCodeCatalogModel[]>([]);
   const preferredProvider: Provider =
     defaultModel?.provider === 'codex' && codexProfiles?.some(profile => profile.connected)
       ? 'codex'
       : defaultModel?.provider === 'external' && externalCatalog.some(model => model.id === defaultModel.modelId)
         ? 'external'
-        : defaultModel?.provider === 'local' && localCatalog.some(model => model.id === defaultModel.modelId)
-          ? 'local'
-          : 'acp';
+        : defaultModel?.provider === 'opencode' && opencodeCatalog.some(model => model.modelId === defaultModel.modelId)
+          ? 'opencode'
+          : defaultModel?.provider === 'local' && localCatalog.some(model => model.id === defaultModel.modelId)
+            ? 'local'
+            : 'acp';
   const [mode, setMode] = useState<Provider>(preferredProvider);
   useEffect(() => {
     if (!session) setMode(preferredProvider);
@@ -294,8 +305,10 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   const selectedProvider = chatProvider(session?.mode ?? mode);
   const isLocal = selectedProvider === 'local';
   const isExternal = selectedProvider === 'external';
+  const isOpenCode = selectedProvider === 'opencode';
   const localModelId = isLocal ? (session ? session.local_model_id ?? null : defaultModel?.provider === 'local' ? defaultModel.modelId : null) : null;
   const externalModelId = isExternal ? (session ? (session.external_model_id ?? models?.currentId ?? null) : defaultModel?.provider === 'external' ? defaultModel.modelId : null) : null;
+  const opencodeModelId = isOpenCode ? (session ? (session.model_id ?? models?.currentId ?? null) : defaultModel?.provider === 'opencode' ? defaultModel.modelId : null) : null;
   const scope = JSON.stringify([project.id, session?.id, selectedProvider, localModelId]);
   const isViewingOtherUser = Boolean(session?.user_id && currentUserId && session.user_id !== currentUserId);
   const canDelegate = allowOrchestration && Boolean(currentUserId) && !isViewingOtherUser && !isLocal && session?.mode !== 'headless'
@@ -547,12 +560,22 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     }
   }, []);
 
+  const fetchOpenCodeCatalog = useCallback(async (refresh = false) => {
+    try {
+      const data = await api<{ models: OpenCodeCatalogModel[] }>(`/api/opencode/models${refresh ? '?refresh=1' : ''}`, { cache: 'no-store' });
+      setOpencodeCatalog(data.models);
+    } catch {
+      setOpencodeCatalog([]);
+    }
+  }, []);
+
   useEffect(() => {
     void fetchExternalCatalog();
+    void fetchOpenCodeCatalog();
     const onChanged = () => void fetchExternalCatalog();
     window.addEventListener('external-providers-changed', onChanged);
     return () => window.removeEventListener('external-providers-changed', onChanged);
-  }, [fetchExternalCatalog]);
+  }, [fetchExternalCatalog, fetchOpenCodeCatalog]);
 
   useEffect(() => {
     if (!keepBottom.current || !scroll.current) return;
@@ -939,11 +962,11 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   }
 
   async function create(text?: string, files: ClientAttachment[] = [], targetProvider: Provider = mode, modelId?: string) {
-    if (busy || (targetProvider === 'codex' && !codexConnected) || ((targetProvider === 'local' || targetProvider === 'external') && !modelId)) return;
+    if (busy || (targetProvider === 'codex' && !codexConnected) || ((targetProvider === 'local' || targetProvider === 'external' || targetProvider === 'opencode') && !modelId)) return;
     setBusy(true); setError('');
     const consentRevision = consent.current.revision;
     try {
-      if (!pendingSelection.current && defaultModel && defaultModel.provider === targetProvider && targetProvider !== 'local' && targetProvider !== 'external') {
+      if (!pendingSelection.current && defaultModel && defaultModel.provider === targetProvider && targetProvider !== 'local' && targetProvider !== 'external' && targetProvider !== 'opencode') {
         pendingSelection.current = {
           provider: targetProvider,
           modelId: defaultModel.modelId,
@@ -953,7 +976,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
       const titleSource = text || (files.length ? `Attached ${files.map(f => f.name).join(', ')}` : undefined);
       const data = await api<{ session: AgentSession }>(`/api/projects/${project.id}/sessions`, {
         method: 'POST',
-        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'codex' ? { codexProfileId: codexProfile?.id } : {}), ...((targetProvider === 'local' || targetProvider === 'external') ? { modelId } : {}), ...(titleSource ? { title: titleSource.replace(/\s+/g, ' ').slice(0, 70) } : {}) }),
+        body: JSON.stringify({ mode: targetProvider, ...(targetProvider === 'codex' ? { codexProfileId: codexProfile?.id } : {}), ...((targetProvider === 'local' || targetProvider === 'external' || targetProvider === 'opencode') ? { modelId } : {}), ...(titleSource ? { title: titleSource.replace(/\s+/g, ' ').slice(0, 70) } : {}) }),
       });
       if (text || files.length) queued.current = { id: data.session.id, text: text ?? '', attachments: files, consentRevision };
       setMode(targetProvider);
@@ -1187,7 +1210,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
         ? (localModelId ?? undefined)
         : selectedProvider === 'external'
           ? (externalModelId ?? undefined)
-          : undefined;
+          : selectedProvider === 'opencode'
+            ? (opencodeModelId ?? undefined)
+            : undefined;
       void create(text, files, selectedProvider, initialModelId);
       return;
     }
@@ -1442,6 +1467,14 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
       else void create(undefined, [], 'external', modelId);
       return;
     }
+    if (targetProvider === 'opencode') {
+      if (!opencodeCatalog.some(model => model.modelId === modelId)) { setModelError('This OpenCode model is unavailable.'); return; }
+      if (selectedProvider === 'opencode' && modelId === opencodeModelId) return;
+      if (running || sending.current) { setModelError('Wait for the current turn to finish before switching OpenCode models.'); return; }
+      if (session) void switchSessionProvider('opencode', modelId);
+      else void create(undefined, [], 'opencode', modelId);
+      return;
+    }
     if (running || sending.current) {
       if (targetProvider !== selectedProvider && !isLocal) {
         setModelError('Wait for the current turn to finish before switching providers.');
@@ -1484,6 +1517,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     void fetchCodexCatalog();
     void fetchLocalCatalog();
     void fetchExternalCatalog();
+    void fetchOpenCodeCatalog(true);
     if (session && selectedProvider !== 'codex' && link === 'ready') send({ type: 'prepare' });
     // Retain the explicit ACP refresh for the cold catalog without opening ACP on menu hover/open.
     else if (!session && selectedProvider === 'acp' && !agyCatalog?.options.length && !localCatalog.length && !restoringSession.current) void create(undefined, [], 'acp');
@@ -1526,6 +1560,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     ? (localCatalog.find(model => model.id === localModelId)?.name ?? localModelId ?? 'Local')
     : isExternal
     ? (externalCatalog.find(model => model.id === externalModelId)?.name ?? externalModelId ?? 'External')
+    : isOpenCode
+    ? (opencodeCatalog.find(model => model.modelId === opencodeModelId)?.name ?? opencodeModelId ?? 'OpenCode')
     : draftDefaultMatches && defaultModel.label
     ? defaultModel.label
     : isCodex
@@ -2110,6 +2146,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
                     codexModels={codexCatalog}
                     externalModels={externalCatalog}
                     activeExternalModelId={externalModelId}
+                    opencodeModels={opencodeCatalog}
+                    activeOpenCodeModelId={opencodeModelId}
                     localModels={localCatalog}
                     activeLocalModelId={localModelId}
                     localCatalogStatus={localCatalogStatus}

@@ -12,6 +12,7 @@ import {
   testProviderConnection,
   updateExternalProvider,
 } from './store.js';
+import { listOpenCodeModels } from '../orchestration/opencode-worker.js';
 
 const ApiFormatSchema = z.enum(['openai-compatible', 'anthropic-messages']);
 
@@ -54,6 +55,19 @@ export async function registerExternalProviderRoutes(app: FastifyInstance): Prom
   app.get('/api/external/models', { preHandler: requireAuth }, async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');
     return { models: listExternalCatalogModels() };
+  });
+
+  app.get('/api/opencode/models', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const refresh = (req.query as { refresh?: string } | undefined)?.refresh === '1';
+    const models = await listOpenCodeModels(refresh).catch(() => []);
+    return {
+      models: models.map((m) => ({
+        id: m.modelId,
+        name: m.name,
+        modelId: m.modelId,
+      })),
+    };
   });
 
   app.get('/api/external/providers', { preHandler: requireAdmin }, async (_req, reply) => {
