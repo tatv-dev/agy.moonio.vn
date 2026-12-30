@@ -60,52 +60,29 @@
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
-.tcr-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 2px;
+.tcr-card-top .users-active-switch {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 2px;
   border: 0;
   background: transparent;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
+  border-radius: 999px;
   flex: none;
 }
 
-.tcr-switch:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.tcr-card-top .users-active-switch:hover:not(:disabled) {
+  background: transparent;
 }
 
-.tcr-switch[aria-checked="true"] .tcr-switch-label {
-  color: var(--text);
+.tcr-card-top .users-active-switch:hover:not(:disabled) .users-active-switch-track {
+  border-color: var(--text);
 }
 
-.tcr-switch-track {
-  display: inline-flex;
-  align-items: center;
-  width: 32px;
-  height: 18px;
-  padding: 2px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  transition: background-color 140ms ease, border-color 140ms ease;
-}
-
-.tcr-switch[aria-checked="true"] .tcr-switch-track {
-  justify-content: flex-end;
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-.tcr-switch-knob {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #ffffff;
+@media (max-width: 540px) {
+  .tcr-card-top .users-active-switch {
+    height: 32px;
+    min-height: 32px;
+  }
 }
 
 .tcr-card-examples {

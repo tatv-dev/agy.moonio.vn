@@ -136,17 +136,15 @@ export function ToolcallRulesSettings() {
                 </div>
                 <button
                   type="button"
+                  className="ui-button users-active-switch"
                   role="switch"
                   aria-checked={rule.enabled}
                   aria-label={`${rule.name}: ${rule.enabled ? 'Enabled' : 'Disabled'}`}
+                  title={rule.enabled ? 'Disable rule' : 'Enable rule'}
                   disabled={busyId === rule.id}
-                  className="tcr-switch"
                   onClick={() => void handleToggle(rule)}
                 >
-                  <span className="tcr-switch-label">{rule.enabled ? 'Enabled' : 'Disabled'}</span>
-                  <span className="tcr-switch-track" aria-hidden="true">
-                    <span className="tcr-switch-knob" />
-                  </span>
+                  <span className="users-active-switch-track" aria-hidden="true" />
                 </button>
               </div>
               {renderRuleSummary(rule)}
