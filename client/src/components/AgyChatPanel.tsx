@@ -338,6 +338,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
         void api('/api/auth/preferences', {
           method: 'PUT',
           body: JSON.stringify({ orchestrationPref: { enabled: true, config: settings } }),
+        }).then(() => {
+          window.dispatchEvent(new Event('orchestration-pref-changed'));
         }).catch(() => {});
       }
     } else if (persist) {
@@ -346,6 +348,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
       void api('/api/auth/preferences', {
         method: 'PUT',
         body: JSON.stringify({ orchestrationPref: { enabled: false, config: savedOrchRef.current ?? null } }),
+      }).then(() => {
+        window.dispatchEvent(new Event('orchestration-pref-changed'));
       }).catch(() => {});
     }
     setConfigOpen(false);
@@ -1004,37 +1008,44 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
 
   useEffect(() => {
     let active = true;
-    api<{
-      autoCompact?: AutoCompactConfig;
-      orchestrationPref?: { enabled: boolean; config: Orchestration | null } | null;
-    }>('/api/auth/preferences', { cache: 'no-store' })
-      .then((res) => {
-        if (!active) return;
-        if (res.autoCompact) {
-          setAutoCompact({
-            enabled: Boolean(res.autoCompact.enabled),
-            threshold: clampAutoCompactThreshold(res.autoCompact.threshold),
-          });
-        }
-        if (res.orchestrationPref) {
-          const cfg = res.orchestrationPref.config ?? undefined;
-          const enabled = Boolean(res.orchestrationPref.enabled && cfg);
-          setSavedOrchestration(cfg);
-          savedOrchRef.current = cfg;
-          setOrchEnabled(enabled);
-          orchEnabledRef.current = enabled;
-          if (canDelegateRef.current) {
-            const nextActive = enabled ? cfg : undefined;
-            consent.current = { revision: consent.current.revision + 1, settings: nextActive };
-            setOrchestration(nextActive);
+    const loadPrefs = () => {
+      api<{
+        autoCompact?: AutoCompactConfig;
+        orchestrationPref?: { enabled: boolean; config: Orchestration | null } | null;
+      }>('/api/auth/preferences', { cache: 'no-store' })
+        .then((res) => {
+          if (!active) return;
+          if (res.autoCompact) {
+            setAutoCompact({
+              enabled: Boolean(res.autoCompact.enabled),
+              threshold: clampAutoCompactThreshold(res.autoCompact.threshold),
+            });
           }
-        }
-        autoCompactLoadedRef.current = true;
-      })
-      .catch(() => {
-        autoCompactLoadedRef.current = true;
-      });
-    return () => { active = false; };
+          if (res.orchestrationPref) {
+            const cfg = res.orchestrationPref.config ?? undefined;
+            const enabled = Boolean(res.orchestrationPref.enabled && cfg);
+            setSavedOrchestration(cfg);
+            savedOrchRef.current = cfg;
+            setOrchEnabled(enabled);
+            orchEnabledRef.current = enabled;
+            if (canDelegateRef.current) {
+              const nextActive = enabled ? cfg : undefined;
+              consent.current = { revision: consent.current.revision + 1, settings: nextActive };
+              setOrchestration(nextActive);
+            }
+          }
+          autoCompactLoadedRef.current = true;
+        })
+        .catch(() => {
+          autoCompactLoadedRef.current = true;
+        });
+    };
+    loadPrefs();
+    window.addEventListener('orchestration-pref-changed', loadPrefs);
+    return () => {
+      active = false;
+      window.removeEventListener('orchestration-pref-changed', loadPrefs);
+    };
   }, [currentUserId]);
 
   function handleAutoCompactChange(next: AutoCompactConfig) {

@@ -10,7 +10,8 @@ import { ServerSettings } from './ServerSettings';
 import { ToolcallRulesSettings } from './ToolcallRulesSettings';
 import { UsersSettings } from './UsersSettings';
 import { UnifiedModelMenu, type AgyModelsState, type CodexCatalogModel } from './UnifiedModelMenu';
-import type { AllowedRoot, AuthUser, ChatProvider, DefaultModelPref, ExternalCatalogModel, LocalCatalogModel, Project } from '../lib/types';
+import { OrchestrationDialog, type Orchestration } from './ChatOrchestration';
+import type { AllowedRoot, AuthUser, ChatProvider, DefaultModelPref, ExternalCatalogModel, LocalCatalogModel, OpenCodeCatalogModel, Project } from '../lib/types';
 
 const sections = [
   { id: 'users', label: 'Users', icon: Users, admin: false },
@@ -493,7 +494,11 @@ function DefaultModelCard({
   const [agyModels, setAgyModels] = useState<AgyModelsState | undefined>(agyCatalog);
   const [codexModels, setCodexModels] = useState<CodexCatalogModel[]>([]);
   const [externalModels, setExternalModels] = useState<ExternalCatalogModel[]>([]);
+  const [opencodeModels, setOpencodeModels] = useState<OpenCodeCatalogModel[]>([]);
   const [localModels, setLocalModels] = useState<LocalCatalogModel[]>([]);
+  const [orchConfig, setOrchConfig] = useState<Orchestration | undefined>(undefined);
+  const [orchEnabled, setOrchEnabled] = useState(false);
+  const [orchDialogOpen, setOrchDialogOpen] = useState(false);
   const [localCatalogStatus, setLocalCatalogStatus] = useState('');
   const [provider, setProvider] = useState<ChatProvider>(() => defaultModel?.provider ?? 'acp');
   const [modelId, setModelId] = useState(() => defaultModel?.modelId ?? '');
@@ -512,11 +517,48 @@ function DefaultModelCard({
   }, []);
 
   useEffect(() => {
+    let active = true;
+    const loadOrchPref = () => {
+      api<{ orchestrationPref?: { enabled: boolean; config: Orchestration | null } | null }>('/api/auth/preferences', { cache: 'no-store' })
+        .then(res => {
+          if (!active || !res.orchestrationPref) return;
+          const cfg = res.orchestrationPref.config ?? undefined;
+          setOrchConfig(cfg);
+          setOrchEnabled(Boolean(res.orchestrationPref.enabled && cfg));
+        })
+        .catch(() => {});
+    };
+    loadOrchPref();
+    window.addEventListener('orchestration-pref-changed', loadOrchPref);
+    return () => {
+      active = false;
+      window.removeEventListener('orchestration-pref-changed', loadOrchPref);
+    };
+  }, []);
+
+  async function saveOrchPref(nextEnabled: boolean, nextConfig?: Orchestration) {
+    const cfg = nextConfig ?? orchConfig ?? null;
+    setOrchEnabled(Boolean(nextEnabled && cfg));
+    if (nextConfig) setOrchConfig(nextConfig);
+    setOrchDialogOpen(false);
+    try {
+      await api('/api/auth/preferences', {
+        method: 'PUT',
+        body: JSON.stringify({ orchestrationPref: { enabled: Boolean(nextEnabled && cfg), config: cfg } }),
+      });
+      window.dispatchEvent(new Event('orchestration-pref-changed'));
+      setNotice(nextEnabled && cfg ? `AGY Orchestrator enabled (${cfg.mode}).` : 'AGY Orchestrator turned off.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save AGY Orchestrator preference.');
+    }
+  }
+
+  useEffect(() => {
     const controller = new AbortController();
     const options = { cache: 'no-store', signal: controller.signal } as const;
     const agyUrl = '/api/agy/models?load=' + (refresh ? 'refresh' : 'auto') + (projectId ? '&projectId=' + encodeURIComponent(projectId) : '');
     const codexUrl = '/api/codex/models' + (codexProfileId ? '?profileId=' + encodeURIComponent(codexProfileId) : '');
-    setLoading(true); setCatalogError(''); setAgyModels(agyCatalog); setCodexModels([]); setExternalModels([]); setLocalModels([]); setLocalCatalogStatus('');
+    setLoading(true); setCatalogError(''); setAgyModels(agyCatalog); setCodexModels([]); setExternalModels([]); setOpencodeModels([]); setLocalModels([]); setLocalCatalogStatus('');
     const agy = api<{ models: AgyModelsState | null }>(agyUrl, options).then(({ models }) => {
       if (!controller.signal.aborted && models?.options.length) setAgyModels(models);
     });
@@ -526,6 +568,9 @@ function DefaultModelCard({
     const external = api<{ models: ExternalCatalogModel[] }>('/api/external/models', options).then(res => {
       if (!controller.signal.aborted) setExternalModels(res.models);
     });
+    const opencode = api<{ models: OpenCodeCatalogModel[] }>(`/api/opencode/models${refresh ? '?refresh=1' : ''}`, options).then(res => {
+      if (!controller.signal.aborted) setOpencodeModels(res.models);
+    }).catch(() => {});
     const local = api<{ models: LocalCatalogModel[] }>('/api/local/models', options).then(res => {
       if (!controller.signal.aborted) {
         setLocalModels(res.models);
@@ -534,7 +579,7 @@ function DefaultModelCard({
     }).catch(() => {
       if (!controller.signal.aborted) setLocalCatalogStatus('Local models are unavailable.');
     });
-    void Promise.allSettled([agy, codex, external, local]).then(results => {
+    void Promise.allSettled([agy, codex, external, opencode, local]).then(results => {
       if (controller.signal.aborted) return;
       setLoading(false);
       if (results.slice(0, 3).some(result => result.status === 'rejected')) setCatalogError('Some models could not be loaded. Refresh to retry.');
@@ -560,14 +605,16 @@ function DefaultModelCard({
       ? codexModels
       : provider === 'external'
         ? externalModels
-        : provider === 'local'
-          ? localModels
-          : agyModels?.options
+        : provider === 'opencode'
+          ? opencodeModels
+          : provider === 'local'
+            ? localModels
+            : agyModels?.options
   )?.find(m => m.id === modelId)?.name;
   const reasonName = (provider === 'codex' ? codexReasoningOptions : agyModels?.reasoning?.options)?.find(r => r.id === reasoningId)?.name;
   const label = reasonName ? `${modelName ?? modelId} (${reasonName})` : modelName ?? modelId;
   const triggerName = !modelId ? 'CLI default' : modelName ?? (isSaved && defaultModel?.label || modelId);
-  const providerLabelText = provider === 'codex' ? 'Codex' : provider === 'external' ? 'External' : provider === 'local' ? 'Local' : 'Antigravity';
+  const providerLabelText = provider === 'codex' ? 'Codex' : provider === 'external' ? 'External' : provider === 'opencode' ? 'OpenCode' : provider === 'local' ? 'Local' : 'Antigravity';
 
   async function save() {
     const trimmedModel = modelId.trim();
@@ -658,7 +705,15 @@ function DefaultModelCard({
         >
           {close => (
             <UnifiedModelMenu selectedProvider={provider} agyModels={menuModels} codexModels={codexModels}
+              orchestration={projectId ? {
+                mode: orchEnabled ? orchConfig?.mode : undefined,
+                savedMode: orchConfig?.mode,
+                configure: () => setOrchDialogOpen(true),
+                enable: orchConfig ? () => void saveOrchPref(true, orchConfig) : undefined,
+                disable: () => void saveOrchPref(false),
+              } : undefined}
               externalModels={externalModels} activeExternalModelId={provider === 'external' ? modelId : null}
+              opencodeModels={opencodeModels} activeOpenCodeModelId={provider === 'opencode' ? modelId : null}
               localModels={localModels} activeLocalModelId={provider === 'local' ? modelId : null} localCatalogStatus={localCatalogStatus}
               activeCodexModelId={provider === 'codex' ? modelId : null} activeCodexReasoningId={reasoningId || null}
               loading={loading} canViewQuota={false} quotaRevision={0} quotaUsage={undefined} onQuotaUsage={() => {}}
@@ -669,6 +724,18 @@ function DefaultModelCard({
               }} />
           )}
         </ComposerPopover>
+        {projectId && orchDialogOpen && (
+          <OrchestrationDialog
+            projectId={projectId}
+            main={label || triggerName}
+            value={orchConfig}
+            onApply={(next) => {
+              if (next) void saveOrchPref(true, next);
+              else void saveOrchPref(false);
+            }}
+            onClose={() => setOrchDialogOpen(false)}
+          />
+        )}
         {catalogError && <p className="chat-error" role="alert">{catalogError}</p>}
         {error && <p className="chat-error" role="alert">{error}</p>}
         {notice && <span className="sr-only" role="status">{notice}</span>}
