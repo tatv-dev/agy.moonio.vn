@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **UI**: Keep History and New chat header buttons always visible on mobile alongside Rewind and Fork (`index.css`).
 - **Feat**: Open another project in a new browser tab when a project is already active (`WorkspacePage.tsx`).
 - **UI**: Position Context Meter & Compact bar directly above the chat composer and improve mobile responsiveness across dialogs, queue, and settings (`AgyChatPanel.tsx`, `ChatSlashFeatures.css`, `ToolcallRulesSettings.css`, `index.css`).
 - **UI**: Move Context Meter, Compact, and Auto-compact settings to the top-right chat header (`AgyChatPanel.tsx`, `ChatSlashFeatures.css`).

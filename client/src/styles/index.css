@@ -111,7 +111,10 @@ button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visi
 .work-loading { padding: 20px; }
 .chat-shell { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; width: 100%; }
 .chat-header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--bg); }
-.chat-heading, .chat-header-actions { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.chat-heading { flex: 1 1 0; display: flex; align-items: center; gap: 9px; min-width: 0; }
+.chat-header-actions { flex: none; display: flex; align-items: center; gap: 4px; }
+.ide-chat[data-docked="true"] .chat-action-label { display: none; }
+@media (max-width: 680px) { .chat-action-label { display: none; } }
 .chat-heading > svg { flex: none; color: var(--accent); }
 .chat-heading > div { min-width: 0; }
 .chat-heading strong, .chat-heading small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -271,8 +274,10 @@ button.chat-tool-loc:hover { border-color: var(--accent); background: var(--hove
   .work-actions, .work-context { gap: 3px; }
   .work-top .ui-button { min-height: 43px; padding: 4px 8px; }
   .work-project { margin-left: 0; }
-  .chat-header { padding: 4px 9px; }
-  .chat-header .ui-button { min-height: 42px; }
+  .chat-header { gap: 6px; padding: 4px 8px; }
+  .chat-heading { gap: 6px; }
+  .chat-header-actions { gap: 2px; }
+  .chat-header .ui-button { min-height: 36px; min-width: 34px; padding: 4px 6px; }
   .chat-send { width: 44px; height: 44px; }
   .chat-composer textarea { font-size: 16px; }
   .composer-caption > span { display: none; }
@@ -281,6 +286,9 @@ button.chat-tool-loc:hover { border-color: var(--accent); background: var(--hove
   .users-row-actions .users-active-switch { height: 32px; min-height: 32px; }
   .users-path-add { flex-wrap: wrap; }
   .users-path-add input { flex: 1 1 180px; font-size: 16px; }
+}
+@media (max-width: 420px) {
+  .chat-heading > svg { display: none; }
 }
 
 /* Composer models and usage. Keep controls readable without shrinking Send. */
