@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **UI**: Improve vertical spacing in chat messages between `.chat-markdown`, `.chat-detail` (Agent activity), headers, and consecutive blocks on `.chat-canvas` (`index.css`).
 - **Security**: Expand built-in `env_file` redaction rule to also mask `*.env` and `*.env.*` files (e.g., `deploy/env/orchestrator.env`) and auto-upgrade existing DB rule rows (`toolcall-redaction.ts`).
 - **Feat**: Sync **AGY Orchestrator** toggle/config and **OpenCode CLI** models inside **Settings → Default model** with live two-way sync to the chat composer (`WorkspaceSettings.tsx`, `AgyChatPanel.tsx`).
 - **Feat**: Add **OpenCode CLI** as a first-class chat provider (`mode: 'opencode'`) directly in the main chat model dropdown with native session mapping, live tool progress, and token/cache tracking (`opencode-runtime.ts`, `agent-routes.ts`, `ws-handler.ts`, `external/routes.ts`, `UnifiedModelMenu.tsx`, `AgyChatPanel.tsx`).
