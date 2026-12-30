@@ -9,7 +9,7 @@ export interface WorkerEffortOption {
 export interface WorkerModel {
   id: string;
   name: string;
-  provider: 'acp' | 'codex' | 'external' | 'local';
+  provider: 'acp' | 'codex' | 'external' | 'local' | 'opencode';
   modelId: string;
   profileId?: string;
   description?: string;

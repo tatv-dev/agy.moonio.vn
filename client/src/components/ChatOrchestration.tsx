@@ -20,7 +20,7 @@ type WorkerEffort = { id: string; name: string; description?: string };
 type WorkerModel = {
   id: string;
   name: string;
-  provider: ChatProvider;
+  provider: ChatProvider | 'opencode';
   description?: string;
   efforts?: WorkerEffort[];
   defaultEffort?: string | null;
@@ -53,7 +53,13 @@ export type Subagent = {
   finishedAt?: number;
 };
 
-const providers = { acp: 'ACP', codex: 'Codex', external: 'External', local: 'Local' };
+const providers: Record<WorkerModel['provider'], string> = {
+  acp: 'ACP',
+  codex: 'Codex',
+  external: 'External',
+  local: 'Local',
+  opencode: 'OpenCode',
+};
 const defaults: Orchestration = { mode: 'auto', allowExternal: false, maxParallel: 2, allowedModels: [] };
 
 export function OrchestrationDialog({ projectId, main, value, onApply, onClose }: {

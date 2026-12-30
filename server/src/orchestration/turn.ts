@@ -152,7 +152,7 @@ export class DelegationTurn {
       task, role: displayRole, startedAt: Date.now(), status: 'running',
     };
     const cancel = new AbortController();
-    const timeoutMs = model.provider === 'external' ? 180_000 : 90_000;
+    const timeoutMs = model.provider === 'external' || model.provider === 'opencode' ? 180_000 : 90_000;
     const signal = AbortSignal.any([cancel.signal, this.controller.signal, AbortSignal.timeout(timeoutMs)]);
     const done = Promise.resolve().then(async () => {
       try {

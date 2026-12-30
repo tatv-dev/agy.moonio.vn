@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **Feat**: Integrate **OpenCode CLI** into AGY Orchestrator with automatic `opencode models` scanning (free models prioritized), `opencode run --standalone --format json` worker execution, live tool progress streaming, and stripped secret env vars (`opencode-worker.ts`, `registry.ts`, `turn.ts`, `ChatOrchestration.tsx`).
 - **Feat**: Add **OpenCode CLI** status check, version check, npm update check & 1-click update to **Settings → Server** alongside AGY and Codex (`config.ts`, `runtime-status.ts`, `system/routes.ts`, `ServerSettings.tsx`).
 - **Feat**: Add **OpenCode Zen** preset (`https://opencode.ai/zen/v1`), update DeepSeek default model to `deepseek-flash`, and recognize `1M` context window for DeepSeek models (`external/store.ts`, `session-compaction.ts`).
 - **UI**: Add compact cached **Usage** pill on the left above the chat composer, balanced with Context Meter / Compact on the right (`AgyQuota.tsx`, `AgyChatPanel.tsx`, `ChatSlashFeatures.css`).

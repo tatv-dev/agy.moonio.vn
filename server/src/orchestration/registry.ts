@@ -6,6 +6,7 @@ import { isRestScriptsWorkspace } from '../rest-client/ai-policy.js';
 import { listApiWorkers, runApiWorker } from './api-workers.js';
 import { listAgy, runAgy } from './agy-worker.js';
 import { listCodex, runCodex } from './codex.js';
+import { listOpenCodeModels, runOpenCode } from './opencode-worker.js';
 import { DelegationTurn, orchestrationSchema } from './turn.js';
 import type { WorkerModel } from './types.js';
 
@@ -17,6 +18,7 @@ export async function workerCatalog(user: AuthUser, root: string, projectId: str
     needs('agy') ? listAgy(user, cwd, projectId) : [],
     needs('codex') ? listCodex(user, cwd) : [],
     needs('external') || needs('local') ? listApiWorkers() : [],
+    needs('opencode') ? listOpenCodeModels() : [],
   ]);
   return lists.flatMap(list => list.status === 'fulfilled' ? list.value : []);
 }
@@ -49,7 +51,13 @@ export function createDelegation(user: AuthUser, sessionId: string, projectId: s
       active.set(user.id, count + 1);
       try {
         logAudit(user.id, 'orchestrator.delegate', `${sessionId}: ${model.provider} · ${model.name}`, null);
-        const run = model.provider === 'acp' ? runAgy : model.provider === 'codex' ? runCodex : runApiWorker;
+        const run = model.provider === 'acp'
+          ? runAgy
+          : model.provider === 'codex'
+            ? runCodex
+            : model.provider === 'opencode'
+              ? runOpenCode
+              : runApiWorker;
         return await run({ model, user, root: cwd, task, signal, effort, onProgress });
       } finally {
         const left = (active.get(user.id) ?? 1) - 1;
