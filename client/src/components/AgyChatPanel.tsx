@@ -1519,16 +1519,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     <header className="chat-header">
       <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {providerLabel(selectedProvider)}{isCodex && codexProfile && ' · ' + codexProfile.name}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
-        {session && contextUsage && !isViewingOtherUser && (
-          <ContextUsageMeter
-            usage={contextUsage}
-            compacting={compacting}
-            disabled={running}
-            autoCompact={autoCompact}
-            onAutoCompactChange={setAutoCompact}
-            onCompact={() => void runCompact()}
-          />
-        )}
         {session && !isViewingOtherUser && messages.length > 0 && (
           <button type="button" className="ui-button" aria-label="Rewind conversation" title="Rewind to a previous turn (/rewind)" onClick={() => setRewindOpen(true)} disabled={!canStartNew || running}><RotateCcw size={15} /><span className="chat-action-label">Rewind</span></button>
         )}
@@ -1728,6 +1718,19 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
           </button>
         </div>
       ) : (
+      <>
+      {session && contextUsage && (
+        <div className="composer-context-bar">
+          <ContextUsageMeter
+            usage={contextUsage}
+            compacting={compacting}
+            disabled={running}
+            autoCompact={autoCompact}
+            onAutoCompactChange={setAutoCompact}
+            onCompact={() => void runCompact()}
+          />
+        </div>
+      )}
       <form
         className="chat-composer"
         data-dragging={dragging}
@@ -2005,6 +2008,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
           </div>
         </div>
       </form>
+      </>
       )}
       <div className="composer-caption">
         <button type="button" onClick={onOpenProjects}>Project: {project.name}</button>

@@ -6,6 +6,7 @@
 .tcr-card {
   display: grid;
   gap: 8px;
+  min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -79,6 +80,7 @@
   color: var(--muted);
   display: grid;
   gap: 3px;
+  overflow-wrap: anywhere;
 }
 
 .tcr-card-examples code {
@@ -386,9 +388,26 @@
 }
 
 @media (max-width: 600px) {
+  .tcr-modal-backdrop {
+    padding: 8px;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .tcr-modal {
+    max-height: 92dvh;
+  }
+  .tcr-modal-body {
+    padding: 12px;
+  }
   .tcr-scope-grid,
   .tcr-form-row,
   .tcr-tester {
     grid-template-columns: 1fr;
+  }
+  .tcr-input,
+  .tcr-tester-textarea {
+    font-size: 16px;
+  }
+  .tcr-modal-footer .ui-button {
+    min-height: 38px;
   }
 }

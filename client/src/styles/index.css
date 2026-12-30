@@ -276,6 +276,11 @@ button.chat-tool-loc:hover { border-color: var(--accent); background: var(--hove
   .chat-send { width: 44px; height: 44px; }
   .chat-composer textarea { font-size: 16px; }
   .composer-caption > span { display: none; }
+  .chat-queue-actions .ui-button, .chat-queue-edit .ui-button { min-height: 32px; min-width: 32px; padding: 4px 6px; }
+  .users-row-actions .users-icon-action { inline-size: 32px; block-size: 32px; min-height: 32px; }
+  .users-row-actions .users-active-switch { height: 32px; min-height: 32px; }
+  .users-path-add { flex-wrap: wrap; }
+  .users-path-add input { flex: 1 1 180px; font-size: 16px; }
 }
 
 /* Composer models and usage. Keep controls readable without shrinking Send. */
