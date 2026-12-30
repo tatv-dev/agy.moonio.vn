@@ -401,6 +401,17 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
   }
 
   function selectProject(project: Project) {
+    if (activeProject && project.id !== activeProject.id) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('project', project.id);
+      url.searchParams.delete('session');
+      const opened = window.open(url.toString(), '_blank');
+      if (opened) {
+        opened.opener = null;
+        setProjects(prev => prev.some(item => item.id === project.id) ? prev : [project, ...prev]);
+        return;
+      }
+    }
     const select = () => {
       if (project.id !== projectId && projectId && sessionId) {
         lastSessionByProject.current.set(projectId, sessionId);

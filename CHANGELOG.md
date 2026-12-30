@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **Feat**: Open another project in a new browser tab when a project is already active (`WorkspacePage.tsx`).
 - **UI**: Position Context Meter & Compact bar directly above the chat composer and improve mobile responsiveness across dialogs, queue, and settings (`AgyChatPanel.tsx`, `ChatSlashFeatures.css`, `ToolcallRulesSettings.css`, `index.css`).
 - **UI**: Move Context Meter, Compact, and Auto-compact settings to the top-right chat header (`AgyChatPanel.tsx`, `ChatSlashFeatures.css`).
 - **UI**: Refine Workspace accounts switch size & sidebar responsiveness, remove path from Allowed project folders placeholder, and standardize all Settings Add buttons to compact gray `Add` (`UsersSettings.tsx`, `ToolcallRulesSettings.tsx`, `SkillsSettings.tsx`, `WorkspaceSettings.tsx`, `CodexAccount.tsx`, `index.css`).
