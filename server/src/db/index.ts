@@ -357,6 +357,22 @@ function runMigrations(db: Database.Database): void {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS session_checkpoints (
+      id TEXT PRIMARY KEY,
+      agent_session_id TEXT NOT NULL,
+      turn_index INTEGER NOT NULL,
+      message_id TEXT NOT NULL,
+      user_prompt_preview TEXT NOT NULL DEFAULT '',
+      git_head_sha TEXT,
+      git_status_json TEXT,
+      snapshot_json TEXT,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (agent_session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_session_checkpoints_session
+      ON session_checkpoints(agent_session_id, created_at DESC);
   `);
 
   // Keep the original account key and CODEX_HOME so existing threads still resume.
@@ -420,6 +436,12 @@ function runMigrations(db: Database.Database): void {
   }
   if (!agentSessionCols.some((c) => c.name === 'output_tokens')) {
     db.exec('ALTER TABLE agent_sessions ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!agentSessionCols.some((c) => c.name === 'compacted_summary')) {
+    db.exec('ALTER TABLE agent_sessions ADD COLUMN compacted_summary TEXT');
+  }
+  if (!agentSessionCols.some((c) => c.name === 'compacted_at')) {
+    db.exec('ALTER TABLE agent_sessions ADD COLUMN compacted_at INTEGER');
   }
 
   const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;

@@ -1,0 +1,368 @@
+import { useEffect, useState } from 'react';
+import { Check, ChevronDown, FileCode2, History, Loader2, Minimize2, Sparkles, X } from 'lucide-react';
+import { api } from '../lib/api';
+import './ChatSlashFeatures.css';
+
+export interface SlashCommandDef {
+  name: 'compact' | 'init' | 'plan' | 'btw' | 'rewind' | 'clear';
+  args: string;
+  description: string;
+}
+
+export const SLASH_COMMANDS: SlashCommandDef[] = [
+  { name: 'compact', args: '[focus]', description: 'Summarize older turns to free context window' },
+  { name: 'init', args: '', description: 'Analyze project and generate AGENTS.md / GEMINI.md / CLAUDE.md' },
+  { name: 'plan', args: '[task]', description: 'Switch to read-only Plan mode (no file edits)' },
+  { name: 'btw', args: '<question>', description: 'Ask an ephemeral side question (not saved to history)' },
+  { name: 'rewind', args: '', description: 'Rewind chat and optionally code to a turn checkpoint' },
+  { name: 'clear', args: '', description: 'Start a new conversation' },
+];
+
+export interface ContextUsageInfo {
+  usedTokens: number;
+  contextWindowTokens: number;
+  percent: number;
+  activeMessageCount: number;
+  hasCompactedSummary: boolean;
+  compactedAt: number | null;
+}
+
+export interface CheckpointSummary {
+  id: string;
+  turnIndex: number;
+  messageId: string;
+  userPromptPreview: string;
+  gitHeadSha: string | null;
+  hasCodeSnapshot: boolean;
+  createdAt: number;
+}
+
+function formatCompactTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
+  return String(tokens);
+}
+
+export function ContextUsageMeter({
+  usage,
+  compacting,
+  disabled,
+  onCompact,
+}: {
+  usage: ContextUsageInfo;
+  compacting: boolean;
+  disabled?: boolean;
+  onCompact: () => void;
+}) {
+  const tone = usage.percent >= 90 ? 'critical' : usage.percent >= 70 ? 'warn' : 'ok';
+  const title = `Context window: ~${formatCompactTokens(usage.usedTokens)} / ${formatCompactTokens(usage.contextWindowTokens)} tokens (${usage.percent}%). Click to /compact.`;
+  return (
+    <div className="ctx-meter" data-tone={tone} title={title}>
+      <span className="ctx-meter-bar" aria-hidden="true">
+        <span className="ctx-meter-fill" style={{ width: `${Math.max(4, Math.min(100, usage.percent))}%` }} />
+      </span>
+      <span className="ctx-meter-label">{usage.percent}%</span>
+      <button
+        type="button"
+        className="ctx-compact-btn"
+        disabled={disabled || compacting || (usage.activeMessageCount === 0 && !usage.hasCompactedSummary)}
+        onClick={onCompact}
+        title="Compact session context (/compact)"
+      >
+        {compacting ? <Loader2 size={12} className="spin" /> : <Minimize2 size={12} />}
+        <span>Compact</span>
+      </button>
+    </div>
+  );
+}
+
+export function BtwOverlayCard({
+  question,
+  answer,
+  modelUsed,
+  loading,
+  error,
+  onClose,
+}: {
+  question: string;
+  answer: string;
+  modelUsed?: string;
+  loading: boolean;
+  error?: string;
+  onClose: () => void;
+}) {
+  return (
+    <section className="btw-card" aria-label="Side question response">
+      <header className="btw-card-header">
+        <span className="btw-card-badge">
+          <Sparkles size={13} />
+          <strong>/btw</strong>
+          {modelUsed && <small>{modelUsed}</small>}
+        </span>
+        <button type="button" className="ui-button btw-close-btn" aria-label="Close side question" onClick={onClose}>
+          <X size={14} />
+        </button>
+      </header>
+      <p className="btw-question">{question}</p>
+      {loading && (
+        <p className="btw-loading">
+          <Loader2 size={14} className="spin" /> Thinking without modifying history…
+        </p>
+      )}
+      {error && <p className="btw-error">{error}</p>}
+      {!loading && !error && answer && <div className="btw-answer">{answer}</div>}
+    </section>
+  );
+}
+
+export function RewindDialog({
+  sessionId,
+  open,
+  onClose,
+  onRewound,
+}: {
+  sessionId: string;
+  open: boolean;
+  onClose: () => void;
+  onRewound: (result: { rewoundToTurn: number; deletedMessages: number; restoredFiles: boolean; contextUsage?: ContextUsageInfo }) => void;
+}) {
+  const [checkpoints, setCheckpoints] = useState<CheckpointSummary[]>([]);
+  const [selectedId, setSelectedId] = useState<string>('');
+  const [restoreFiles, setRestoreFiles] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setLoading(true);
+    setError('');
+    setRestoreFiles(false);
+    api<{ checkpoints: CheckpointSummary[] }>(`/api/sessions/${encodeURIComponent(sessionId)}/checkpoints`, { cache: 'no-store' })
+      .then((res) => {
+        setCheckpoints(res.checkpoints);
+        if (res.checkpoints.length > 0) setSelectedId(res.checkpoints[0].id);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load checkpoints'))
+      .finally(() => setLoading(false));
+  }, [open, sessionId]);
+
+  if (!open) return null;
+
+  const selected = checkpoints.find((c) => c.id === selectedId);
+
+  async function handleConfirm() {
+    if (!selectedId || submitting) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      const res = await api<{
+        rewoundToTurn: number;
+        deletedMessages: number;
+        restoredFiles: boolean;
+        contextUsage?: ContextUsageInfo;
+      }>(`/api/sessions/${encodeURIComponent(sessionId)}/rewind`, {
+        method: 'POST',
+        body: JSON.stringify({ checkpointId: selectedId, restoreFiles: Boolean(selected?.hasCodeSnapshot && restoreFiles) }),
+      });
+      onRewound(res);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to rewind session');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="slash-modal-backdrop" role="presentation" onClick={onClose}>
+      <div className="slash-modal" role="dialog" aria-modal="true" aria-label="Rewind conversation" onClick={(e) => e.stopPropagation()}>
+        <header className="slash-modal-header">
+          <span className="slash-modal-title"><History size={16} /><strong>Rewind to Checkpoint</strong></span>
+          <button type="button" className="ui-button" aria-label="Close rewind dialog" onClick={onClose}><X size={15} /></button>
+        </header>
+        <div className="slash-modal-body">
+          {loading && <p className="slash-modal-muted"><Loader2 size={14} className="spin" /> Loading turn checkpoints…</p>}
+          {error && <p className="slash-modal-error">{error}</p>}
+          {!loading && checkpoints.length === 0 && (
+            <p className="slash-modal-muted">No turn checkpoints recorded for this conversation yet.</p>
+          )}
+          {checkpoints.length > 0 && (
+            <div className="rewind-list" role="radiogroup" aria-label="Turn checkpoints">
+              {checkpoints.map((cp) => (
+                <button
+                  key={cp.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={cp.id === selectedId}
+                  className="rewind-item"
+                  data-selected={cp.id === selectedId || undefined}
+                  onClick={() => setSelectedId(cp.id)}
+                >
+                  <div className="rewind-item-top">
+                    <strong>Turn #{cp.turnIndex}</strong>
+                    <span className="rewind-item-meta">
+                      {cp.gitHeadSha && <code>{cp.gitHeadSha.slice(0, 7)}</code>}
+                      {cp.hasCodeSnapshot && <span className="rewind-code-badge">Code + Chat</span>}
+                      <span>{new Date(cp.createdAt).toLocaleTimeString()}</span>
+                    </span>
+                  </div>
+                  <p className="rewind-item-preview">{cp.userPromptPreview || '(attachment turn)'}</p>
+                </button>
+              ))}
+            </div>
+          )}
+          {selected?.hasCodeSnapshot && (
+            <label className="rewind-checkbox">
+              <input type="checkbox" checked={restoreFiles} onChange={(e) => setRestoreFiles(e.target.checked)} />
+              <span>Also restore project files to this turn&apos;s git snapshot (preserves <code>.env</code> and gitignored files)</span>
+            </label>
+          )}
+        </div>
+        <footer className="slash-modal-footer">
+          <button type="button" className="ui-button" onClick={onClose}>Cancel</button>
+          <button
+            type="button"
+            className="ui-button ui-button-primary"
+            disabled={!selectedId || submitting}
+            onClick={() => void handleConfirm()}
+          >
+            {submitting ? 'Rewinding…' : 'Rewind'}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+type InitTarget = 'AGENTS.md' | 'GEMINI.md' | 'CLAUDE.md';
+
+export function InitProjectDialog({
+  projectId,
+  projectName,
+  open,
+  onClose,
+  onSaved,
+}: {
+  projectId: string;
+  projectName: string;
+  open: boolean;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const [targetFile, setTargetFile] = useState<InitTarget>('AGENTS.md');
+  const [content, setContent] = useState('');
+  const [stack, setStack] = useState<string[]>([]);
+  const [existing, setExisting] = useState<InitTarget[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setLoading(true);
+    setError('');
+    api<{
+      detectedStack: string[];
+      existingGuides: InitTarget[];
+      suggestedTarget: InitTarget;
+      draftContent: string;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/init-guide`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'scan' }),
+    })
+      .then((res) => {
+        setStack(res.detectedStack);
+        setExisting(res.existingGuides);
+        setTargetFile(res.suggestedTarget);
+        setContent(res.draftContent);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to scan project'))
+      .finally(() => setLoading(false));
+  }, [open, projectId]);
+
+  if (!open) return null;
+
+  async function handleSave() {
+    if (!content.trim() || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const res = await api<{ targetFile: InitTarget; bytes: number }>(
+        `/api/projects/${encodeURIComponent(projectId)}/init-guide`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ action: 'write', targetFile, content }),
+        },
+      );
+      onSaved(`Saved ${res.targetFile} (${res.bytes} bytes) in ${projectName}.`);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save guide');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="slash-modal-backdrop" role="presentation" onClick={onClose}>
+      <div className="slash-modal slash-modal-wide" role="dialog" aria-modal="true" aria-label="Initialize project agent guide" onClick={(e) => e.stopPropagation()}>
+        <header className="slash-modal-header">
+          <span className="slash-modal-title"><FileCode2 size={16} /><strong>Initialize Project Guide (/init)</strong></span>
+          <button type="button" className="ui-button" aria-label="Close init dialog" onClick={onClose}><X size={15} /></button>
+        </header>
+        <div className="slash-modal-body">
+          {loading && <p className="slash-modal-muted"><Loader2 size={14} className="spin" /> Scanning {projectName}…</p>}
+          {error && <p className="slash-modal-error">{error}</p>}
+          {!loading && (
+            <>
+              <div className="init-meta-row">
+                <label className="init-target-label">
+                  <span>Target file</span>
+                  <span className="init-select-wrap">
+                    <select
+                      value={targetFile}
+                      onChange={(e) => setTargetFile(e.target.value as InitTarget)}
+                      className="init-select"
+                    >
+                      <option value="AGENTS.md">AGENTS.md</option>
+                      <option value="GEMINI.md">GEMINI.md</option>
+                      <option value="CLAUDE.md">CLAUDE.md</option>
+                    </select>
+                    <ChevronDown size={15} className="init-select-chevron" aria-hidden="true" />
+                  </span>
+                </label>
+                {stack.length > 0 && (
+                  <div className="init-stack-chips">
+                    {stack.map((s) => <span key={s} className="init-stack-chip">{s}</span>)}
+                  </div>
+                )}
+              </div>
+              {existing.includes(targetFile) && (
+                <p className="slash-modal-muted">Note: <code>{targetFile}</code> already exists and will be overwritten.</p>
+              )}
+              <textarea
+                className="init-editor"
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+                rows={14}
+                aria-label="Generated project guide content"
+              />
+            </>
+          )}
+        </div>
+        <footer className="slash-modal-footer">
+          <button type="button" className="ui-button" onClick={onClose}>Cancel</button>
+          <button
+            type="button"
+            className="ui-button ui-button-primary"
+            disabled={loading || saving || !content.trim()}
+            onClick={() => void handleSave()}
+          >
+            <Check size={14} /> {saving ? 'Saving…' : `Write ${targetFile}`}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AcpEvent, ExecutionMode, PromptAttachment, QueueItemView, QueuedPrompt } from '../antigravity/acp-bridge.js';
 import { consumeSessionHandoff } from '../antigravity/session-handoff.js';
+import { captureTurnCheckpoint } from '../antigravity/session-checkpoints.js';
 import { maybeAutoTitleSession } from '../antigravity/session-title.js';
 import { getDb, recordSessionUsage } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
@@ -365,10 +366,20 @@ export class ExternalSessionRuntime extends EventEmitter {
       size: att.size,
       ...(att.kind === 'image' ? { previewUrl: `data:${att.mimeType};base64,${att.data}` } : {}),
     }));
-    this.persistMessage('user', {
+    const userMsgId = this.persistMessage('user', {
       text: item.text,
       ...(persistedAttachments.length ? { attachments: persistedAttachments } : {}),
     });
+    try {
+      captureTurnCheckpoint({
+        sessionId: this.sessionId,
+        projectRoot: this.projectRoot,
+        messageId: userMsgId,
+        userPrompt: item.text,
+      });
+    } catch {
+      // non-fatal
+    }
 
     const titleUpdate = maybeAutoTitleSession(this.sessionId, item.text, item.attachments.map((a) => a.name));
     if (titleUpdate) this.emitEvent('session_title', { title: titleUpdate });
@@ -426,7 +437,9 @@ export class ExternalSessionRuntime extends EventEmitter {
           ].join('\n\n')
         : [
             `You are a coding assistant working in project directory "${this.projectRoot}".`,
-            'Use the provided tools (list_dir, read_file, write_file, edit_file, search_files, run_command) to inspect files, make edits, and verify changes.',
+            this.executionMode === 'plan'
+              ? 'PLAN MODE (READ-ONLY): You may only inspect files and search the codebase. Do NOT write, edit, or execute mutating commands. Produce a clear step-by-step plan.'
+              : 'Use the provided tools (list_dir, read_file, write_file, edit_file, search_files, run_command) to inspect files, make edits, and verify changes.',
             'Always use project-relative paths. Keep edits minimal and accurate.',
           ].join('\n');
 
@@ -487,11 +500,23 @@ export class ExternalSessionRuntime extends EventEmitter {
   }
 
   private loadConversationHistory(): HistoryMsg[] {
-    const rows = getDb()
-      .prepare("SELECT role, content_json FROM agent_messages WHERE agent_session_id = ? AND role IN ('user', 'assistant') ORDER BY created_at DESC LIMIT 30")
-      .all(this.sessionId) as Array<{ role: 'user' | 'assistant'; content_json: string }>;
+    const db = getDb();
+    const sessionMeta = db
+      .prepare('SELECT compacted_summary, compacted_at FROM agent_sessions WHERE id = ?')
+      .get(this.sessionId) as { compacted_summary: string | null; compacted_at: number | null } | undefined;
+    const since = sessionMeta?.compacted_at ?? 0;
+
+    const rows = db
+      .prepare("SELECT role, content_json FROM agent_messages WHERE agent_session_id = ? AND role IN ('user', 'assistant') AND created_at > ? ORDER BY created_at DESC LIMIT 30")
+      .all(this.sessionId, since) as Array<{ role: 'user' | 'assistant'; content_json: string }>;
     rows.reverse();
     const out: HistoryMsg[] = [];
+    if (sessionMeta?.compacted_summary?.trim()) {
+      out.push({
+        role: 'assistant',
+        text: `[Compacted Context Summary]\n${sessionMeta.compacted_summary.trim()}`,
+      });
+    }
     for (const row of rows) {
       try {
         const parsed = JSON.parse(row.content_json) as { text?: unknown };
@@ -558,6 +583,11 @@ export class ExternalSessionRuntime extends EventEmitter {
     this.upsertToolMessage(toolId, basePayload, false);
 
     if (name === 'write_file' || name === 'edit_file' || name === 'run_command') {
+      if (this.executionMode === 'plan') {
+        const blockedMsg = 'Blocked: Plan mode is read-only. Switch to Review or Turbo mode to modify files or run commands.';
+        this.upsertToolMessage(toolId, { ...basePayload, status: 'failed', content: [{ type: 'text', text: blockedMsg }] }, true);
+        return blockedMsg;
+      }
       const allowed = await this.requestPermission(toolId, kind, title, args, locations);
       if (!allowed) {
         this.upsertToolMessage(toolId, { ...basePayload, status: 'denied', content: [{ type: 'text', text: 'Permission denied by user.' }] }, true);
@@ -721,7 +751,10 @@ export class ExternalSessionRuntime extends EventEmitter {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (apiKey) headers.authorization = `Bearer ${apiKey}`;
 
-    const toolsPayload = CODING_TOOLS.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
+    const activeTools = this.executionMode === 'plan'
+      ? CODING_TOOLS.filter((t) => t.name === 'list_dir' || t.name === 'read_file' || t.name === 'search_files')
+      : CODING_TOOLS;
+    const toolsPayload = activeTools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
     let res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers,
@@ -872,7 +905,10 @@ export class ExternalSessionRuntime extends EventEmitter {
         stream: true,
         system: systemPrompt,
         messages,
-        tools: CODING_TOOLS.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })),
+        tools: (this.executionMode === 'plan'
+          ? CODING_TOOLS.filter((t) => t.name === 'list_dir' || t.name === 'read_file' || t.name === 'search_files')
+          : CODING_TOOLS
+        ).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })),
       }),
     });
     if (!res.ok || !res.body) {

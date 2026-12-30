@@ -17,20 +17,30 @@ export function consumeSessionHandoff(sessionId: string): string {
   pendingHandoff.delete(sessionId);
 
   const db = getDb();
+  const session = db
+    .prepare('SELECT compacted_summary, compacted_at FROM agent_sessions WHERE id = ?')
+    .get(sessionId) as { compacted_summary: string | null; compacted_at: number | null } | undefined;
+  const since = session?.compacted_at ?? 0;
+
   const rows = db
     .prepare(
       `SELECT role, content_json
        FROM agent_messages
-       WHERE agent_session_id = ? AND role IN ('user', 'assistant')
+       WHERE agent_session_id = ? AND role IN ('user', 'assistant') AND created_at > ?
        ORDER BY created_at DESC
        LIMIT ?`,
     )
-    .all(sessionId, MAX_HANDOFF_MESSAGES) as Array<{ role: string; content_json: string }>;
-
-  if (!rows.length) return '';
+    .all(sessionId, since, MAX_HANDOFF_MESSAGES) as Array<{ role: string; content_json: string }>;
 
   const turns: string[] = [];
   let totalChars = 0;
+  if (session?.compacted_summary?.trim()) {
+    const summaryBlock = `[Compacted Session Context]\n${session.compacted_summary.trim()}`;
+    turns.push(summaryBlock);
+    totalChars += summaryBlock.length;
+  }
+
+  const recentTurns: string[] = [];
   for (const row of rows) {
     let text = '';
     try {
@@ -42,16 +52,17 @@ export function consumeSessionHandoff(sessionId: string): string {
     if (!text) continue;
     const clipped = text.length > 2000 ? `${text.slice(0, 1999)}…` : text;
     const line = `${row.role === 'user' ? 'User' : 'Assistant'}: ${clipped}`;
-    if (totalChars + line.length > MAX_HANDOFF_CHARS && turns.length > 0) break;
-    turns.push(line);
+    if (totalChars + line.length > MAX_HANDOFF_CHARS && (recentTurns.length > 0 || turns.length > 0)) break;
+    recentTurns.push(line);
     totalChars += line.length;
   }
 
-  if (!turns.length) return '';
-  turns.reverse();
+  recentTurns.reverse();
+  const allTurns = [...turns, ...recentTurns];
+  if (!allTurns.length) return '';
   return [
     '[Previous conversation context from earlier in this session — continue seamlessly from here:]',
-    ...turns,
+    ...allTurns,
     '[End of previous context. Current user message follows:]',
     '',
   ].join('\n');

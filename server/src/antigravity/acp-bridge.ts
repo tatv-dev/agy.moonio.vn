@@ -12,11 +12,12 @@ import { redactToolOutput, redactToolPayload } from '../security/toolcall-redact
 import { parseModels, type ModelState } from './acp-models.js';
 import { maybeAutoTitleSession, updateSessionTitle } from './session-title.js';
 import { clearSessionHandoff, consumeSessionHandoff, markSessionHandoff } from './session-handoff.js';
+import { captureTurnCheckpoint } from './session-checkpoints.js';
 import { getAgyProfileEnv, getProjectAgyProfileId } from './agy-profiles.js';
 import { isRestScriptsWorkspace, wrapRestAiPrompt } from '../rest-client/ai-policy.js';
 
 export type AgentMode = 'acp' | 'headless';
-export type ExecutionMode = 'review' | 'turbo';
+export type ExecutionMode = 'plan' | 'review' | 'turbo';
 export interface PromptAttachment {
   name: string;
   mimeType: string;
@@ -329,6 +330,12 @@ class AcpSessionRuntime extends EventEmitter {
   setExecutionMode(mode: ExecutionMode): void {
     this.executionMode = mode;
     this.emitEvent('execution_mode', { mode });
+    if (this.acpSessionId && this.mode === 'acp') {
+      void this.sendRpcRequest('session/set_mode', {
+        sessionId: this.acpSessionId,
+        modeId: mode === 'plan' ? 'plan' : 'code',
+      }).catch(() => {});
+    }
   }
 
   private async changeSelection(kind: 'model' | 'reasoning level', id: string): Promise<void> {
@@ -781,18 +788,31 @@ class AcpSessionRuntime extends EventEmitter {
     const handoffPrefix = consumeSessionHandoff(this.sessionId);
     const autoTitle = maybeAutoTitleSession(this.sessionId, trimmed, attachments.map((a) => a.name));
     if (autoTitle) this.emitEvent('session_title', { title: autoTitle });
-    this.persistMessage('user', {
+    const userMsgId = this.persistMessage('user', {
       text: trimmed,
       ...(attachments.length
         ? { attachments: attachments.map(({ name, mimeType, kind, size }) => ({ name, mimeType, kind, size })) }
         : {}),
     });
+    try {
+      captureTurnCheckpoint({
+        sessionId: this.sessionId,
+        projectRoot: this.projectRoot,
+        messageId: userMsgId,
+        userPrompt: trimmed,
+      });
+    } catch {
+      // non-fatal
+    }
     this.clearActiveTurn();
     if (fromQueue) {
       this.emitEvent('status', { status: 'running', mode: this.mode, fromQueue: true });
     }
 
-    const rawPromptText = handoffPrefix ? `${handoffPrefix}${trimmed}` : trimmed;
+    const basePromptText = handoffPrefix ? `${handoffPrefix}${trimmed}` : trimmed;
+    const rawPromptText = this.executionMode === 'plan'
+      ? `[PLAN MODE - READ ONLY]: Analyze the codebase and produce a clear, actionable implementation plan without modifying files or running mutating commands.\n\n${basePromptText}`
+      : basePromptText;
     const promptText = isRestScriptsWorkspace(this.projectRoot)
       ? wrapRestAiPrompt(this.projectRoot, rawPromptText)
       : rawPromptText;

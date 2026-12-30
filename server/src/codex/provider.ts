@@ -10,6 +10,7 @@ import { getProcessIdentity } from '../system/cli-identity.js';
 import type { ExecutionMode, PromptAttachment, QueueItemView, QueuedPrompt } from '../antigravity/acp-bridge.js';
 import { maybeAutoTitleSession } from '../antigravity/session-title.js';
 import { consumeSessionHandoff } from '../antigravity/session-handoff.js';
+import { captureTurnCheckpoint } from '../antigravity/session-checkpoints.js';
 import { isRestScriptsWorkspace, wrapRestAiPrompt } from '../rest-client/ai-policy.js';
 
 const enabled = () => Boolean(config.codex.bin && config.codex.owner);
@@ -579,13 +580,26 @@ export class CodexSession extends EventEmitter {
       const handoffPrefix = consumeSessionHandoff(this.id);
       const autoTitle = maybeAutoTitleSession(this.id, trimmed, attachments.map((a) => a.name));
       if (autoTitle) this.event('session_title', { title: autoTitle });
-      this.save('user', trimmed, attachments.length
+      const userMsgId = this.save('user', trimmed, attachments.length
         ? attachments.map(({ name, mimeType, kind, size }) => ({ name, mimeType, kind, size }))
         : undefined);
+      try {
+        captureTurnCheckpoint({
+          sessionId: this.id,
+          projectRoot: this.root,
+          messageId: userMsgId,
+          userPrompt: trimmed,
+        });
+      } catch {
+        // non-fatal
+      }
       this.model = model;
       recordSessionUsage(this.id, { modelId: selected.name || model });
       this.announceModels();
-      const rawPromptText = handoffPrefix ? `${handoffPrefix}${trimmed}` : trimmed;
+      const basePromptText = handoffPrefix ? `${handoffPrefix}${trimmed}` : trimmed;
+      const rawPromptText = this.executionMode === 'plan'
+        ? `[PLAN MODE - READ ONLY]: Inspect the codebase and produce a concrete implementation plan without modifying files or running mutating commands.\n\n${basePromptText}`
+        : basePromptText;
       const promptText = isRestScriptsWorkspace(this.root)
         ? wrapRestAiPrompt(this.root, rawPromptText)
         : rawPromptText;
@@ -728,9 +742,23 @@ export class CodexSession extends EventEmitter {
   }
   sendPermissionResponse() { /* Never accept approvals for this provider. */ }
   stop() { this.stopping = true; this.delegation?.stop(); if (this.provider.active === this) this.provider.stopCodex(); }
-  private save(role: string, text: string, attachments?: Array<Pick<PromptAttachment, 'name' | 'mimeType' | 'kind' | 'size'>>) {
+  private save(role: string, text: string, attachments?: Array<Pick<PromptAttachment, 'name' | 'mimeType' | 'kind' | 'size'>>): string {
+    const id = crypto.randomUUID();
     const content = attachments?.length ? { text, attachments } : { text };
-    getDb().prepare('INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at) VALUES (?, ?, ?, ?, ?)').run(crypto.randomUUID(), this.id, role, JSON.stringify(content), Date.now());
+    getDb().prepare('INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at) VALUES (?, ?, ?, ?, ?)').run(id, this.id, role, JSON.stringify(content), Date.now());
+    return id;
+  }
+}
+
+export function resetCodexSessionThread(sessionId: string) {
+  try {
+    getDb().prepare('UPDATE codex_sessions SET thread_id = NULL WHERE session_id = ?').run(sessionId);
+  } catch {
+    // ignore if table not present
+  }
+  const runtime = runtimes.get(sessionId);
+  if (runtime) {
+    runtime.thread = null;
   }
 }
 

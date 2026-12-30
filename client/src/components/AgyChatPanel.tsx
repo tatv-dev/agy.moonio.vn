@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from 'react';
 import {
-  ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Cpu, FileText, GitFork, Globe, History, Network,
-  Paperclip, Pencil, Plus, RefreshCw, ShieldCheck, Sparkles, Square, Trash2, X, Zap,
+  ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleHelp, Compass, Copy, Cpu, FileText, GitFork, Globe, History, Minimize2, Network,
+  Paperclip, Pencil, Plus, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Square, Trash2, X, Zap,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import Markdown from 'react-markdown';
@@ -17,11 +17,20 @@ import { REST_API_DRAG_MIME, type RestApiDragPayload } from './rest/types';
 import { SKILL_SOURCE_LABELS, type WorkspaceSkill } from './SkillsSettings';
 import { PermissionCard, ToolCallGroup, ToolCallRow, mergeToolCallPayload, type ToolItem } from './ToolCallView';
 import { UnifiedModelMenu, type AgyModelsState, type ChatCodexProfile, type CodexCatalogModel } from './UnifiedModelMenu';
+import {
+  BtwOverlayCard,
+  ContextUsageMeter,
+  InitProjectDialog,
+  RewindDialog,
+  SLASH_COMMANDS,
+  type ContextUsageInfo,
+  type SlashCommandDef,
+} from './ChatSlashFeatures';
 import type { RequestConfirm } from './WorkspaceConfirm';
 import type { AgentMessage, AgentSession, ChatProvider as Provider, DefaultModelPref, ExternalCatalogModel, LocalCatalogModel, PermissionRequest, Project, SearchLocation } from '../lib/types';
 
 const CHAT_PAGE_SIZE = 40;
-type MessagePage = { messages: AgentMessage[]; olderCursor: string | null };
+type MessagePage = { messages: AgentMessage[]; olderCursor: string | null; contextUsage?: ContextUsageInfo };
 function fetchMessagePage(sessionId: string, signal: AbortSignal, before?: string) {
   const params = new URLSearchParams({ limit: String(CHAT_PAGE_SIZE) });
   if (before) params.set('before', before);
@@ -38,7 +47,7 @@ function providerLabel(provider: Provider) {
 }
 const composerChevronSpacing = { marginInlineStart: 1, marginInlineEnd: 4 };
 
-type ExecutionMode = 'review' | 'turbo';
+type ExecutionMode = 'plan' | 'review' | 'turbo';
 type QueueItem = {
   id: string;
   text: string;
@@ -162,7 +171,21 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     : codexProfiles?.find(profile => profile.isDefault && profile.connected) ?? codexProfiles?.find(profile => profile.connected);
   const codexConnected = !!codexProfile?.connected;
   const codexBlocked = session?.mode === 'codex' && !codexConnected;
-  const [executionMode, setExecutionMode] = useState<ExecutionMode>(() => localStorage.getItem('agy-exec-mode') === 'turbo' ? 'turbo' : 'review');
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>(() => {
+    const saved = localStorage.getItem('agy-exec-mode');
+    return saved === 'turbo' ? 'turbo' : saved === 'plan' ? 'plan' : 'review';
+  });
+  const [contextUsage, setContextUsage] = useState<ContextUsageInfo | null>(null);
+  const [compacting, setCompacting] = useState(false);
+  const [rewindOpen, setRewindOpen] = useState(false);
+  const [initOpen, setInitOpen] = useState(false);
+  const [btwState, setBtwState] = useState<{
+    question: string;
+    answer: string;
+    modelUsed?: string;
+    loading: boolean;
+    error?: string;
+  } | null>(null);
   const [providerNotice, setProviderNotice] = useState('');
   const [history, setHistory] = useState<MessagePage & { expanded?: boolean }>({ messages: [], olderCursor: null });
   const { messages, olderCursor } = history;
@@ -603,7 +626,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     setModelError('');
     setRunning(false);
     sending.current = false;
-    if (!session) { setLink('offline'); return; }
+    if (!session) { setLink('offline'); setContextUsage(null); return; }
     let active = true;
     let latestRequest: AbortController | undefined;
     async function refresh(clearTurn = false) {
@@ -613,6 +636,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
       try {
         const data = await fetchMessagePage(session!.id, request.signal);
         if (!active || request.signal.aborted || (!clearTurn && (sending.current || queued.current?.id === session!.id))) return;
+        if (data.contextUsage) setContextUsage(data.contextUsage);
         const preserveHistory = Boolean(pageRequest.current) || !keepBottom.current;
         setHistory(previous => {
           if (!previous.expanded && !preserveHistory) return data;
@@ -782,7 +806,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
             }
             break;
           case 'execution_mode':
-            if (session.mode !== 'local' && (p.mode === 'review' || p.mode === 'turbo')) setExecutionMode(p.mode);
+            if (session.mode !== 'local' && (p.mode === 'plan' || p.mode === 'review' || p.mode === 'turbo')) setExecutionMode(p.mode);
             break;
           case 'session_title':
             if (typeof p.title === 'string' && p.title.trim()) {
@@ -804,7 +828,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
               if (p.permissions.length) showLatestMessages();
               setPermissions(p.permissions as PermissionRequest[]);
             }
-            if (p.executionMode === 'review' || p.executionMode === 'turbo') setExecutionMode(p.executionMode);
+            if (p.executionMode === 'plan' || p.executionMode === 'review' || p.executionMode === 'turbo') setExecutionMode(p.executionMode);
             break;
           case 'subagents':
             if (canDelegateRef.current && Array.isArray(p.items)) setSubagents(p.items);
@@ -905,10 +929,123 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     finally { setBusy(false); }
   }
 
+  async function runCompact(instructions?: string) {
+    if (!session || compacting) return;
+    setCompacting(true);
+    setError('');
+    try {
+      const res = await api<{ compacted: boolean; reason?: string; compactedMessageCount: number; contextUsage: ContextUsageInfo }>(
+        `/api/sessions/${encodeURIComponent(session.id)}/compact`,
+        {
+          method: 'POST',
+          body: JSON.stringify(instructions ? { instructions } : {}),
+        },
+      );
+      setContextUsage(res.contextUsage);
+      if (res.compacted) {
+        const page = await fetchMessagePage(session.id, new AbortController().signal);
+        setHistory(page);
+        setProviderNotice(`Compacted ${res.compactedMessageCount} message(s) into a fresh context summary.`);
+      } else if (res.reason) {
+        setProviderNotice(res.reason);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to compact session.');
+    } finally {
+      setCompacting(false);
+    }
+  }
+
+  async function runBtw(question: string) {
+    if (!session) {
+      setError('Start a conversation before asking a /btw side question.');
+      return;
+    }
+    const q = question.trim();
+    if (!q) {
+      setError('Enter a question after /btw (e.g. /btw what does this config do?).');
+      return;
+    }
+    setBtwState({ question: q, answer: '', loading: true });
+    try {
+      const res = await api<{ answer: string; modelUsed: string }>(
+        `/api/sessions/${encodeURIComponent(session.id)}/btw`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ question: q }),
+        },
+      );
+      setBtwState({ question: q, answer: res.answer, modelUsed: res.modelUsed, loading: false });
+    } catch (err) {
+      setBtwState({
+        question: q,
+        answer: '',
+        loading: false,
+        error: err instanceof Error ? err.message : 'Failed to answer /btw side question.',
+      });
+    }
+  }
+
+  function handleSlashSubmit(rawText: string): boolean {
+    const match = rawText.match(/^\/(compact|init|plan|btw|rewind|clear)(?:\s+([\s\S]*))?$/i);
+    if (!match) return false;
+    const cmd = match[1].toLowerCase() as SlashCommandDef['name'];
+    const args = (match[2] ?? '').trim();
+    setSkillTrigger(null);
+
+    if (cmd === 'clear') {
+      setPrompt('');
+      setProviderNotice('');
+      startDraft(preferredProvider);
+      return true;
+    }
+    if (cmd === 'init') {
+      setPrompt('');
+      setInitOpen(true);
+      return true;
+    }
+    if (cmd === 'rewind') {
+      if (!session) {
+        setError('No active conversation to rewind.');
+        return true;
+      }
+      setPrompt('');
+      setRewindOpen(true);
+      return true;
+    }
+    if (cmd === 'compact') {
+      if (!session) {
+        setError('Start a conversation before compacting.');
+        return true;
+      }
+      setPrompt('');
+      void runCompact(args || undefined);
+      return true;
+    }
+    if (cmd === 'btw') {
+      setPrompt('');
+      void runBtw(args);
+      return true;
+    }
+    if (cmd === 'plan') {
+      switchExecutionMode('plan');
+      if (!args) {
+        setPrompt('');
+        setProviderNotice('Switched to Plan mode (read-only).');
+        return true;
+      }
+      setPrompt(args);
+      return false;
+    }
+    return false;
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
-    const text = prompt.trim();
+    const rawText = prompt.trim();
     if (busy || changing || restoringSession.current) return;
+    if (rawText.startsWith('/') && handleSlashSubmit(rawText)) return;
+    const text = rawText.replace(/^\/plan\s+/i, '').trim();
     if ((!text && attachments.length === 0) || (isLocal && !localChatAvailable) || (selectedProvider === 'codex' && (!codexConnected || (session && !models?.options.length)))) return;
     setError('');
     const files = isLocal ? [] : attachments;
@@ -1214,8 +1351,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   }
 
   function switchExecutionMode(next: ExecutionMode) {
+    execModeRef.current = next;
     setExecutionMode(next);
-    if (session && (selectedProvider === 'acp' || selectedProvider === 'codex') && link === 'ready') {
+    if (session && selectedProvider !== 'local' && link === 'ready') {
       send({ type: 'set_execution_mode', mode: next });
     }
   }
@@ -1258,12 +1396,35 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     ? undefined
     : models?.reasoning?.options.find(r => r.id === models.reasoning?.currentId)?.name;
 
+  const matchingCommands = skillTrigger?.char === '/' && skillTrigger.start === 0
+    ? SLASH_COMMANDS.filter((c) => {
+        const q = skillTrigger.query.toLowerCase();
+        return !q || c.name.includes(q) || c.description.toLowerCase().includes(q);
+      })
+    : [];
+
   const matchingSkills = skillTrigger
     ? skills.filter((s) => {
         const q = skillTrigger.query.toLowerCase();
         return !q || s.slug.toLowerCase().includes(q) || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q);
       }).slice(0, 8)
     : [];
+
+  const totalPaletteCount = matchingCommands.length + matchingSkills.length;
+
+  function applySlashCommandChoice(cmd: SlashCommandDef) {
+    setSkillTrigger(null);
+    if (cmd.name === 'init' || cmd.name === 'rewind' || cmd.name === 'clear') {
+      handleSlashSubmit(`/${cmd.name}`);
+      return;
+    }
+    const token = `/${cmd.name} `;
+    setPrompt(token);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(token.length, token.length);
+    });
+  }
 
   function detectSkillTrigger(text: string, caret: number | null) {
     const pos = caret ?? text.length;
@@ -1322,6 +1483,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     <header className="chat-header">
       <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {providerLabel(selectedProvider)}{isCodex && codexProfile && ' · ' + codexProfile.name}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
+        {session && !isViewingOtherUser && messages.length > 0 && (
+          <button type="button" className="ui-button" aria-label="Rewind conversation" title="Rewind to a previous turn (/rewind)" onClick={() => setRewindOpen(true)} disabled={!canStartNew || running}><RotateCcw size={15} /><span className="chat-action-label">Rewind</span></button>
+        )}
         {session && !isLocal && !isViewingOtherUser && messages.length > 0 && (
           <button type="button" className="ui-button" aria-label="Fork conversation" title="Fork conversation from here" onClick={() => void forkSession()} disabled={!canStartNew || running}><GitFork size={16} /><span className="chat-action-label">Fork</span></button>
         )}
@@ -1491,6 +1655,16 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
           </section>
         );
       })()}
+      {btwState && (
+        <BtwOverlayCard
+          question={btwState.question}
+          answer={btwState.answer}
+          modelUsed={btwState.modelUsed}
+          loading={btwState.loading}
+          error={btwState.error}
+          onClose={() => setBtwState(null)}
+        />
+      )}
       {isViewingOtherUser ? (
         <div className="chat-readonly-bar" role="status">
           <span>Viewing chat history of <strong>@{session?.owner_username || 'user'}</strong> (read-only)</span>
@@ -1508,35 +1682,54 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
           This conversation’s Codex account is unavailable. Reconnect it or start a new conversation with another account.
         </p>}
         {skillTrigger && (
-          <div className="composer-skill-menu" role="listbox" aria-label="Composer skills">
+          <div className="composer-skill-menu" role="listbox" aria-label="Composer commands and skills">
             <header className="composer-skill-header">
-              <span>Skills ({skillTrigger.char})</span>
+              <span>{matchingCommands.length > 0 ? 'Commands & Skills (/)' : `Skills (${skillTrigger.char})`}</span>
               {onOpenSkills && (
                 <button type="button" className="ui-button" onClick={() => { setSkillTrigger(null); onOpenSkills(); }}>
                   Manage skills
                 </button>
               )}
             </header>
-            {matchingSkills.length === 0 ? (
-              <p className="composer-skill-empty">No matching skills. Open Skills to create or sync one.</p>
+            {totalPaletteCount === 0 ? (
+              <p className="composer-skill-empty">No matching commands or skills. Open Skills to create or sync one.</p>
             ) : (
               <div className="composer-skill-list">
-                {matchingSkills.map((skill, idx) => (
+                {matchingCommands.map((cmd, idx) => (
                   <button
-                    key={skill.id}
+                    key={`cmd-${cmd.name}`}
                     type="button"
                     role="option"
                     aria-selected={idx === skillIndex}
                     className="composer-skill-item"
                     onMouseDown={e => e.preventDefault()}
-                    onClick={() => insertSkill(skill)}
+                    onClick={() => applySlashCommandChoice(cmd)}
                   >
-                    <code>{skillTrigger.char}{skill.slug}</code>
-                    <span className="composer-skill-name">{skill.name}</span>
-                    {skill.description && <small className="composer-skill-desc">{skill.description}</small>}
-                    <span className="composer-skill-badge" data-source={skill.source}>{SKILL_SOURCE_LABELS[skill.source]}</span>
+                    <code>/{cmd.name}{cmd.args ? ` ${cmd.args}` : ''}</code>
+                    <span className="composer-skill-name">/{cmd.name}</span>
+                    <small className="composer-skill-desc">{cmd.description}</small>
+                    <span className="composer-skill-badge" data-source="builtin">Command</span>
                   </button>
                 ))}
+                {matchingSkills.map((skill, idx) => {
+                  const paletteIdx = matchingCommands.length + idx;
+                  return (
+                    <button
+                      key={skill.id}
+                      type="button"
+                      role="option"
+                      aria-selected={paletteIdx === skillIndex}
+                      className="composer-skill-item"
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => insertSkill(skill)}
+                    >
+                      <code>{skillTrigger.char}{skill.slug}</code>
+                      <span className="composer-skill-name">{skill.name}</span>
+                      {skill.description && <small className="composer-skill-desc">{skill.description}</small>}
+                      <span className="composer-skill-badge" data-source={skill.source}>{SKILL_SOURCE_LABELS[skill.source]}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1579,20 +1772,25 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
             if (!['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown'].includes(e.key)) detectSkillTrigger(e.currentTarget.value, e.currentTarget.selectionStart);
           }}
           onKeyDown={e => {
-            if (skillTrigger && matchingSkills.length > 0) {
+            if (skillTrigger && totalPaletteCount > 0) {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setSkillIndex((i) => (i + 1) % matchingSkills.length);
+                setSkillIndex((i) => (i + 1) % totalPaletteCount);
                 return;
               }
               if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                setSkillIndex((i) => (i - 1 + matchingSkills.length) % matchingSkills.length);
+                setSkillIndex((i) => (i - 1 + totalPaletteCount) % totalPaletteCount);
                 return;
               }
               if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                insertSkill(matchingSkills[Math.min(skillIndex, matchingSkills.length - 1)], e.key === 'Enter');
+                const pickedIdx = Math.min(skillIndex, totalPaletteCount - 1);
+                if (pickedIdx < matchingCommands.length) {
+                  applySlashCommandChoice(matchingCommands[pickedIdx]);
+                } else {
+                  insertSkill(matchingSkills[pickedIdx - matchingCommands.length], e.key === 'Enter');
+                }
                 return;
               }
               if (e.key === 'Escape') {
@@ -1632,16 +1830,28 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
 
             {!isHeadless && !isLocal && (
               <ComposerPopover
-                label={`Mode: ${executionMode === 'turbo' ? 'Turbo' : isCodex ? 'Read-only' : 'Request Review'}`}
+                label={`Mode: ${executionMode === 'turbo' ? 'Turbo' : executionMode === 'plan' ? 'Plan' : isCodex ? 'Read-only' : 'Request Review'}`}
                 trigger={
                   executionMode === 'turbo'
                     ? <><Zap size={14} /><span>Turbo</span><ChevronDown size={13} aria-hidden="true" style={composerChevronSpacing} /></>
-                    : <><ShieldCheck size={14} /><span>{isCodex ? 'Read-only' : 'Request Review'}</span><ChevronDown size={13} aria-hidden="true" style={composerChevronSpacing} /></>
+                    : executionMode === 'plan'
+                      ? <><Compass size={14} /><span>Plan</span><ChevronDown size={13} aria-hidden="true" style={composerChevronSpacing} /></>
+                      : <><ShieldCheck size={14} /><span>{isCodex ? 'Read-only' : 'Request Review'}</span><ChevronDown size={13} aria-hidden="true" style={composerChevronSpacing} /></>
                 }
               >
                 {close => (
                   <div className="composer-picker">
-                    <div className="composer-popover-heading"><strong>{isCodex ? 'Codex sandbox mode' : 'Approval mode'}</strong></div>
+                    <div className="composer-popover-heading"><strong>{isCodex ? 'Codex sandbox mode' : 'Execution mode'}</strong></div>
+                    <button
+                      type="button"
+                      className="composer-option"
+                      aria-pressed={executionMode === 'plan'}
+                      onClick={() => { switchExecutionMode('plan'); close(); }}
+                    >
+                      <Compass size={15} />
+                      <span><strong>Plan</strong><small>Read-only exploration and step-by-step planning</small></span>
+                      {executionMode === 'plan' && <Check size={15} />}
+                    </button>
                     <button
                       type="button"
                       className="composer-option"
@@ -1665,6 +1875,14 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
                   </div>
                 )}
               </ComposerPopover>
+            )}
+            {session && contextUsage && (
+              <ContextUsageMeter
+                usage={contextUsage}
+                compacting={compacting}
+                disabled={running}
+                onCompact={() => void runCompact()}
+              />
             )}
 
             {!isHeadless && (
@@ -1761,6 +1979,27 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
         onClose={() => setPreviewFile(null)}
       />
     )}
+    {session && (
+      <RewindDialog
+        sessionId={session.id}
+        open={rewindOpen}
+        onClose={() => setRewindOpen(false)}
+        onRewound={(res) => {
+          if (res.contextUsage) setContextUsage(res.contextUsage);
+          void fetchMessagePage(session.id, new AbortController().signal).then((page) => setHistory(page));
+          setProviderNotice(
+            `Rewound to Turn #${res.rewoundToTurn} (${res.deletedMessages} message(s) removed${res.restoredFiles ? ', project files restored' : ''}).`,
+          );
+        }}
+      />
+    )}
+    <InitProjectDialog
+      projectId={project.id}
+      projectName={project.name}
+      open={initOpen}
+      onClose={() => setInitOpen(false)}
+      onSaved={(msg) => setProviderNotice(msg)}
+    />
   </section>;
 
   function respond(item: PermissionRequest, optionId: string | null) {
@@ -1818,6 +2057,20 @@ const Message = memo(function Message({
   onOpenDiff?: (path: string, original: string, modified: string, context?: string) => void;
 }) {
   if (message.role === 'tool') return <ToolCallRow item={{ id: message.id, content: message.content }} projectRoot={projectRoot} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />;
+  if (message.role === 'system' && message.content.kind === 'compaction') {
+    const summaryText = typeof message.content.summary === 'string' ? message.content.summary : '';
+    return (
+      <div className="compaction-divider" role="status">
+        <span className="compaction-divider-title"><Minimize2 size={14} /> {String(message.content.text ?? 'Context compacted')}</span>
+        {summaryText && (
+          <details>
+            <summary>View compacted summary</summary>
+            <pre>{summaryText}</pre>
+          </details>
+        )}
+      </div>
+    );
+  }
   if (message.role === 'system') return <p className="chat-error">{String(message.content.error ?? message.content.text ?? 'Agent notice')}</p>;
   const text = String(message.content.text ?? '');
   const msgAttachments = Array.isArray(message.content.attachments)

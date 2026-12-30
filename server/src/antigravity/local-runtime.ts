@@ -4,6 +4,7 @@ import { getDb } from '../db/index.js';
 import { generateLocalText, listLocalModels, LocalInferenceError } from '../local/inference.js';
 import type { AcpEvent, QueueItemView } from './acp-bridge.js';
 import { maybeAutoTitleSession } from './session-title.js';
+import { captureTurnCheckpoint } from './session-checkpoints.js';
 import { buildRestAiPolicyCompact, isRestScriptsWorkspace } from '../rest-client/ai-policy.js';
 
 const MAX_PROMPT_BYTES = 4200;
@@ -215,9 +216,11 @@ class LocalRuntime extends EventEmitter {
 
   cancel() { this.active?.controller.abort(); }
 
-  private persistMessage(role: 'user' | 'assistant', text: string) {
+  private persistMessage(role: 'user' | 'assistant', text: string): string {
+    const id = crypto.randomUUID();
     getDb().prepare('INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(crypto.randomUUID(), this.sessionId, role, JSON.stringify({ text }), Date.now());
+      .run(id, this.sessionId, role, JSON.stringify({ text }), Date.now());
+    return id;
   }
 
   private updateStatus(status: 'running' | 'idle') {
@@ -244,6 +247,11 @@ class LocalRuntime extends EventEmitter {
       this.event('status', { status: 'running', mode: this.mode, fromQueue });
       this.event('queue_update', { items: this.queueView() });
 
+      const sessionMeta = getDb()
+        .prepare('SELECT compacted_summary, compacted_at FROM agent_sessions WHERE id = ?')
+        .get(this.sessionId) as { compacted_summary: string | null; compacted_at: number | null } | undefined;
+      const since = sessionMeta?.compacted_at ?? 0;
+
       const history = getDb().prepare(`
         SELECT role,
                CASE WHEN json_valid(content_json) THEN
@@ -251,16 +259,30 @@ class LocalRuntime extends EventEmitter {
                    THEN substr(json_extract(content_json, '$.text'), 1, ?) END
                END AS text
         FROM agent_messages
-        WHERE agent_session_id = ? AND role IN ('user', 'assistant')
+        WHERE agent_session_id = ? AND role IN ('user', 'assistant') AND created_at > ?
         ORDER BY created_at DESC, rowid DESC LIMIT ?
-      `).all(MAX_PROMPT_BYTES, this.sessionId, MAX_HISTORY_ROWS) as HistoryTurn[];
-      const policyPrefix = this.projectRoot && isRestScriptsWorkspace(this.projectRoot)
+      `).all(MAX_PROMPT_BYTES, this.sessionId, since, MAX_HISTORY_ROWS) as HistoryTurn[];
+      const restPolicy = this.projectRoot && isRestScriptsWorkspace(this.projectRoot)
         ? buildRestAiPolicyCompact(this.projectRoot)
-        : undefined;
+        : '';
+      const compactedPrefix = sessionMeta?.compacted_summary?.trim()
+        ? `[Compacted Context Summary]\n${sessionMeta.compacted_summary.trim()}`
+        : '';
+      const policyPrefix = [restPolicy, compactedPrefix].filter(Boolean).join('\n\n') || undefined;
       const prompt = buildLocalPrompt(entry.text, history, policyPrefix);
       const title = maybeAutoTitleSession(this.sessionId, entry.text);
       if (title) this.event('session_title', { title });
-      this.persistMessage('user', entry.text);
+      const userMsgId = this.persistMessage('user', entry.text);
+      try {
+        captureTurnCheckpoint({
+          sessionId: this.sessionId,
+          projectRoot: this.projectRoot,
+          messageId: userMsgId,
+          userPrompt: entry.text,
+        });
+      } catch {
+        // non-fatal
+      }
 
       if (!this.modelId) {
         message = 'Choose a local model before sending a message.';

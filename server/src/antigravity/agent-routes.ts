@@ -20,6 +20,10 @@ import { localManager } from './local-runtime.js';
 import { isValidTerminalId, ptyManager } from './pty-manager.js';
 import { externalManager } from '../external/runtime.js';
 import { listExternalCatalogModels } from '../external/store.js';
+import { compactSession, computeContextUsage } from './session-compaction.js';
+import { askSideQuestion } from './session-btw.js';
+import { listSessionCheckpoints, rewindSessionToCheckpoint } from './session-checkpoints.js';
+import { ALLOWED_INIT_TARGETS, scanProjectForInit, writeInitGuide } from '../projects/init-guide.js';
 
 const LocalModelId = z.string().trim().min(1).max(256);
 const ExternalModelId = z.string().trim().min(1).max(256);
@@ -528,8 +532,138 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       return { id: r.id, role: r.role, content, createdAt: r.created_at };
     });
 
+    const contextUsage = computeContextUsage(sessionId);
     reply.header('Cache-Control', 'no-store');
-    return limit === undefined ? { messages } : { messages, olderCursor };
+    return limit === undefined ? { messages, contextUsage } : { messages, olderCursor, contextUsage };
+  });
+
+  app.post('/api/sessions/:sessionId/compact', { preHandler: requireAnyChatAccess }, async (req, reply) => {
+    const { sessionId } = req.params as { sessionId: string };
+    const session = getDb()
+      .prepare('SELECT id, project_id, user_id FROM agent_sessions WHERE id = ? AND user_id = ?')
+      .get(sessionId, req.authUser!.id) as { id: string; project_id: string; user_id: string } | undefined;
+    if (!session) return reply.code(404).send({ error: 'Session not found' });
+    if (!canUserAccessProject(req.authUser!, session.project_id)) {
+      return reply.code(403).send({ error: 'Access denied' });
+    }
+    const parsed = z.object({ instructions: z.string().max(1000).optional() }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid compact payload' });
+    try {
+      const result = await compactSession({
+        sessionId,
+        user: req.authUser!,
+        instructions: parsed.data.instructions,
+      });
+      logAudit(req.authUser!.id, 'session_compact', 'agent_session', sessionId);
+      return result;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Failed to compact session' });
+    }
+  });
+
+  app.post('/api/sessions/:sessionId/btw', { preHandler: requireAnyChatAccess }, async (req, reply) => {
+    const { sessionId } = req.params as { sessionId: string };
+    const session = getDb()
+      .prepare('SELECT id, project_id FROM agent_sessions WHERE id = ? AND user_id = ?')
+      .get(sessionId, req.authUser!.id) as { id: string; project_id: string } | undefined;
+    if (!session) return reply.code(404).send({ error: 'Session not found' });
+    if (!canUserAccessProject(req.authUser!, session.project_id)) {
+      return reply.code(403).send({ error: 'Access denied' });
+    }
+    const parsed = z.object({ question: z.string().trim().min(1).max(4000) }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Enter a side question.' });
+    try {
+      return await askSideQuestion({
+        sessionId,
+        user: req.authUser!,
+        question: parsed.data.question,
+      });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Failed to answer side question' });
+    }
+  });
+
+  app.get('/api/sessions/:sessionId/checkpoints', { preHandler: requireAnyChatAccess }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { sessionId } = req.params as { sessionId: string };
+    const session = getDb()
+      .prepare('SELECT id, project_id FROM agent_sessions WHERE id = ? AND user_id = ?')
+      .get(sessionId, req.authUser!.id) as { id: string; project_id: string } | undefined;
+    if (!session) return reply.code(404).send({ error: 'Session not found' });
+    if (!canUserAccessProject(req.authUser!, session.project_id)) {
+      return reply.code(403).send({ error: 'Access denied' });
+    }
+    return { checkpoints: listSessionCheckpoints(sessionId) };
+  });
+
+  app.post('/api/sessions/:sessionId/rewind', { preHandler: requireAnyChatAccess }, async (req, reply) => {
+    const { sessionId } = req.params as { sessionId: string };
+    const session = getDb()
+      .prepare(
+        `SELECT s.id, s.project_id, p.root_path
+         FROM agent_sessions s JOIN projects p ON p.id = s.project_id
+         WHERE s.id = ? AND s.user_id = ?`,
+      )
+      .get(sessionId, req.authUser!.id) as { id: string; project_id: string; root_path: string } | undefined;
+    if (!session) return reply.code(404).send({ error: 'Session not found' });
+    if (!canUserAccessProject(req.authUser!, session.project_id)) {
+      return reply.code(403).send({ error: 'Access denied' });
+    }
+    const parsed = z.object({
+      checkpointId: z.string().min(1),
+      restoreFiles: z.boolean().default(false),
+    }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid rewind payload' });
+    try {
+      const result = rewindSessionToCheckpoint({
+        sessionId,
+        checkpointId: parsed.data.checkpointId,
+        projectRoot: session.root_path,
+        restoreFiles: parsed.data.restoreFiles,
+      });
+      logAudit(req.authUser!.id, 'session_rewind', 'agent_session', sessionId);
+      return {
+        ...result,
+        contextUsage: computeContextUsage(sessionId),
+      };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Failed to rewind session' });
+    }
+  });
+
+  app.post('/api/projects/:id/init-guide', { preHandler: requireChatAccess }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!canUserAccessProject(req.authUser!, id)) {
+      return reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+    }
+    const project = getProjectById(id);
+    if (!project) return reply.code(404).send({ error: 'Project not found' });
+    if (isRestScriptsWorkspace(project.root_path)) {
+      return reply.code(403).send({ error: '/init is disabled for REST Scripts internal workspace' });
+    }
+    const parsed = z.discriminatedUnion('action', [
+      z.object({
+        action: z.literal('scan'),
+        targetFile: z.enum(ALLOWED_INIT_TARGETS).optional(),
+      }),
+      z.object({
+        action: z.literal('write'),
+        targetFile: z.enum(ALLOWED_INIT_TARGETS),
+        content: z.string().min(1).max(64_000),
+      }),
+    ]).safeParse(req.body ?? { action: 'scan' });
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid init-guide payload' });
+
+    try {
+      if (parsed.data.action === 'scan') {
+        return scanProjectForInit(project.root_path, parsed.data.targetFile ?? 'AGENTS.md');
+      }
+      const written = writeInitGuide(project.root_path, parsed.data.targetFile, parsed.data.content);
+      logAudit(req.authUser!.id, 'project_init_guide', 'project', id);
+      return written;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Failed to initialize project guide' });
+    }
   });
 
   app.get('/api/projects/:projectId/terminals', { preHandler: requireChatAccess }, async (req, reply) => {
