@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **UI**: Move Context Meter, Compact, and Auto-compact settings to the top-right chat header (`AgyChatPanel.tsx`, `ChatSlashFeatures.css`).
 - **UI**: Refine Workspace accounts switch size & sidebar responsiveness, remove path from Allowed project folders placeholder, and standardize all Settings Add buttons to compact gray `Add` (`UsersSettings.tsx`, `ToolcallRulesSettings.tsx`, `SkillsSettings.tsx`, `WorkspaceSettings.tsx`, `CodexAccount.tsx`, `index.css`).
 - **Feat**: Add Auto-compact with on/off toggle, configurable % threshold, and automatic post-turn compaction (`ChatSlashFeatures.tsx`, `AgyChatPanel.tsx`, `session-compaction.ts`).
 - **UI** (`e57a7e4`): Compact workspace account action buttons (`26px × 26px`) and borderless height-matched Active switch (`UsersSettings.tsx`, `index.css`).
