@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Check, ChevronDown, FileCode2, History, Loader2, Minimize2, Play, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { BookOpen, Check, FileCode2, History, Loader2, Minimize2, Play, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { api } from '../lib/api';
+import { UiButton, UiSelect, UiSwitch } from './ui';
 import './ChatSlashFeatures.css';
 
 export interface SlashCommandDef {
@@ -124,15 +125,11 @@ export function ContextUsageMeter({
         <div className="ctx-auto-popover" role="dialog" aria-label="Auto-compact settings">
           <div className="ctx-auto-row">
             <span>Auto-compact</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoCompact.enabled}
-              className="ctx-auto-switch"
-              onClick={() => onAutoCompactChange({ ...autoCompact, enabled: !autoCompact.enabled })}
-            >
-              <span className="ctx-auto-switch-knob" />
-            </button>
+            <UiSwitch
+              checked={autoCompact.enabled}
+              label="Toggle auto-compact"
+              onChange={(nextEnabled) => onAutoCompactChange({ ...autoCompact, enabled: nextEnabled })}
+            />
           </div>
           <div className="ctx-auto-threshold">
             <div className="ctx-auto-threshold-head">
@@ -323,15 +320,14 @@ export function RewindDialog({
           )}
         </div>
         <footer className="slash-modal-footer">
-          <button type="button" className="ui-button" onClick={onClose}>Cancel</button>
-          <button
-            type="button"
-            className="ui-button ui-button-primary"
+          <UiButton variant="secondary" onClick={onClose}>Cancel</UiButton>
+          <UiButton
+            variant="primary"
             disabled={!selectedId || submitting}
             onClick={() => void handleConfirm()}
           >
             {submitting ? 'Rewinding…' : 'Rewind'}
-          </button>
+          </UiButton>
         </footer>
       </div>
     </div>
@@ -422,18 +418,14 @@ export function InitProjectDialog({
               <div className="init-meta-row">
                 <label className="init-target-label">
                   <span>Target file</span>
-                  <span className="init-select-wrap">
-                    <select
-                      value={targetFile}
-                      onChange={(e) => setTargetFile(e.target.value as InitTarget)}
-                      className="init-select"
-                    >
-                      <option value="AGENTS.md">AGENTS.md</option>
-                      <option value="GEMINI.md">GEMINI.md</option>
-                      <option value="CLAUDE.md">CLAUDE.md</option>
-                    </select>
-                    <ChevronDown size={15} className="init-select-chevron" aria-hidden="true" />
-                  </span>
+                  <UiSelect
+                    value={targetFile}
+                    onChange={(e) => setTargetFile(e.target.value as InitTarget)}
+                  >
+                    <option value="AGENTS.md">AGENTS.md</option>
+                    <option value="GEMINI.md">GEMINI.md</option>
+                    <option value="CLAUDE.md">CLAUDE.md</option>
+                  </UiSelect>
                 </label>
                 {stack.length > 0 && (
                   <div className="init-stack-chips">
@@ -455,15 +447,14 @@ export function InitProjectDialog({
           )}
         </div>
         <footer className="slash-modal-footer">
-          <button type="button" className="ui-button" onClick={onClose}>Cancel</button>
-          <button
-            type="button"
-            className="ui-button ui-button-primary"
+          <UiButton variant="secondary" onClick={onClose}>Cancel</UiButton>
+          <UiButton
+            variant="primary"
             disabled={loading || saving || !content.trim()}
             onClick={() => void handleSave()}
           >
             <Check size={14} /> {saving ? 'Saving…' : `Write ${targetFile}`}
-          </button>
+          </UiButton>
         </footer>
       </div>
     </div>
@@ -556,18 +547,14 @@ export function LearnDialog({
               <div className="init-meta-row">
                 <label className="init-target-label">
                   <span>Target file</span>
-                  <span className="init-select-wrap">
-                    <select
-                      value={targetFile}
-                      onChange={(e) => setTargetFile(e.target.value as InitTarget)}
-                      className="init-select"
-                    >
-                      <option value="AGENTS.md">AGENTS.md</option>
-                      <option value="GEMINI.md">GEMINI.md</option>
-                      <option value="CLAUDE.md">CLAUDE.md</option>
-                    </select>
-                    <ChevronDown size={15} className="init-select-chevron" aria-hidden="true" />
-                  </span>
+                  <UiSelect
+                    value={targetFile}
+                    onChange={(e) => setTargetFile(e.target.value as InitTarget)}
+                  >
+                    <option value="AGENTS.md">AGENTS.md</option>
+                    <option value="GEMINI.md">GEMINI.md</option>
+                    <option value="CLAUDE.md">CLAUDE.md</option>
+                  </UiSelect>
                 </label>
                 {modelUsed && <span className="slash-modal-muted">Source: {modelUsed}</span>}
               </div>
@@ -587,15 +574,14 @@ export function LearnDialog({
           )}
         </div>
         <footer className="slash-modal-footer">
-          <button type="button" className="ui-button" onClick={onClose}>Cancel</button>
-          <button
-            type="button"
-            className="ui-button ui-button-primary"
+          <UiButton variant="secondary" onClick={onClose}>Cancel</UiButton>
+          <UiButton
+            variant="primary"
             disabled={loading || saving || !content.trim()}
             onClick={() => void handleSave()}
           >
             <Check size={14} /> {saving ? 'Saving…' : `Save to ${targetFile}`}
-          </button>
+          </UiButton>
         </footer>
       </div>
     </div>
@@ -731,24 +717,23 @@ export function VerifyHookDialog({
           )}
         </div>
         <footer className="slash-modal-footer">
-          <button
-            type="button"
-            className="ui-button"
-            disabled={running || !command.trim()}
+          <UiButton
+            variant="secondary"
+            loading={running}
+            disabled={!command.trim()}
             onClick={() => void runVerify()}
           >
-            {running ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
+            {!running && <Play size={14} />}
             <span>{running ? 'Running…' : 'Run now'}</span>
-          </button>
-          <button type="button" className="ui-button" onClick={onClose}>Cancel</button>
-          <button
-            type="button"
-            className="ui-button ui-button-primary"
+          </UiButton>
+          <UiButton variant="secondary" onClick={onClose}>Cancel</UiButton>
+          <UiButton
+            variant="primary"
             disabled={saving}
             onClick={() => void handleSave()}
           >
             <Check size={14} /> {saving ? 'Saving…' : 'Save'}
-          </button>
+          </UiButton>
         </footer>
       </div>
     </div>

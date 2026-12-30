@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronDown, FolderLock, Info, Plus, Shield, Trash2 } from 'lucide-react';
+import { FolderLock, Plus, Shield, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
+import { UiBadge, UiButton, UiSelect, UiSwitch, UiTooltipHeading } from './ui';
 import './ToolcallRulesSettings.css';
 
 interface RuleProviderHit {
@@ -183,12 +184,13 @@ export function ToolcallRulesSettings() {
   return (
     <section className="settings-card" aria-labelledby="toolcall-rules-heading">
       <div className="settings-card-toolbar">
-        <header className="settings-card-heading tcr-heading-wrap" title={TOOLCALL_RULES_DESC} tabIndex={0}>
-          <Shield size={17} />
-          <h3 id="toolcall-rules-heading">Toolcall Redaction Rules</h3>
-          <Info size={13} className="tcr-heading-info" aria-hidden="true" />
-          <span className="tcr-heading-tip" role="tooltip">{TOOLCALL_RULES_DESC}</span>
-        </header>
+        <UiTooltipHeading
+          icon={<Shield size={17} />}
+          title="Toolcall Redaction Rules"
+          tooltip={TOOLCALL_RULES_DESC}
+          headingId="toolcall-rules-heading"
+          className="settings-card-heading"
+        />
       </div>
 
       {error && <p className="chat-error" role="alert">{error}</p>}
@@ -204,21 +206,16 @@ export function ToolcallRulesSettings() {
               <div className="tcr-card-top">
                 <div className="tcr-card-title">
                   <strong>{rule.name}</strong>
-                  <span className="tcr-badge tcr-badge-scope">{SCOPE_LABELS[rule.scope]}</span>
-                  {rule.isBuiltin && <span className="tcr-badge">Built-in</span>}
+                  <UiBadge tone="accent">{SCOPE_LABELS[rule.scope]}</UiBadge>
+                  {rule.isBuiltin && <UiBadge>Built-in</UiBadge>}
                 </div>
-                <button
-                  type="button"
-                  className="ui-button users-active-switch"
-                  role="switch"
-                  aria-checked={rule.enabled}
-                  aria-label={`${rule.name}: ${rule.enabled ? 'Enabled' : 'Disabled'}`}
-                  title={rule.enabled ? 'Disable rule' : 'Enable rule'}
+                <UiSwitch
+                  checked={rule.enabled}
                   disabled={busyId === rule.id}
-                  onClick={() => void handleToggle(rule)}
-                >
-                  <span className="users-active-switch-track" aria-hidden="true" />
-                </button>
+                  label={`${rule.name}: ${rule.enabled ? 'Enabled' : 'Disabled'}`}
+                  title={rule.enabled ? 'Disable rule' : 'Enable rule'}
+                  onChange={() => void handleToggle(rule)}
+                />
               </div>
               {renderRuleSummary(rule)}
               <div className="tcr-card-meta">
@@ -229,13 +226,13 @@ export function ToolcallRulesSettings() {
                 <span className="tcr-hits-label">Violations:</span>
                 {rule.hits && rule.hits.length > 0 ? (
                   rule.hits.map((h) => (
-                    <span
+                    <UiBadge
                       key={h.provider}
-                      className="tcr-hit-chip"
+                      tone="danger"
                       title={`Last triggered: ${new Date(h.lastHitAt).toLocaleString()}`}
                     >
                       {h.provider} <b>{h.count}</b>
-                    </span>
+                    </UiBadge>
                   ))
                 ) : (
                   <span className="tcr-hits-none">0</span>
@@ -256,21 +253,19 @@ export function ToolcallRulesSettings() {
         </p>
 
         <form className="tcr-blocked-form" onSubmit={(e) => void handleAddBlockedPath(e)}>
-          <div className="tcr-select-wrap">
-            <select
-              aria-label="Custom provider"
-              value={selectedProviderId}
-              onChange={(e) => setSelectedProviderId(e.target.value)}
-            >
-              <option value="*">All Custom Providers</option>
-              {providers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}{p.enabled ? '' : ' (disabled)'}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={15} className="tcr-select-chevron" aria-hidden="true" />
-          </div>
+          <UiSelect
+            wrapperClassName="tcr-select-wrap"
+            aria-label="Custom provider"
+            value={selectedProviderId}
+            onChange={(e) => setSelectedProviderId(e.target.value)}
+          >
+            <option value="*">All Custom Providers</option>
+            {providers.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}{p.enabled ? '' : ' (disabled)'}
+              </option>
+            ))}
+          </UiSelect>
           <input
             type="text"
             className="tcr-blocked-input"
@@ -279,14 +274,14 @@ export function ToolcallRulesSettings() {
             value={pathInput}
             onChange={(e) => setPathInput(e.target.value)}
           />
-          <button
+          <UiButton
             type="submit"
-            className="ui-button settings-secondary"
+            variant="secondary"
             disabled={addingPath || !pathInput.trim()}
           >
             <Plus size={14} />
             <span>{addingPath ? 'Adding…' : 'Add'}</span>
-          </button>
+          </UiButton>
         </form>
 
         {blockedPaths.length === 0 ? (
@@ -295,31 +290,32 @@ export function ToolcallRulesSettings() {
           <div className="tcr-blocked-list">
             {blockedPaths.map((item) => (
               <div key={item.id} className="tcr-blocked-row">
-                <span className="tcr-badge tcr-badge-scope">{providerName(item.providerId)}</span>
+                <UiBadge tone="accent">{providerName(item.providerId)}</UiBadge>
                 <code className="tcr-blocked-path">{item.pathPattern}</code>
                 {item.hits && item.hits.length > 0 && (
                   <span className="tcr-blocked-hits">
                     {item.hits.map((h) => (
-                      <span
+                      <UiBadge
                         key={h.provider}
-                        className="tcr-hit-chip"
+                        tone="danger"
                         title={`Last blocked: ${new Date(h.lastHitAt).toLocaleString()}`}
                       >
                         {h.provider} <b>{h.count}</b>
-                      </span>
+                      </UiBadge>
                     ))}
                   </span>
                 )}
-                <button
-                  type="button"
-                  className="ui-button tcr-blocked-del"
+                <UiButton
+                  variant="danger"
+                  size="sm"
+                  iconOnly
                   aria-label={`Remove blocked path ${item.pathPattern}`}
                   title="Remove"
                   disabled={deletingPathId === item.id}
                   onClick={() => void handleDeleteBlockedPath(item.id)}
                 >
                   <Trash2 size={14} />
-                </button>
+                </UiButton>
               </div>
             ))}
           </div>

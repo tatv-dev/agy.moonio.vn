@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { Bot, Check, ChevronDown, Database, Eye, EyeOff, FolderOpen, KeyRound, Pencil, Plus, Send, Server, Trash2, Users, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import type { AuthUser, Project, ToolPermissions } from '../lib/types';
+import { UiButton, UiSwitch } from './ui';
 
 interface ManagedUser {
   id: string;
@@ -407,10 +408,10 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
         <div className="settings-card-toolbar">
           <header className="settings-card-heading"><Users size={17} /><h3 id="users-heading">Workspace accounts</h3></header>
           {!creating && (
-            <button type="button" className="ui-button settings-secondary settings-compact-btn" aria-label="Add account" title="Add account" onClick={() => { setCreating(true); setError(''); setNotice(''); }}>
+            <UiButton variant="secondary" size="sm" aria-label="Add account" title="Add account" onClick={() => { setCreating(true); setError(''); setNotice(''); }}>
               <Plus size={14} aria-hidden="true" />
               <span>Add</span>
-            </button>
+            </UiButton>
           )}
         </div>
 
@@ -533,32 +534,51 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                       </div>
                     </div>
                     <div className="users-row-actions">
-                      <button
-                        type="button"
-                        className="ui-button users-active-switch"
-                        role="switch"
-                        aria-checked={u.isActive}
-                        aria-label={`Active account: ${u.username}`}
+                      <UiSwitch
+                        checked={u.isActive}
+                        label={`Active account: ${u.username}`}
                         title={isSelf ? 'You cannot deactivate your own account' : u.isActive ? 'Disable account' : 'Enable account'}
                         disabled={busy || isSelf}
-                        onClick={() => void handleToggleActive(u)}
-                      >
-                        <span className="users-active-switch-track" aria-hidden="true" />
-                      </button>
-                      {(isSelf || canEdit) && <button type="button" className="ui-button settings-secondary users-icon-action"
-                        disabled={busy} aria-expanded={passwordId === u.id} title={isSelf ? 'Change password' : 'Reset password'}
-                        aria-label={(isSelf ? 'Change password for ' : 'Reset password for ') + u.username}
-                        onClick={() => { setEditingId(null); setPasswordId(passwordId === u.id ? null : u.id); }}>
-                        <KeyRound size={13} aria-hidden="true" />
-                      </button>}
+                        onChange={() => void handleToggleActive(u)}
+                      />
+                      {(isSelf || canEdit) && (
+                        <UiButton
+                          variant="secondary"
+                          size="sm"
+                          iconOnly
+                          disabled={busy}
+                          aria-expanded={passwordId === u.id}
+                          title={isSelf ? 'Change password' : 'Reset password'}
+                          aria-label={(isSelf ? 'Change password for ' : 'Reset password for ') + u.username}
+                          onClick={() => { setEditingId(null); setPasswordId(passwordId === u.id ? null : u.id); }}
+                        >
+                          <KeyRound size={13} aria-hidden="true" />
+                        </UiButton>
+                      )}
                       {!isEditing && (
                         <>
-                          <button type="button" className="ui-button settings-secondary users-icon-action" aria-label={`Edit ${u.username}`} title={canEdit ? `Edit ${u.username}` : 'Administrator accounts cannot be edited'} disabled={busy || !canEdit} onClick={() => startEdit(u)}>
+                          <UiButton
+                            variant="secondary"
+                            size="sm"
+                            iconOnly
+                            aria-label={`Edit ${u.username}`}
+                            title={canEdit ? `Edit ${u.username}` : 'Administrator accounts cannot be edited'}
+                            disabled={busy || !canEdit}
+                            onClick={() => startEdit(u)}
+                          >
                             <Pencil size={13} aria-hidden="true" />
-                          </button>
-                          <button type="button" className="ui-button settings-danger users-icon-action" aria-label={`Delete ${u.username}`} title={u.role === 'admin' ? 'Administrator accounts cannot be deleted' : `Delete ${u.username}`} disabled={busy || isSelf || u.role === 'admin'} onClick={() => void handleDelete(u)}>
+                          </UiButton>
+                          <UiButton
+                            variant="danger"
+                            size="sm"
+                            iconOnly
+                            aria-label={`Delete ${u.username}`}
+                            title={u.role === 'admin' ? 'Administrator accounts cannot be deleted' : `Delete ${u.username}`}
+                            disabled={busy || isSelf || u.role === 'admin'}
+                            onClick={() => void handleDelete(u)}
+                          >
                             <Trash2 size={13} aria-hidden="true" />
-                          </button>
+                          </UiButton>
                         </>
                       )}
                     </div>
