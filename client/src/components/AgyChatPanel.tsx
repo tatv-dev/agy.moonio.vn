@@ -8,7 +8,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, buildWsUrl } from '../lib/api';
 import { remarkChatBreaks } from '../lib/remark-chat-breaks';
-import { type AgyQuotaUsage } from './AgyQuota';
+import { ComposerUsagePill, type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
 import { OrchestrationDialog, SubagentCards, type Orchestration, type Subagent } from './ChatOrchestration';
 import { FilePreviewModal } from './FilePreviewModal';
@@ -1827,18 +1827,43 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
         </div>
       ) : (
       <>
-      {session && contextUsage && (
-        <div className="composer-context-bar">
-          <ContextUsageMeter
-            usage={contextUsage}
-            compacting={compacting}
-            disabled={running}
-            autoCompact={autoCompact}
-            onAutoCompactChange={handleAutoCompactChange}
-            onCompact={() => void runCompact()}
-          />
-        </div>
-      )}
+      {(() => {
+        const showComposerUsage =
+          (selectedProvider === 'acp' && canViewQuota) ||
+          (selectedProvider === 'codex' && codexConnected && Boolean(codexProfile));
+        const showContextMeter = Boolean(session && contextUsage);
+        if (!showComposerUsage && !showContextMeter) return null;
+        return (
+          <div className="composer-context-bar">
+            <div className="composer-context-left">
+              {showComposerUsage && (
+                <ComposerUsagePill
+                  provider={selectedProvider === 'codex' ? 'codex' : 'acp'}
+                  canViewQuota={canViewQuota}
+                  revision={quotaRevision}
+                  usage={quotaUsage}
+                  onUsage={onQuotaUsage}
+                  projectId={project.id}
+                  sessionId={session?.id}
+                  codexProfile={codexProfile ? { id: codexProfile.id, name: codexProfile.name, connected: codexProfile.connected } : undefined}
+                />
+              )}
+            </div>
+            <div className="composer-context-right">
+              {showContextMeter && contextUsage && (
+                <ContextUsageMeter
+                  usage={contextUsage}
+                  compacting={compacting}
+                  disabled={running}
+                  autoCompact={autoCompact}
+                  onAutoCompactChange={handleAutoCompactChange}
+                  onCompact={() => void runCompact()}
+                />
+              )}
+            </div>
+          </div>
+        );
+      })()}
       <form
         className="chat-composer"
         data-dragging={dragging}

@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **UI**: Add compact cached **Usage** pill on the left above the chat composer, balanced with Context Meter / Compact on the right (`AgyQuota.tsx`, `AgyChatPanel.tsx`, `ChatSlashFeatures.css`).
 - **Refactor**: Introduce shared UI primitive components (`UiButton`, `UiSwitch`, `UiSelect`, `UiBadge`, `UiTooltipHeading`) in `client/src/components/ui` and standardize `ToolcallRulesSettings`, `UsersSettings`, and `ChatSlashFeatures` for consistent desktop & mobile UI/UX.
 - **Feat**: Move Toolcall Redaction Rules description into a heading hover tooltip and track per-provider violation counts for redaction and blocked path rules (`toolcall-redaction.ts`, `provider-path-policy.ts`, `system/routes.ts`, `ToolcallRulesSettings.tsx`).
 - **Security**: Add per-Custom-Provider blocked path rules in Toolcall Rules to restrict directory/file access across workspace tools and shell commands (`provider-path-policy.ts`, `external/runtime.ts`, `api-workers.ts`, `system/routes.ts`, `ToolcallRulesSettings.tsx`).
