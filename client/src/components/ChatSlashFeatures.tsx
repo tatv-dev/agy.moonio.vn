@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, FileCode2, History, Loader2, Minimize2, Sparkles, X } from 'lucide-react';
 import { api } from '../lib/api';
 import './ChatSlashFeatures.css';
@@ -43,21 +43,56 @@ function formatCompactTokens(tokens: number): string {
   return String(tokens);
 }
 
+export interface AutoCompactConfig {
+  enabled: boolean;
+  threshold: number;
+}
+
+export function clampAutoCompactThreshold(value: number): number {
+  if (!Number.isFinite(value)) return 85;
+  return Math.max(50, Math.min(95, Math.round(value)));
+}
+
+const AUTO_COMPACT_PRESETS = [70, 75, 80, 85, 90];
+
 export function ContextUsageMeter({
   usage,
   compacting,
   disabled,
+  autoCompact,
+  onAutoCompactChange,
   onCompact,
 }: {
   usage: ContextUsageInfo;
   compacting: boolean;
   disabled?: boolean;
+  autoCompact: AutoCompactConfig;
+  onAutoCompactChange: (next: AutoCompactConfig) => void;
   onCompact: () => void;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointer = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
+
   const tone = usage.percent >= 90 ? 'critical' : usage.percent >= 70 ? 'warn' : 'ok';
-  const title = `Context window: ~${formatCompactTokens(usage.usedTokens)} / ${formatCompactTokens(usage.contextWindowTokens)} tokens (${usage.percent}%). Click to /compact.`;
+  const title = `Context window: ~${formatCompactTokens(usage.usedTokens)} / ${formatCompactTokens(usage.contextWindowTokens)} tokens (${usage.percent}%).`;
   return (
-    <div className="ctx-meter" data-tone={tone} title={title}>
+    <div className="ctx-meter" ref={rootRef} data-tone={tone} title={title}>
       <span className="ctx-meter-bar" aria-hidden="true">
         <span className="ctx-meter-fill" style={{ width: `${Math.max(4, Math.min(100, usage.percent))}%` }} />
       </span>
@@ -72,6 +107,66 @@ export function ContextUsageMeter({
         {compacting ? <Loader2 size={12} className="spin" /> : <Minimize2 size={12} />}
         <span>Compact</span>
       </button>
+      <button
+        type="button"
+        className="ctx-auto-btn"
+        data-enabled={autoCompact.enabled || undefined}
+        aria-expanded={menuOpen}
+        aria-label="Configure auto-compact"
+        title={autoCompact.enabled ? `Auto-compact enabled at ${autoCompact.threshold}%` : 'Auto-compact disabled'}
+        onClick={() => setMenuOpen((v) => !v)}
+      >
+        <span>{autoCompact.enabled ? `Auto ${autoCompact.threshold}%` : 'Auto off'}</span>
+      </button>
+      {menuOpen && (
+        <div className="ctx-auto-popover" role="dialog" aria-label="Auto-compact settings">
+          <div className="ctx-auto-row">
+            <span>Auto-compact</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoCompact.enabled}
+              className="ctx-auto-switch"
+              onClick={() => onAutoCompactChange({ ...autoCompact, enabled: !autoCompact.enabled })}
+            >
+              <span className="ctx-auto-switch-knob" />
+            </button>
+          </div>
+          <div className="ctx-auto-threshold">
+            <div className="ctx-auto-threshold-head">
+              <span>Threshold</span>
+              <strong>{autoCompact.threshold}%</strong>
+            </div>
+            <input
+              type="range"
+              min={50}
+              max={95}
+              step={5}
+              disabled={!autoCompact.enabled}
+              value={autoCompact.threshold}
+              aria-label="Auto-compact percentage threshold"
+              onChange={(e) => onAutoCompactChange({ ...autoCompact, threshold: clampAutoCompactThreshold(Number(e.target.value)) })}
+            />
+            <div className="ctx-auto-presets">
+              {AUTO_COMPACT_PRESETS.map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  className="ctx-auto-preset"
+                  data-active={autoCompact.threshold === pct || undefined}
+                  disabled={!autoCompact.enabled}
+                  onClick={() => onAutoCompactChange({ ...autoCompact, threshold: pct })}
+                >
+                  {pct}%
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="ctx-auto-hint">
+            Automatically summarizes older turns when context reaches {autoCompact.threshold}% after a turn completes.
+          </p>
+        </div>
+      )}
     </div>
   );
 }

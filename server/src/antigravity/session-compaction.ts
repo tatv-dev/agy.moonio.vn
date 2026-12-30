@@ -219,6 +219,7 @@ export async function compactSession(params: {
   sessionId: string;
   user: AuthUser;
   instructions?: string;
+  auto?: boolean;
   signal?: AbortSignal;
 }): Promise<CompactResult> {
   const db = getDb();
@@ -279,7 +280,9 @@ export async function compactSession(params: {
      WHERE id = ?`,
   ).run(summary, now, now, session.id);
 
-  const markerText = `Compacted ${rows.length} message(s) into a fresh context summary.`;
+  const markerText = params.auto
+    ? `Auto-compacted ${rows.length} message(s) into a fresh context summary.`
+    : `Compacted ${rows.length} message(s) into a fresh context summary.`;
   db.prepare(
     `INSERT INTO agent_messages (id, agent_session_id, role, content_json, created_at)
      VALUES (?, ?, 'system', ?, ?)`,
@@ -289,6 +292,7 @@ export async function compactSession(params: {
     JSON.stringify({
       text: markerText,
       kind: 'compaction',
+      auto: Boolean(params.auto),
       summary,
       compactedMessageCount: rows.length,
     }),

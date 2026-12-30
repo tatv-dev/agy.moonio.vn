@@ -546,13 +546,17 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     if (!canUserAccessProject(req.authUser!, session.project_id)) {
       return reply.code(403).send({ error: 'Access denied' });
     }
-    const parsed = z.object({ instructions: z.string().max(1000).optional() }).safeParse(req.body ?? {});
+    const parsed = z.object({
+      instructions: z.string().max(1000).optional(),
+      auto: z.boolean().optional(),
+    }).safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid compact payload' });
     try {
       const result = await compactSession({
         sessionId,
         user: req.authUser!,
         instructions: parsed.data.instructions,
+        auto: parsed.data.auto,
       });
       logAudit(req.authUser!.id, 'session_compact', 'agent_session', sessionId);
       return result;

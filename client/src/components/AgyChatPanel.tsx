@@ -23,6 +23,8 @@ import {
   InitProjectDialog,
   RewindDialog,
   SLASH_COMMANDS,
+  clampAutoCompactThreshold,
+  type AutoCompactConfig,
   type ContextUsageInfo,
   type SlashCommandDef,
 } from './ChatSlashFeatures';
@@ -177,6 +179,12 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   });
   const [contextUsage, setContextUsage] = useState<ContextUsageInfo | null>(null);
   const [compacting, setCompacting] = useState(false);
+  const [autoCompact, setAutoCompact] = useState<AutoCompactConfig>(() => {
+    const enabled = localStorage.getItem('agy-auto-compact-enabled') !== 'false';
+    const raw = Number(localStorage.getItem('agy-auto-compact-threshold'));
+    return { enabled, threshold: clampAutoCompactThreshold(Number.isFinite(raw) ? raw : 85) };
+  });
+  const autoCompactAttemptedRef = useRef('');
   const [rewindOpen, setRewindOpen] = useState(false);
   const [initOpen, setInitOpen] = useState(false);
   const [btwState, setBtwState] = useState<{
@@ -929,7 +937,21 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     finally { setBusy(false); }
   }
 
-  async function runCompact(instructions?: string) {
+  useEffect(() => {
+    localStorage.setItem('agy-auto-compact-enabled', String(autoCompact.enabled));
+    localStorage.setItem('agy-auto-compact-threshold', String(autoCompact.threshold));
+  }, [autoCompact]);
+
+  useEffect(() => {
+    if (!session || isViewingOtherUser || running || compacting || !autoCompact.enabled || !contextUsage) return;
+    if (contextUsage.percent < autoCompact.threshold || contextUsage.activeMessageCount < 4) return;
+    const key = `${session.id}:${contextUsage.activeMessageCount}:${contextUsage.compactedAt ?? 0}`;
+    if (autoCompactAttemptedRef.current === key) return;
+    autoCompactAttemptedRef.current = key;
+    void runCompact(undefined, true);
+  }, [session?.id, isViewingOtherUser, running, compacting, autoCompact.enabled, autoCompact.threshold, contextUsage]);
+
+  async function runCompact(instructions?: string, isAuto = false) {
     if (!session || compacting) return;
     setCompacting(true);
     setError('');
@@ -938,19 +960,26 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
         `/api/sessions/${encodeURIComponent(session.id)}/compact`,
         {
           method: 'POST',
-          body: JSON.stringify(instructions ? { instructions } : {}),
+          body: JSON.stringify({
+            ...(instructions ? { instructions } : {}),
+            ...(isAuto ? { auto: true } : {}),
+          }),
         },
       );
       setContextUsage(res.contextUsage);
       if (res.compacted) {
         const page = await fetchMessagePage(session.id, new AbortController().signal);
         setHistory(page);
-        setProviderNotice(`Compacted ${res.compactedMessageCount} message(s) into a fresh context summary.`);
-      } else if (res.reason) {
+        setProviderNotice(
+          `${isAuto ? 'Auto-compacted' : 'Compacted'} ${res.compactedMessageCount} message(s) into a fresh context summary.`,
+        );
+      } else if (res.reason && !isAuto) {
         setProviderNotice(res.reason);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to compact session.');
+      if (!isAuto) {
+        setError(err instanceof Error ? err.message : 'Failed to compact session.');
+      }
     } finally {
       setCompacting(false);
     }
@@ -1897,6 +1926,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
                 usage={contextUsage}
                 compacting={compacting}
                 disabled={running}
+                autoCompact={autoCompact}
+                onAutoCompactChange={setAutoCompact}
                 onCompact={() => void runCompact()}
               />
             )}
@@ -2075,9 +2106,13 @@ const Message = memo(function Message({
   if (message.role === 'tool') return <ToolCallRow item={{ id: message.id, content: message.content }} projectRoot={projectRoot} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />;
   if (message.role === 'system' && message.content.kind === 'compaction') {
     const summaryText = typeof message.content.summary === 'string' ? message.content.summary : '';
+    const isAutoCompaction = message.content.auto === true;
     return (
       <div className="compaction-divider" role="status">
-        <span className="compaction-divider-title"><Minimize2 size={14} /> {String(message.content.text ?? 'Context compacted')}</span>
+        <span className="compaction-divider-title">
+          <Minimize2 size={14} /> {String(message.content.text ?? 'Context compacted')}
+          {isAutoCompaction && <span className="compaction-auto-badge">Auto</span>}
+        </span>
         {summaryText && (
           <details>
             <summary>View compacted summary</summary>

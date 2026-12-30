@@ -120,11 +120,20 @@ test('compaction, /init guide, and /rewind checkpoints (preserving .env)', async
       sessionId,
       user: { id: userId, username: 'tester', role: 'admin', status: 'active' } as never,
       instructions: 'Focus on app.txt changes',
+      auto: true,
     });
     assert.equal(compactRes.compacted, true);
     assert.equal(compactRes.compactedMessageCount, 3);
     assert.equal(compactRes.contextUsage.hasCompactedSummary, true);
     assert.equal(compactRes.contextUsage.activeMessageCount, 0);
+
+    const compactionMsg = db
+      .prepare("SELECT content_json FROM agent_messages WHERE agent_session_id = ? AND role = 'system' ORDER BY created_at DESC LIMIT 1")
+      .get(sessionId) as { content_json: string } | undefined;
+    assert.ok(compactionMsg);
+    const parsedMarker = JSON.parse(compactionMsg.content_json) as { auto?: boolean; text?: string };
+    assert.equal(parsedMarker.auto, true);
+    assert.ok(parsedMarker.text?.startsWith('Auto-compacted'));
 
     const handoff = consumeSessionHandoff(sessionId);
     assert.ok(handoff.includes('Compacted Session Context'));

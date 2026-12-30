@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **Feat**: Add Auto-compact with on/off toggle, configurable % threshold, and automatic post-turn compaction (`ChatSlashFeatures.tsx`, `AgyChatPanel.tsx`, `session-compaction.ts`).
 - **Docs**: Expand `README.md` with feature tables, slash commands, CLI installation guide, toolcall redaction reference, env vars, and npm scripts (`README.md`).
 - **Docs**: Add `CHANGELOG.md` and `update-changelog-on-commit` workspace skill (`CHANGELOG.md`, `.agents/skills/update-changelog-on-commit/SKILL.md`).
 - **UI** (`e57a7e4`): Compact workspace account action buttons (`26px × 26px`) and borderless height-matched Active switch (`UsersSettings.tsx`, `index.css`).
