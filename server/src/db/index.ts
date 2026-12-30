@@ -348,7 +348,7 @@ function runMigrations(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS toolcall_redaction_rules (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
-      scope TEXT NOT NULL CHECK (scope IN ('git_config', 'env_file', 'custom')),
+      scope TEXT NOT NULL CHECK (scope IN ('git_config', 'env_file', 'private_key', 'db_uri', 'custom')),
       path_pattern TEXT NOT NULL DEFAULT '',
       value_pattern TEXT NOT NULL DEFAULT '',
       replacement TEXT NOT NULL DEFAULT '***',
@@ -408,6 +408,26 @@ function runMigrations(db: Database.Database): void {
         DROP TABLE db_connections;
         ALTER TABLE db_connections_next RENAME TO db_connections;
         CREATE INDEX IF NOT EXISTS idx_db_connections_user ON db_connections(user_id);
+      `);
+    }
+    const redactionTable = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='toolcall_redaction_rules'").get() as { sql?: string } | undefined;
+    if (redactionTable?.sql && !redactionTable.sql.includes("'db_uri'")) {
+      db.exec(`
+        CREATE TABLE toolcall_redaction_rules_next (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          scope TEXT NOT NULL CHECK (scope IN ('git_config', 'env_file', 'private_key', 'db_uri', 'custom')),
+          path_pattern TEXT NOT NULL DEFAULT '',
+          value_pattern TEXT NOT NULL DEFAULT '',
+          replacement TEXT NOT NULL DEFAULT '***',
+          enabled INTEGER NOT NULL DEFAULT 1,
+          is_builtin INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        INSERT INTO toolcall_redaction_rules_next SELECT * FROM toolcall_redaction_rules;
+        DROP TABLE toolcall_redaction_rules;
+        ALTER TABLE toolcall_redaction_rules_next RENAME TO toolcall_redaction_rules;
       `);
     }
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_profile'").get()) {

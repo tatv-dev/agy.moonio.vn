@@ -4,7 +4,7 @@ import { Check, Pencil, Plus, Shield, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
 import './ToolcallRulesSettings.css';
 
-type RedactionScope = 'git_config' | 'env_file' | 'custom';
+type RedactionScope = 'git_config' | 'env_file' | 'private_key' | 'db_uri' | 'custom';
 
 interface ToolcallRedactionRule {
   id: string;
@@ -30,6 +30,8 @@ interface RulePreset {
 const SCOPE_LABELS: Record<RedactionScope, string> = {
   git_config: 'Git config',
   env_file: '.env file',
+  private_key: 'Private / SSH keys',
+  db_uri: 'DB / Cache URIs',
   custom: 'Custom regex',
 };
 
@@ -37,11 +39,15 @@ const SCOPE_OPTIONS: Array<{ value: RedactionScope; title: string; desc: string 
   { value: 'custom', title: 'Custom regex', desc: 'Match any regex pattern in matching files' },
   { value: 'git_config', title: 'Git config', desc: 'Mask remote URL tokens, extraheader & keys' },
   { value: 'env_file', title: '.env file', desc: 'Mask right-hand side (KEY=value) lines' },
+  { value: 'private_key', title: 'Private / SSH keys', desc: 'Mask PEM & OpenSSH private key bodies' },
+  { value: 'db_uri', title: 'DB / Cache URIs', desc: 'Mask MariaDB, MySQL, Postgres, SQL, Mongo, Redis' },
 ];
 
 const DEFAULT_SAMPLES: Record<RedactionScope, string> = {
   git_config: '[remote "origin"]\n  url = https://user:ghp_secretToken123@github.com/org/repo.git\n  extraheader = AUTHORIZATION: basic dXNlcjpwYXNz',
   env_file: '# Database config\nDB_PASSWORD=super_secret_123\nexport API_KEY="sk_live_987654"\nEMPTY_VAR=',
+  private_key: '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\nsecret-key-body-material\n-----END OPENSSH PRIVATE KEY-----',
+  db_uri: 'mariadb://root:maria_pass@127.0.0.1:3306/app\npostgres://pguser:pg_pass@db:5432/main\nmysql://admin:mysql_pass@db:3306/prod\nsqlserver://sa:mssql_pass@10.0.0.5:1433/erp\nredis://:redis_pass@cache:6379/0\nServer=10.0.0.5;Database=erp;User Id=sa;Password=ado_secret;',
   custom: 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secretPayload.sig\nSTRIPE_KEY=sk_live_51NxSecretKey999',
 };
 
@@ -124,6 +130,36 @@ function previewEnv(text: string, replacement = '***'): string {
     .join('\n');
 }
 
+function previewPrivateKey(text: string, replacement = '***'): string {
+  let out = text.replace(
+    /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)([\s\S]*?)(-----END [A-Z0-9 ]*PRIVATE KEY-----)/g,
+    `$1\n${replacement}\n$3`,
+  );
+  out = out.replace(
+    /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----\\n)([\s\S]*?)(\\n-----END [A-Z0-9 ]*PRIVATE KEY-----)/g,
+    `$1${replacement}$3`,
+  );
+  return out;
+}
+
+const DB_SCHEME_PATTERN =
+  '(?:jdbc:)?(?:postgres(?:ql)?|psql|mysql2?|mariadb|mssql|sqlserver|sql|mongodb(?:\\+srv)?|redis[s]?|valkey[s]?|amqp[s]?|clickhouse|cockroachdb|oracle|cassandra|neo4j(?:\\+s)?)';
+const DB_URI_CRED_RE = new RegExp(`(${DB_SCHEME_PATTERN}:\\/\\/[^\\/\\s:@]*:)([^\\/\\s@]+)(@)`, 'gi');
+const DB_URI_QUERY_PW_RE = new RegExp(`(${DB_SCHEME_PATTERN}:\\/\\/[^\\s"'` + '`' + `]+[?&](?:password|passwd|pwd)=)([^&#\\s"'` + '`' + `]+)`, 'gi');
+
+function previewDbUri(text: string, replacement = '***'): string {
+  let out = text.replace(DB_URI_CRED_RE, `$1${replacement}$3`);
+  out = out.replace(DB_URI_QUERY_PW_RE, `$1${replacement}`);
+  out = out
+    .split(/\r?\n/)
+    .map((line) => {
+      if (!/\b(?:Server|Data Source|Database|Initial Catalog|User Id|Uid)\s*=|jdbc:/i.test(line)) return line;
+      return line.replace(/(\b(?:Password|Pwd)\s*=\s*)([^;\r\n"']+)/gi, `$1${replacement}`);
+    })
+    .join('\n');
+  return out;
+}
+
 function previewRule(
   scope: RedactionScope,
   text: string,
@@ -137,6 +173,14 @@ function previewRule(
   }
   if (scope === 'env_file') {
     const output = previewEnv(text, rep);
+    return { output, changed: output !== text, regexError: '' };
+  }
+  if (scope === 'private_key') {
+    const output = previewPrivateKey(text, rep);
+    return { output, changed: output !== text, regexError: '' };
+  }
+  if (scope === 'db_uri') {
+    const output = previewDbUri(text, rep);
     return { output, changed: output !== text, regexError: '' };
   }
   if (!valuePattern.trim()) {
@@ -170,6 +214,22 @@ function renderRuleSummary(rule: ToolcallRedactionRule) {
       <div className="tcr-card-examples">
         <span>Masks right-hand side (RHS) of every KEY=value line:</span>
         <code>DB_PASSWORD=secret → DB_PASSWORD={rep}</code>
+      </div>
+    );
+  }
+  if (rule.scope === 'private_key') {
+    return (
+      <div className="tcr-card-examples">
+        <span>Masks PEM &amp; OpenSSH private key bodies:</span>
+        <code>-----BEGIN PRIVATE KEY----- ... → -----BEGIN PRIVATE KEY----- {rep} -----END PRIVATE KEY-----</code>
+      </div>
+    );
+  }
+  if (rule.scope === 'db_uri') {
+    return (
+      <div className="tcr-card-examples">
+        <span>Masks passwords in MariaDB, MySQL, Postgres, SQL/MSSQL, MongoDB, Redis &amp; ADO.NET strings:</span>
+        <code>mariadb://user:pass@host/db → mariadb://user:{rep}@host/db</code>
       </div>
     );
   }

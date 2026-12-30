@@ -31,7 +31,7 @@ test('toolcall redaction masks git config tokens, .env RHS values, and custom pa
 
   invalidateRedactionCache();
   const initial = listRedactionRules();
-  assert.equal(initial.length, 2);
+  assert.equal(initial.length, 4);
   assert.ok(initial.every(r => r.enabled && r.isBuiltin));
 
   // 1. Git config tokens & credentials
@@ -107,4 +107,35 @@ test('toolcall redaction masks git config tokens, .env RHS values, and custom pa
 
   assert.throws(() => deleteRedactionRule('builtin-env-file'), /Built-in/);
   assert.equal(deleteRedactionRule(custom.id), true);
+
+  // 5. Built-in private_key & db_uri rules (MariaDB, MySQL, Postgres, SQL/MSSQL, MongoDB, Redis, ADO.NET)
+  const pem = [
+    '-----BEGIN OPENSSH PRIVATE KEY-----',
+    'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ==',
+    'secret-key-body-line',
+    '-----END OPENSSH PRIVATE KEY-----',
+  ].join('\n');
+  const redactedPem = redactToolOutput(pem, { filePath: 'deploy/id_ed25519' });
+  assert.match(redactedPem, /-----BEGIN OPENSSH PRIVATE KEY-----\n\*\*\*\n-----END OPENSSH PRIVATE KEY-----/);
+  assert.doesNotMatch(redactedPem, /secret-key-body-line/);
+
+  const dbLines = [
+    'mariadb://root:maria_pass@127.0.0.1:3306/app',
+    'mysql://admin:mysql_pass@db.internal:3306/prod',
+    'postgres://pguser:pg_pass@localhost:5432/main',
+    'postgresql://pg2:pg2_pass@localhost:5432/main',
+    'mssql://sa:mssql_pass@10.0.0.5:1433/erp',
+    'sqlserver://sa:sqlsrv_pass@10.0.0.5:1433/erp',
+    'sql://app:sql_pass@10.0.0.6:3306/db',
+    'mongodb+srv://mongo:mongo_pass@cluster.example.net/app',
+    'redis://:redis_pass@cache:6379/0',
+    'Server=10.0.0.5;Database=erp;User Id=sa;Password=ado_secret_pass;',
+  ].join('\n');
+  const redactedDbs = redactToolOutput(dbLines, { filePath: 'config/databases.yml' });
+  for (const secret of ['maria_pass', 'mysql_pass', 'pg_pass', 'pg2_pass', 'mssql_pass', 'sqlsrv_pass', 'sql_pass', 'mongo_pass', 'redis_pass', 'ado_secret_pass']) {
+    assert.equal(redactedDbs.includes(secret), false, `Expected ${secret} to be masked`);
+  }
+  assert.match(redactedDbs, /mariadb:\/\/root:\*\*\*@127\.0\.0\.1:3306\/app/);
+  assert.match(redactedDbs, /postgres:\/\/pguser:\*\*\*@localhost:5432\/main/);
+  assert.match(redactedDbs, /Password=\*\*\*;/);
 });

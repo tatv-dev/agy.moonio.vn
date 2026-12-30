@@ -320,7 +320,7 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
 
   const ruleBody = z.object({
     name: z.string().trim().min(1).max(120),
-    scope: z.enum(['git_config', 'env_file', 'custom']),
+    scope: z.enum(['git_config', 'env_file', 'private_key', 'db_uri', 'custom']),
     pathPattern: z.string().max(500).default(''),
     valuePattern: z.string().max(200).default(''),
     replacement: z.string().min(1).max(64).default('***'),

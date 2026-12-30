@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { getDb } from '../db/index.js';
 
-export type RedactionScope = 'git_config' | 'env_file' | 'custom';
+export type RedactionScope = 'git_config' | 'env_file' | 'private_key' | 'db_uri' | 'custom';
 
 export interface ToolcallRedactionRule {
   id: string;
@@ -60,6 +60,8 @@ function ensureBuiltins(): void {
   `);
   insert.run('builtin-git-config', 'Git config tokens & credentials', 'git_config', '**/.git/config, **/.gitconfig, **/.git-credentials', '', '***', now, now);
   insert.run('builtin-env-file', 'Environment files (.env)', 'env_file', '**/.env, **/.env.*', '', '***', now + 1, now + 1);
+  insert.run('builtin-private-key', 'Private keys & SSH keys', 'private_key', '**/*.pem, **/*.key, **/*.p12, **/.ssh/id_*, **/.ssh/*_key', '', '***', now + 2, now + 2);
+  insert.run('builtin-db-uri', 'Database & cache connection strings', 'db_uri', '', '', '***', now + 3, now + 3);
 }
 
 export function listRedactionRules(): ToolcallRedactionRule[] {
@@ -85,7 +87,9 @@ function validateRuleInput(input: RedactionRuleInput, existing?: ToolcallRedacti
   const name = (input.name ?? existing?.name ?? '').trim();
   if (!name || name.length > 120) throw new Error('Rule name must be 1–120 characters.');
   const scope = input.scope ?? existing?.scope ?? 'custom';
-  if (scope !== 'git_config' && scope !== 'env_file' && scope !== 'custom') throw new Error('Invalid rule scope.');
+  if (scope !== 'git_config' && scope !== 'env_file' && scope !== 'private_key' && scope !== 'db_uri' && scope !== 'custom') {
+    throw new Error('Invalid rule scope.');
+  }
   const pathPattern = (input.pathPattern ?? existing?.pathPattern ?? '').trim();
   if (pathPattern.length > 500) throw new Error('Path pattern is too long.');
   const valuePattern = (input.valuePattern ?? existing?.valuePattern ?? '').trim();
@@ -211,6 +215,36 @@ export function redactEnvText(text: string, replacement = '***'): string {
     .join('\n');
 }
 
+export function redactPrivateKeyText(text: string, replacement = '***'): string {
+  let out = text.replace(
+    /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)([\s\S]*?)(-----END [A-Z0-9 ]*PRIVATE KEY-----)/g,
+    `$1\n${replacement}\n$3`,
+  );
+  out = out.replace(
+    /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----\\n)([\s\S]*?)(\\n-----END [A-Z0-9 ]*PRIVATE KEY-----)/g,
+    `$1${replacement}$3`,
+  );
+  return out;
+}
+
+const DB_SCHEME_PATTERN =
+  '(?:jdbc:)?(?:postgres(?:ql)?|psql|mysql2?|mariadb|mssql|sqlserver|sql|mongodb(?:\\+srv)?|redis[s]?|valkey[s]?|amqp[s]?|clickhouse|cockroachdb|oracle|cassandra|neo4j(?:\\+s)?)';
+const DB_URI_CRED_RE = new RegExp(`(${DB_SCHEME_PATTERN}:\\/\\/[^\\/\\s:@]*:)([^\\/\\s@]+)(@)`, 'gi');
+const DB_URI_QUERY_PW_RE = new RegExp(`(${DB_SCHEME_PATTERN}:\\/\\/[^\\s"'` + '`' + `]+[?&](?:password|passwd|pwd)=)([^&#\\s"'` + '`' + `]+)`, 'gi');
+
+export function redactDbUriText(text: string, replacement = '***'): string {
+  let out = text.replace(DB_URI_CRED_RE, `$1${replacement}$3`);
+  out = out.replace(DB_URI_QUERY_PW_RE, `$1${replacement}`);
+  out = out
+    .split(/\r?\n/)
+    .map((line) => {
+      if (!/\b(?:Server|Data Source|Database|Initial Catalog|User Id|Uid)\s*=|jdbc:/i.test(line)) return line;
+      return line.replace(/(\b(?:Password|Pwd)\s*=\s*)([^;\r\n"']+)/gi, `$1${replacement}`);
+    })
+    .join('\n');
+  return out;
+}
+
 export function redactToolOutput(text: string, ctx?: { filePath?: string; command?: string; toolName?: string }): string {
   if (!text) return text;
   let rules: ToolcallRedactionRule[];
@@ -243,6 +277,16 @@ export function redactToolOutput(text: string, ctx?: { filePath?: string; comman
             return m && matchesPathPattern(m[1], rule.pathPattern) ? redactEnvText(line, rule.replacement) : line;
           })
           .join('\n');
+      }
+    } else if (rule.scope === 'private_key') {
+      const matched =
+        !rule.pathPattern ||
+        matchesPathPattern(ctx?.filePath, rule.pathPattern) ||
+        /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(out);
+      if (matched) out = redactPrivateKeyText(out, rule.replacement);
+    } else if (rule.scope === 'db_uri') {
+      if (!rule.pathPattern || matchesPathPattern(ctx?.filePath, rule.pathPattern)) {
+        out = redactDbUriText(out, rule.replacement);
       }
     } else if (rule.scope === 'custom' && rule.valuePattern) {
       if (!rule.pathPattern || matchesPathPattern(ctx?.filePath, rule.pathPattern)) {
