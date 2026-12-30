@@ -1,6 +1,6 @@
 import { PasswordForm } from './SecuritySettings';
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import { Bot, Check, ChevronDown, Database, Eye, EyeOff, FolderOpen, KeyRound, Pencil, Plus, Send, Server, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, Database, Eye, EyeOff, FolderOpen, KeyRound, Pencil, Plus, Send, Server, Trash2, Users, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import type { AuthUser, Project, ToolPermissions } from '../lib/types';
 
@@ -115,7 +115,7 @@ function AllowedPathsEditor({
         <input
           type="text"
           list={suggestions.length ? listId : undefined}
-          placeholder="/srv/projects/my-app"
+          placeholder="Enter folder path"
           value={draft}
           onChange={(e) => onDraftChange(e.target.value)}
           onKeyDown={(e) => {
@@ -132,7 +132,8 @@ function AllowedPathsEditor({
           disabled={disabled || !draft.trim()}
           onClick={addPath}
         >
-          <Plus size={13} /> Add
+          <Plus size={14} aria-hidden="true" />
+          <span>Add</span>
         </button>
       </div>
       {suggestions.length > 0 && (
@@ -406,8 +407,9 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
         <div className="settings-card-toolbar">
           <header className="settings-card-heading"><Users size={17} /><h3 id="users-heading">Workspace accounts</h3></header>
           {!creating && (
-            <button type="button" className="ui-button settings-secondary settings-icon-btn" aria-label="New account" title="New account" onClick={() => { setCreating(true); setError(''); setNotice(''); }}>
-              <UserPlus size={16} aria-hidden="true" />
+            <button type="button" className="ui-button settings-secondary settings-compact-btn" aria-label="Add account" title="Add account" onClick={() => { setCreating(true); setError(''); setNotice(''); }}>
+              <Plus size={14} aria-hidden="true" />
+              <span>Add</span>
             </button>
           )}
         </div>
@@ -512,7 +514,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
               return (
                 <li key={u.id}>
                   <div className="settings-card-toolbar">
-                    <div>
+                    <div className="users-account-info">
                       <strong>{u.username}{isSelf ? ' (you)' : ''}</strong>
                       <div className="users-badges">
                         <span className="settings-status" data-tone={u.role === 'admin' ? 'positive' : undefined}>

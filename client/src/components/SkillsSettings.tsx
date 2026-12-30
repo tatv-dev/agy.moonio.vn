@@ -338,12 +338,12 @@ export function SkillsSettings({
             <button
               type="button"
               className="ui-button settings-secondary settings-compact-btn"
-              aria-label="New skill"
-              title="New skill"
+              aria-label="Add skill"
+              title="Add skill"
               onClick={openCreate}
             >
               <Plus size={14} aria-hidden="true" />
-              <span>New</span>
+              <span>Add</span>
             </button>
           )}
         </div>

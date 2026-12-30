@@ -350,11 +350,14 @@ export function ToolcallRulesSettings() {
         <div className="settings-actions">
           <button
             type="button"
-            className="ui-button work-primary"
+            className="ui-button settings-secondary settings-compact-btn"
+            aria-label="Add rule"
+            title="Add rule"
             disabled={busy}
             onClick={openNewForm}
           >
-            <Plus size={14} /> Add rule
+            <Plus size={14} aria-hidden="true" />
+            <span>Add</span>
           </button>
         </div>
       </div>
@@ -367,7 +370,7 @@ export function ToolcallRulesSettings() {
       {loading ? (
         <p className="tcr-empty">Loading rules…</p>
       ) : rules.length === 0 ? (
-        <p className="tcr-empty">No rules configured. Click &ldquo;Add rule&rdquo; to create one.</p>
+        <p className="tcr-empty">No rules configured. Click &ldquo;Add&rdquo; to create one.</p>
       ) : (
         <div className="tcr-list">
           {rules.map((rule) => (

@@ -471,8 +471,9 @@ function AgyAccount({ projects, onRoutingChanged }: { projects: Project[]; onRou
         maxLength={64}
         disabled={busy}
       />
-      <button type="submit" className="ui-button settings-secondary" disabled={busy || !newProfileName.trim()}>
-        <Plus size={14} /> Add profile
+      <button type="submit" className="ui-button settings-secondary settings-compact-btn" aria-label="Add profile" disabled={busy || !newProfileName.trim()}>
+        <Plus size={14} aria-hidden="true" />
+        <span>Add</span>
       </button>
     </form>
   </section>;

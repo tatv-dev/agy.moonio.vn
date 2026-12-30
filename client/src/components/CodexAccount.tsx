@@ -88,7 +88,10 @@ export function CodexAccount({ onChange }: { onChange: (state: CodexAccountState
     </ul>
     {data?.canManage && <form className="agy-profile-add" onSubmit={e => { e.preventDefault(); if (name.trim() && !saving) void save({ name: name.trim() }); }}>
       <input aria-label="New profile name" maxLength={64} value={name} disabled={saving} onChange={e => setName(e.target.value)} placeholder="Profile name" required />
-      <button className={iconButton} title="Add profile" aria-label="Add profile" disabled={saving || !name.trim()}><Plus size={16} /></button>
+      <button className="ui-button settings-secondary settings-compact-btn" title="Add profile" aria-label="Add profile" disabled={saving || !name.trim()}>
+        <Plus size={14} aria-hidden="true" />
+        <span>Add</span>
+      </button>
     </form>}
   </section>;
 }
