@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **Feat**: Add **OpenCode CLI** status check, version check, npm update check & 1-click update to **Settings → Server** alongside AGY and Codex (`config.ts`, `runtime-status.ts`, `system/routes.ts`, `ServerSettings.tsx`).
 - **Feat**: Add **OpenCode Zen** preset (`https://opencode.ai/zen/v1`), update DeepSeek default model to `deepseek-flash`, and recognize `1M` context window for DeepSeek models (`external/store.ts`, `session-compaction.ts`).
 - **UI**: Add compact cached **Usage** pill on the left above the chat composer, balanced with Context Meter / Compact on the right (`AgyQuota.tsx`, `AgyChatPanel.tsx`, `ChatSlashFeatures.css`).
 - **Refactor**: Introduce shared UI primitive components (`UiButton`, `UiSwitch`, `UiSelect`, `UiBadge`, `UiTooltipHeading`) in `client/src/components/ui` and standardize `ToolcallRulesSettings`, `UsersSettings`, and `ChatSlashFeatures` for consistent desktop & mobile UI/UX.

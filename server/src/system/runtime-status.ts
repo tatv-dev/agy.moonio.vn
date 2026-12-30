@@ -9,10 +9,11 @@ import { applyRunAsEnv, wrapCliCommand } from './cli-identity.js';
 type CliState = 'available' | 'unavailable' | 'unknown';
 type AuthState = 'signed_in' | 'signed_out' | 'unknown';
 
-type RuntimeStatus = { id: 'agy' | 'codex'; cli: CliState; auth: AuthState; detail: string; version?: string };
+type RuntimeId = 'agy' | 'codex' | 'opencode';
+type RuntimeStatus = { id: RuntimeId; cli: CliState; auth: AuthState; detail: string; version?: string };
 
 export type CliUpdateInfo = {
-  id: 'agy' | 'codex';
+  id: RuntimeId;
   currentVersion: string | null;
   latestVersion: string | null;
   updateAvailable: boolean;
@@ -20,7 +21,7 @@ export type CliUpdateInfo = {
 };
 
 export type CliUpdateResult = {
-  id: 'agy' | 'codex';
+  id: RuntimeId;
   ok: boolean;
   previousVersion: string | null;
   version: string | null;
@@ -199,7 +200,59 @@ function extractAgyCliReleaseVersion(payload: unknown): string | null {
   return null;
 }
 
-export async function checkCliUpdate(id: 'agy' | 'codex', currentVersion?: string): Promise<CliUpdateInfo> {
+export async function checkOpenCodeRuntime(): Promise<RuntimeStatus> {
+  const verProbe = await probe(config.opencodeBin, ['--version'], { timeout: 3000 });
+  const cli = cliState(verProbe.code);
+  if (cli !== 'available') {
+    return {
+      id: 'opencode',
+      cli,
+      auth: 'unknown',
+      detail: cli === 'unavailable'
+        ? 'OpenCode CLI is not installed or not found in PATH (OPENCODE_BIN).'
+        : 'OpenCode CLI did not complete its version check successfully.',
+    };
+  }
+  const version = parseSemver(verProbe.output) ?? 'installed';
+  if (process.env.OPENCODE_API_KEY?.trim()) {
+    return {
+      id: 'opencode',
+      cli,
+      auth: 'signed_in',
+      version,
+      detail: 'OpenCode CLI is runnable and OPENCODE_API_KEY is configured.',
+    };
+  }
+  const authProbe = await probe(config.opencodeBin, ['auth', 'list'], { timeout: 4000, maxBuffer: 16 * 1024 });
+  if (authProbe.code === 0) {
+    const out = authProbe.output.trim();
+    if (!out || /no (?:credentials|providers|auth)|0 credentials/i.test(out)) {
+      return {
+        id: 'opencode',
+        cli,
+        auth: 'signed_out',
+        version,
+        detail: 'OpenCode CLI is installed, but no provider credentials are signed in yet. Run `opencode` and `/connect`.',
+      };
+    }
+    return {
+      id: 'opencode',
+      cli,
+      auth: 'signed_in',
+      version,
+      detail: 'OpenCode CLI is runnable and reports configured provider credentials.',
+    };
+  }
+  return {
+    id: 'opencode',
+    cli,
+    auth: 'unknown',
+    version,
+    detail: 'OpenCode CLI responds, but sign-in status could not be verified automatically.',
+  };
+}
+
+export async function checkCliUpdate(id: RuntimeId, currentVersion?: string): Promise<CliUpdateInfo> {
   const cur = currentVersion ? parseSemver(currentVersion) : null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
@@ -221,14 +274,16 @@ export async function checkCliUpdate(id: 'agy' | 'codex', currentVersion?: strin
       };
     }
 
-    const res = await fetch('https://registry.npmjs.org/@openai/codex/latest', {
+    const pkg = id === 'opencode' ? '@opencode/cli' : '@openai/codex';
+    const label = id === 'opencode' ? 'OpenCode' : 'Codex';
+    const res = await fetch(`https://registry.npmjs.org/${pkg}/latest`, {
       signal: controller.signal,
       headers: { accept: 'application/json' },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = (await res.json()) as { version?: unknown };
     const latest = typeof json.version === 'string' ? parseSemver(json.version) : null;
-    if (!latest) return { id, currentVersion: cur, latestVersion: null, updateAvailable: false, error: 'Could not parse latest Codex CLI version.' };
+    if (!latest) return { id, currentVersion: cur, latestVersion: null, updateAvailable: false, error: `Could not parse latest ${label} CLI version.` };
     return {
       id,
       currentVersion: cur,
@@ -248,7 +303,30 @@ export async function checkCliUpdate(id: 'agy' | 'codex', currentVersion?: strin
   }
 }
 
-export async function updateCli(id: 'agy' | 'codex'): Promise<CliUpdateResult> {
+export async function updateCli(id: RuntimeId): Promise<CliUpdateResult> {
+  if (id === 'opencode') {
+    const before = await checkOpenCodeRuntime();
+    const prev = before.version && before.version !== 'unavailable' ? before.version : null;
+    const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const run = await probe(npmBin, ['install', '-g', '@opencode/cli@latest'], {
+      timeout: 120_000,
+      maxBuffer: 256 * 1024,
+    });
+    const after = await checkOpenCodeRuntime();
+    const next = after.version && after.version !== 'unavailable' ? after.version : null;
+    const ok = run.code === 0 && after.cli === 'available';
+    const lastLine = run.output.trim().split(/\r?\n/).filter(Boolean).pop() ?? '';
+    return {
+      id,
+      ok,
+      previousVersion: prev,
+      version: next,
+      detail: ok
+        ? (lastLine || `OpenCode CLI updated to ${next ?? 'latest'}.`)
+        : (lastLine || `OpenCode CLI update failed (exit ${String(run.code ?? 'error')}).`),
+    };
+  }
+
   if (id === 'agy') {
     const before = await checkAgyVersion();
     const prev = parseSemver(before.version) ?? (before.version !== 'unavailable' ? before.version : null);

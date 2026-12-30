@@ -32,6 +32,7 @@ const EnvSchema = z.object({
   CODEX_BIN: z.string().trim().default(''),
   CODEX_RUN_AS: z.string().trim().regex(/^(?:[a-z_][a-z0-9._-]{0,31}:[a-z_][a-z0-9._-]{0,31})?$/i, 'Use user:group or leave empty').default(''),
   CODEX_OWNER: z.string().trim().default(''),
+  OPENCODE_BIN: z.string().trim().default('opencode'),
   GITHUB_APP_CLIENT_ID: z.string().trim().default(''),
   GITHUB_APP_CLIENT_SECRET: z.string().trim().default(''),
   GITHUB_APP_CALLBACK_URL: z.string().trim().default(''),
@@ -124,6 +125,7 @@ export const config = {
   agyRunAs: raw.AGY_RUN_AS,
   cloudflaredBin: raw.CLOUDFLARED_BIN,
   codex: { runAs: raw.CODEX_RUN_AS, bin: raw.CODEX_BIN, owner: raw.CODEX_OWNER, home: codexHome, ownerFile: codexProfileOwner },
+  opencodeBin: raw.OPENCODE_BIN,
   github: {
     clientId: raw.GITHUB_APP_CLIENT_ID,
     clientSecret: raw.GITHUB_APP_CLIENT_SECRET,

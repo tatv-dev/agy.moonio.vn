@@ -17,7 +17,7 @@ import {
 import { listExternalProviders } from '../external/store.js';
 import { diagnosticCache } from './diagnostic-cache.js';
 import { historyCaches } from './cli-history-cache.js';
-import { checkAgyRuntime, checkAgyVersion, checkCliUpdate, checkCodexRuntime, updateCli } from './runtime-status.js';
+import { checkAgyRuntime, checkAgyVersion, checkCliUpdate, checkCodexRuntime, checkOpenCodeRuntime, updateCli } from './runtime-status.js';
 import {
   AGY_QUOTA_TTL_MS,
   fetchAgyProfileQuota,
@@ -47,12 +47,17 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
   const runtimeReadiness = diagnosticCache(async () => {
     const agy = await agyVersion.get();
     const service = getServiceIdentity();
-    const [agyStatus, codex] = await Promise.all([checkAgyRuntime(agy.cli, undefined, agy.version), checkCodexRuntime()]);
+    const [agyStatus, codex, opencode] = await Promise.all([
+      checkAgyRuntime(agy.cli, undefined, agy.version),
+      checkCodexRuntime(),
+      checkOpenCodeRuntime(),
+    ]);
     return {
       checkedAt: agy.checkedAt < codex.checkedAt ? agy.checkedAt : codex.checkedAt,
       runtimes: [
         { ...agyStatus, runAs: getCliRunAs('agy') || service.label },
         { ...codex.runtime, runAs: getCliRunAs('codex') || service.label },
+        { ...opencode },
       ],
     };
   });
@@ -77,7 +82,9 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
       ...data,
       runtimes: data.runtimes.map(r => r.id === 'codex'
         ? { ...r, runAs: getCliRunAs('codex') || service.label, liveProcesses: liveCodex }
-        : { ...r, runAs: getCliRunAs('agy') || service.label }),
+        : r.id === 'agy'
+          ? { ...r, runAs: getCliRunAs('agy') || service.label }
+          : { ...r }),
     };
   });
 
@@ -89,11 +96,13 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
     const data = await runtimeReadiness.get();
     const agyVer = data.runtimes.find(r => r.id === 'agy')?.version;
     const codexVer = data.runtimes.find(r => r.id === 'codex')?.version;
-    const [agy, codex] = await Promise.all([
+    const opencodeVer = data.runtimes.find(r => r.id === 'opencode')?.version;
+    const [agy, codex, opencode] = await Promise.all([
       checkCliUpdate('agy', agyVer),
       checkCliUpdate('codex', codexVer),
+      checkCliUpdate('opencode', opencodeVer),
     ]);
-    return { checkedAt: new Date().toISOString(), updates: { agy, codex } };
+    return { checkedAt: new Date().toISOString(), updates: { agy, codex, opencode } };
   });
 
   app.post('/api/system/runtime-update', {
@@ -102,8 +111,8 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
   }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
     const id = (req.body as { id?: unknown } | undefined)?.id;
-    if (id !== 'agy' && id !== 'codex') {
-      return reply.code(400).send({ error: 'Invalid runtime ID. Expected "agy" or "codex".' });
+    if (id !== 'agy' && id !== 'codex' && id !== 'opencode') {
+      return reply.code(400).send({ error: 'Invalid runtime ID. Expected "agy", "codex", or "opencode".' });
     }
     const result = await updateCli(id);
     if (id === 'codex' && result.ok) stopCodex();

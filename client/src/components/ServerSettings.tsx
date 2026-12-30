@@ -3,11 +3,12 @@ import { AlertTriangle, ArrowUpCircle, Check, ChevronDown, Database, FolderCheck
 import { api } from '../lib/api';
 import type { AllowedRoot } from '../lib/types';
 
-type RuntimeCheck = { runAs?: string; liveProcesses?: { profileId: string; pid: number; runAs: string }[]; id: 'agy' | 'codex'; cli: 'available' | 'unavailable' | 'unknown'; auth: 'signed_in' | 'signed_out' | 'unknown'; version?: string; detail: string };
+type RuntimeId = 'agy' | 'codex' | 'opencode';
+type RuntimeCheck = { runAs?: string; liveProcesses?: { profileId: string; pid: number; runAs: string }[]; id: RuntimeId; cli: 'available' | 'unavailable' | 'unknown'; auth: 'signed_in' | 'signed_out' | 'unknown'; version?: string; detail: string };
 type RuntimeStatus = { checkedAt: number | string; runtimes: RuntimeCheck[] };
-type CliUpdateInfo = { id: 'agy' | 'codex'; currentVersion: string | null; latestVersion: string | null; updateAvailable: boolean; error?: string };
-type RuntimeUpdatesResponse = { checkedAt: string; updates: { agy: CliUpdateInfo; codex: CliUpdateInfo } };
-type CliUpdateResult = { id: 'agy' | 'codex'; ok: boolean; previousVersion: string | null; version: string | null; detail: string };
+type CliUpdateInfo = { id: RuntimeId; currentVersion: string | null; latestVersion: string | null; updateAvailable: boolean; error?: string };
+type RuntimeUpdatesResponse = { checkedAt: string; updates: { agy: CliUpdateInfo; codex: CliUpdateInfo; opencode?: CliUpdateInfo } };
+type CliUpdateResult = { id: RuntimeId; ok: boolean; previousVersion: string | null; version: string | null; detail: string };
 type CacheStatus = { caches: { id: string; label: string; location?: string; provider?: string; locations?: string[]; entries: number; bytes?: number }[] };
 
 function formatBytes(bytes?: number): string {
@@ -50,7 +51,7 @@ type DirectoryAccessResponse = {
   sandbox?: { status: 'ok' | 'failed' | 'skipped'; detail: string };
 };
 
-const runtimeLabel = { agy: 'Antigravity · AGY', codex: 'OpenAI · Codex' };
+const runtimeLabel: Record<RuntimeId, string> = { agy: 'Antigravity · AGY', codex: 'OpenAI · Codex', opencode: 'OpenCode CLI' };
 const cliLabel = { available: 'Runnable', unavailable: 'Unavailable', unknown: 'Not verified' };
 const authLabel = { signed_in: 'Signed in', signed_out: 'Not signed in', unknown: 'Not verified' };
 const pathKindLabel: Record<DirectoryAccessEntry['kind'], string> = {
@@ -81,7 +82,7 @@ export function ServerSettings({ roots }: { roots: AllowedRoot[]; onOpenAccounts
   const [clearing, setClearing] = useState<string>();
   const [updates, setUpdates] = useState<RuntimeUpdatesResponse['updates']>();
   const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [updatingId, setUpdatingId] = useState<'agy' | 'codex'>();
+  const [updatingId, setUpdatingId] = useState<RuntimeId>();
   const [updateNotice, setUpdateNotice] = useState('');
   const [updateError, setUpdateError] = useState('');
 
@@ -260,7 +261,7 @@ export function ServerSettings({ roots }: { roots: AllowedRoot[]; onOpenAccounts
     }
   }
 
-  async function runCliUpdate(id: 'agy' | 'codex') {
+  async function runCliUpdate(id: RuntimeId) {
     if (updatingId || checkingUpdates) return;
     if (!window.confirm(`Update ${runtimeLabel[id]} to the latest version?`)) return;
     setUpdatingId(id);
