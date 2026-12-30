@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, ChevronDown, Pencil, Plus, Shield, Trash2, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Check, Pencil, Plus, Shield, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
+import './ToolcallRulesSettings.css';
 
 type RedactionScope = 'git_config' | 'env_file' | 'custom';
 
@@ -15,39 +17,166 @@ interface ToolcallRedactionRule {
   isBuiltin: boolean;
 }
 
+interface RulePreset {
+  label: string;
+  name: string;
+  scope: RedactionScope;
+  pathPattern: string;
+  valuePattern: string;
+  replacement: string;
+  sampleInput: string;
+}
+
 const SCOPE_LABELS: Record<RedactionScope, string> = {
   git_config: 'Git config',
   env_file: '.env file',
   custom: 'Custom regex',
 };
 
-function renderRuleExamples(scope: RedactionScope, replacement: string, valuePattern?: string) {
+const SCOPE_OPTIONS: Array<{ value: RedactionScope; title: string; desc: string }> = [
+  { value: 'custom', title: 'Custom regex', desc: 'Match any regex pattern in matching files' },
+  { value: 'git_config', title: 'Git config', desc: 'Mask remote URL tokens, extraheader & keys' },
+  { value: 'env_file', title: '.env file', desc: 'Mask right-hand side (KEY=value) lines' },
+];
+
+const DEFAULT_SAMPLES: Record<RedactionScope, string> = {
+  git_config: '[remote "origin"]\n  url = https://user:ghp_secretToken123@github.com/org/repo.git\n  extraheader = AUTHORIZATION: basic dXNlcjpwYXNz',
+  env_file: '# Database config\nDB_PASSWORD=super_secret_123\nexport API_KEY="sk_live_987654"\nEMPTY_VAR=',
+  custom: 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secretPayload.sig\nSTRIPE_KEY=sk_live_51NxSecretKey999',
+};
+
+const RULE_PRESETS: RulePreset[] = [
+  {
+    label: 'API Key (sk_live / sk_test)',
+    name: 'Stripe / OpenAI API keys',
+    scope: 'custom',
+    pathPattern: '',
+    valuePattern: '\\b(?:sk_live|sk_test|sk-proj)-[A-Za-z0-9_-]{8,}\\b',
+    replacement: '***',
+    sampleInput: 'STRIPE_KEY=sk_live_51NxSecretKey999\nOPENAI_KEY=sk-proj-AbCdEf1234567890',
+  },
+  {
+    label: 'Bearer / JWT Token',
+    name: 'Bearer & JWT tokens',
+    scope: 'custom',
+    pathPattern: '',
+    valuePattern: '(?<=Bearer\\s+)[A-Za-z0-9._-]+',
+    replacement: '***',
+    sampleInput: 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload123.sig456',
+  },
+  {
+    label: 'GitHub / GitLab Token',
+    name: 'GitHub & GitLab PATs',
+    scope: 'custom',
+    pathPattern: '',
+    valuePattern: '\\b(?:ghp|gho|github_pat|glpat)[_-][A-Za-z0-9_-]{10,}\\b',
+    replacement: '***',
+    sampleInput: 'GITHUB_TOKEN=ghp_1234567890abcdefg\nGITLAB_TOKEN=glpat-secret_token_99',
+  },
+  {
+    label: 'YAML / JSON Secret',
+    name: 'YAML & JSON password/secret fields',
+    scope: 'custom',
+    pathPattern: '**/*.yml, **/*.yaml, **/*.json',
+    valuePattern: '(?<=["\']?(?:password|secret|api_key|apiKey|token)["\']?\\s*:\\s*["\'])[^"\']+(?=["\'])',
+    replacement: '***',
+    sampleInput: '{\n  "apiKey": "my-secret-value-123",\n  "host": "localhost"\n}',
+  },
+  {
+    label: 'Secrets .env file',
+    name: 'Custom .env.local / .env.prod',
+    scope: 'env_file',
+    pathPattern: '**/.env.local, **/.env.prod*',
+    valuePattern: '',
+    replacement: '***',
+    sampleInput: 'DB_PASS=my_prod_password\nPORT=3000',
+  },
+];
+
+const PATH_CHIPS: Array<{ label: string; value: string }> = [
+  { label: 'All files', value: '' },
+  { label: '.env files', value: '**/.env, **/.env.*' },
+  { label: 'Git config', value: '**/.git/config, **/.gitconfig' },
+  { label: 'YAML', value: '**/*.yml, **/*.yaml' },
+  { label: 'JSON', value: '**/*.json' },
+];
+
+function previewGitConfig(text: string, replacement = '***'): string {
+  let out = text;
+  out = out.replace(/(https?:\/\/[^/\s:@]+):([^/\s@]+)@/gi, `$1:${replacement}@`);
+  out = out.replace(/(https?:\/\/)([^/\s:@]+)@/gi, `$1${replacement}@`);
+  out = out.replace(/^(\s*(?:\d+:\s*)?extraheader\s*=\s*)(.+)$/gim, `$1${replacement}`);
+  out = out.replace(/^(\s*(?:\d+:\s*)?(?:token|password|passwd|secret|oauth|access_token|auth_token|credential)\s*=\s*)(.+)$/gim, `$1${replacement}`);
+  out = out.replace(/\b(?:ghp_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]+)\b/g, replacement);
+  return out;
+}
+
+function previewEnv(text: string, replacement = '***'): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) return line;
+      const match = line.match(/^((?:[^\r\n:]+:\d+:\s*|\d+:\s*)?(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*=\s*)(.*)$/);
+      if (!match || !match[2].trim()) return line;
+      return `${match[1]}${replacement}`;
+    })
+    .join('\n');
+}
+
+function previewRule(
+  scope: RedactionScope,
+  text: string,
+  replacement: string,
+  valuePattern: string,
+): { output: string; changed: boolean; regexError: string } {
   const rep = replacement || '***';
-  const codeStyle = { fontSize: 11, display: 'block', marginTop: 2, wordBreak: 'break-all' as const };
   if (scope === 'git_config') {
+    const output = previewGitConfig(text, rep);
+    return { output, changed: output !== text, regexError: '' };
+  }
+  if (scope === 'env_file') {
+    const output = previewEnv(text, rep);
+    return { output, changed: output !== text, regexError: '' };
+  }
+  if (!valuePattern.trim()) {
+    return { output: text, changed: false, regexError: '' };
+  }
+  try {
+    const re = new RegExp(valuePattern, 'gm');
+    const output = text.replace(re, rep);
+    return { output, changed: output !== text, regexError: '' };
+  } catch (err) {
+    return {
+      output: text,
+      changed: false,
+      regexError: err instanceof Error ? err.message : 'Invalid regular expression.',
+    };
+  }
+}
+
+function renderRuleSummary(rule: ToolcallRedactionRule) {
+  const rep = rule.replacement || '***';
+  if (rule.scope === 'git_config') {
     return (
-      <div style={{ whiteSpace: 'normal', fontSize: 12 }}>
-        <div>Masks Git remote URL tokens, extraheader &amp; credential values</div>
-        <code style={codeStyle}>https://token@github.com/... → https://{rep}@github.com/...</code>
-        <code style={codeStyle}>https://user:token@github.com/... → https://user:{rep}@github.com/...</code>
-        <code style={codeStyle}>extraheader = ... / token = ... → = {rep}</code>
+      <div className="tcr-card-examples">
+        <span>Masks Git remote URL tokens, extraheader &amp; credential keys:</span>
+        <code>https://user:token@github.com/... → https://user:{rep}@github.com/...</code>
       </div>
     );
   }
-  if (scope === 'env_file') {
+  if (rule.scope === 'env_file') {
     return (
-      <div style={{ whiteSpace: 'normal', fontSize: 12 }}>
-        <div>Masks right-hand side (RHS) of every KEY=value line</div>
-        <code style={codeStyle}>DB_PASSWORD=secret → DB_PASSWORD={rep}</code>
-        <code style={codeStyle}>export API_KEY=&quot;abc&quot; → export API_KEY={rep}</code>
-        <small style={{ color: 'var(--muted)', display: 'block', marginTop: 2 }}>(Keeps # comments and empty KEY= lines)</small>
+      <div className="tcr-card-examples">
+        <span>Masks right-hand side (RHS) of every KEY=value line:</span>
+        <code>DB_PASSWORD=secret → DB_PASSWORD={rep}</code>
       </div>
     );
   }
   return (
-    <div style={{ whiteSpace: 'normal', fontSize: 12 }}>
-      <div>Replaces every regex match with <code>{rep}</code></div>
-      <code style={codeStyle}>/{valuePattern || '...'}/gm → {rep}</code>
+    <div className="tcr-card-examples">
+      <span>Replaces every regex match with <code>{rep}</code>:</span>
+      <code>/{rule.valuePattern}/gm → {rep}</code>
     </div>
   );
 }
@@ -57,14 +186,15 @@ export function ToolcallRulesSettings() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [formOpen, setFormOpen] = useState(false);
 
   const [name, setName] = useState('');
   const [scope, setScope] = useState<RedactionScope>('custom');
   const [pathPattern, setPathPattern] = useState('');
   const [valuePattern, setValuePattern] = useState('');
   const [replacement, setReplacement] = useState('***');
+  const [sampleInput, setSampleInput] = useState(DEFAULT_SAMPLES.custom);
 
   const editingRule = rules.find((r) => r.id === editingId) ?? null;
 
@@ -85,6 +215,15 @@ export function ToolcallRulesSettings() {
     void loadRules();
   }, []);
 
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) closeForm();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [modalOpen, busy]);
+
   function openNewForm() {
     setEditingId(null);
     setName('');
@@ -92,8 +231,9 @@ export function ToolcallRulesSettings() {
     setPathPattern('');
     setValuePattern('');
     setReplacement('***');
+    setSampleInput(DEFAULT_SAMPLES.custom);
     setError('');
-    setFormOpen(true);
+    setModalOpen(true);
   }
 
   function openEditForm(rule: ToolcallRedactionRule) {
@@ -103,18 +243,39 @@ export function ToolcallRulesSettings() {
     setPathPattern(rule.pathPattern);
     setValuePattern(rule.valuePattern);
     setReplacement(rule.replacement);
+    setSampleInput(DEFAULT_SAMPLES[rule.scope]);
     setError('');
-    setFormOpen(true);
+    setModalOpen(true);
   }
 
   function closeForm() {
-    setFormOpen(false);
+    setModalOpen(false);
     setEditingId(null);
   }
 
+  function applyPreset(preset: RulePreset) {
+    setName(preset.name);
+    setScope(preset.scope);
+    setPathPattern(preset.pathPattern);
+    setValuePattern(preset.valuePattern);
+    setReplacement(preset.replacement);
+    setSampleInput(preset.sampleInput);
+  }
+
+  function selectScope(next: RedactionScope) {
+    if (editingRule?.isBuiltin) return;
+    setScope(next);
+    if (sampleInput === DEFAULT_SAMPLES[scope]) {
+      setSampleInput(DEFAULT_SAMPLES[next]);
+    }
+  }
+
+  const livePreview = previewRule(scope, sampleInput, replacement.trim() || '***', valuePattern.trim());
+  const canSave = !busy && Boolean(name.trim()) && (scope !== 'custom' || (Boolean(valuePattern.trim()) && !livePreview.regexError));
+
   async function handleSave(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (!canSave) return;
     setBusy(true);
     setError('');
     try {
@@ -122,7 +283,7 @@ export function ToolcallRulesSettings() {
         name: name.trim(),
         scope,
         pathPattern: pathPattern.trim(),
-        valuePattern: valuePattern.trim(),
+        valuePattern: scope === 'custom' ? valuePattern.trim() : '',
         replacement: replacement.trim() || '***',
       };
       if (editingId) {
@@ -189,8 +350,8 @@ export function ToolcallRulesSettings() {
         <div className="settings-actions">
           <button
             type="button"
-            className="ui-button settings-secondary"
-            disabled={busy || formOpen}
+            className="ui-button work-primary"
+            disabled={busy}
             onClick={openNewForm}
           >
             <Plus size={14} /> Add rule
@@ -201,118 +362,19 @@ export function ToolcallRulesSettings() {
         Automatically replaces matching secrets with <code>***</code> before External API models, attachments, or subagents receive them, and in displayed/stored tool outputs for ACP and Codex CLIs.
       </p>
 
-      {error && <p className="chat-error" role="alert">{error}</p>}
+      {error && !modalOpen && <p className="chat-error" role="alert">{error}</p>}
 
-      {formOpen && (
-        <form className="settings-inline-confirm" onSubmit={(e) => void handleSave(e)}>
-          <strong>{editingRule ? `Edit rule: ${editingRule.name}` : 'New redaction rule'}</strong>
-          <div className="settings-grid">
-            <label className="settings-field">
-              <span>Rule name</span>
-              <input
-                type="text"
-                value={name}
-                maxLength={120}
-                required
-                placeholder="e.g. Stripe API keys"
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            <label className="settings-field">
-              <span>Type</span>
-              <span className="settings-select-wrap">
-                <select
-                  className="settings-select"
-                  value={scope}
-                  disabled={Boolean(editingRule?.isBuiltin)}
-                  onChange={(e) => setScope(e.target.value as RedactionScope)}
-                >
-                  <option value="custom">Custom regex</option>
-                  <option value="git_config">Git config</option>
-                  <option value="env_file">.env file</option>
-                </select>
-                <ChevronDown size={15} className="settings-select-icon" aria-hidden="true" />
-              </span>
-            </label>
-            <label className="settings-field">
-              <span>Path pattern (comma-separated globs, optional)</span>
-              <input
-                type="text"
-                value={pathPattern}
-                maxLength={500}
-                placeholder="e.g. **/.env, **/.env.*, config/*.yml"
-                onChange={(e) => setPathPattern(e.target.value)}
-              />
-            </label>
-            {scope === 'custom' && (
-              <label className="settings-field">
-                <span>Regex pattern</span>
-                <input
-                  type="text"
-                  value={valuePattern}
-                  maxLength={200}
-                  required
-                  placeholder="e.g. sk_live_[A-Za-z0-9]+"
-                  onChange={(e) => setValuePattern(e.target.value)}
-                />
-              </label>
-            )}
-            <label className="settings-field">
-              <span>Replacement</span>
-              <input
-                type="text"
-                value={replacement}
-                maxLength={64}
-                required
-                placeholder="***"
-                onChange={(e) => setReplacement(e.target.value)}
-              />
-            </label>
-          </div>
-          <div
-            style={{
-              background: 'var(--surface-2)',
-              border: '1px solid var(--border)',
-              borderRadius: 6,
-              padding: '8px 10px',
-            }}
-          >
-            <strong style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>Masking behavior</strong>
-            {renderRuleExamples(scope, replacement.trim() || '***', valuePattern.trim())}
-          </div>
-          <div className="settings-actions">
-            <button type="submit" className="ui-button settings-save" disabled={busy || !name.trim() || (scope === 'custom' && !valuePattern.trim())}>
-              <Check size={14} /> {editingRule ? 'Save' : 'Create'}
-            </button>
-            <button type="button" className="ui-button settings-secondary" disabled={busy} onClick={closeForm}>
-              <X size={14} /> Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
-      <div className="settings-table-wrap">
-        <table className="settings-table">
-          <thead>
-            <tr>
-              <th>On</th>
-              <th>Rule</th>
-              <th>Type</th>
-              <th>How it masks</th>
-              <th>Path pattern</th>
-              <th>Replace</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr><td colSpan={7}>Loading rules…</td></tr>
-            ) : rules.length === 0 ? (
-              <tr><td colSpan={7}>No rules configured.</td></tr>
-            ) : (
-              rules.map((rule) => (
-                <tr key={rule.id}>
-                  <td>
+      {loading ? (
+        <p className="tcr-empty">Loading rules…</p>
+      ) : rules.length === 0 ? (
+        <p className="tcr-empty">No rules configured. Click &ldquo;Add rule&rdquo; to create one.</p>
+      ) : (
+        <div className="tcr-list">
+          {rules.map((rule) => (
+            <article key={rule.id} className="tcr-card" data-disabled={!rule.enabled || undefined}>
+              <div className="tcr-card-top">
+                <div className="tcr-card-title">
+                  <label className="tcr-toggle" title={rule.enabled ? 'Disable rule' : 'Enable rule'}>
                     <input
                       type="checkbox"
                       checked={rule.enabled}
@@ -320,54 +382,224 @@ export function ToolcallRulesSettings() {
                       aria-label={`Enable ${rule.name}`}
                       onChange={() => void handleToggle(rule)}
                     />
-                  </td>
-                  <td>
-                    <strong>{rule.name}</strong>
-                    {rule.isBuiltin && <small style={{ marginLeft: 6, color: 'var(--muted)' }}>(Built-in)</small>}
-                    {rule.scope === 'custom' && rule.valuePattern && (
-                      <div><code style={{ fontSize: 11 }}>{rule.valuePattern}</code></div>
-                    )}
-                  </td>
-                  <td>{SCOPE_LABELS[rule.scope]}</td>
-                  <td style={{ whiteSpace: 'normal', minWidth: 260 }}>
-                    {renderRuleExamples(rule.scope, rule.replacement, rule.valuePattern)}
-                  </td>
-                  <td className="settings-audit-target" style={{ whiteSpace: 'normal', maxWidth: 220 }}>
-                    <code>{rule.pathPattern || '*'}</code>
-                  </td>
-                  <td><code>{rule.replacement}</code></td>
-                  <td>
-                    <div className="settings-actions">
+                  </label>
+                  <strong>{rule.name}</strong>
+                  <span className="tcr-badge tcr-badge-scope">{SCOPE_LABELS[rule.scope]}</span>
+                  {rule.isBuiltin && <span className="tcr-badge">Built-in</span>}
+                </div>
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    className="ui-button settings-secondary settings-compact-btn"
+                    disabled={busy}
+                    onClick={() => openEditForm(rule)}
+                  >
+                    <Pencil size={12} /> Edit
+                  </button>
+                  {!rule.isBuiltin && (
+                    <button
+                      type="button"
+                      className="ui-button settings-danger settings-compact-btn"
+                      title="Delete rule"
+                      aria-label={`Delete ${rule.name}`}
+                      disabled={busy}
+                      onClick={() => void handleDelete(rule)}
+                    >
+                      <Trash2 size={12} /> Delete
+                    </button>
+                  )}
+                </div>
+              </div>
+              {renderRuleSummary(rule)}
+              <div className="tcr-card-meta">
+                <span>Files: <code>{rule.pathPattern || 'All files (*)'}</code></span>
+                <span>Replace with: <code>{rule.replacement}</code></span>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {modalOpen && createPortal(
+        <div
+          className="tcr-modal-backdrop"
+          role="presentation"
+          onClick={() => { if (!busy) closeForm(); }}
+        >
+          <form
+            className="tcr-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={editingRule ? `Edit rule: ${editingRule.name}` : 'New redaction rule'}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleSave(e)}
+          >
+            <header className="tcr-modal-header">
+              <span className="tcr-modal-title">
+                <Shield size={16} />
+                <strong>{editingRule ? `Edit Rule: ${editingRule.name}` : 'New Redaction Rule'}</strong>
+              </span>
+              <button
+                type="button"
+                className="ui-button"
+                aria-label="Close modal"
+                disabled={busy}
+                onClick={closeForm}
+              >
+                <X size={15} />
+              </button>
+            </header>
+
+            <div className="tcr-modal-body">
+              {error && <p className="chat-error" role="alert">{error}</p>}
+
+              {!editingRule && (
+                <div>
+                  <span className="tcr-section-label">Quick presets (optional)</span>
+                  <div className="tcr-presets">
+                    {RULE_PRESETS.map((preset) => (
                       <button
+                        key={preset.label}
                         type="button"
-                        className="ui-button"
-                        title="Edit rule"
-                        aria-label={`Edit ${rule.name}`}
-                        disabled={busy}
-                        onClick={() => openEditForm(rule)}
+                        className="tcr-chip"
+                        onClick={() => applyPreset(preset)}
                       >
-                        <Pencil size={13} />
+                        {preset.label}
                       </button>
-                      {!rule.isBuiltin && (
-                        <button
-                          type="button"
-                          className="ui-button"
-                          title="Delete rule"
-                          aria-label={`Delete ${rule.name}`}
-                          disabled={busy}
-                          onClick={() => void handleDelete(rule)}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <span className="tcr-section-label">
+                  Rule type{editingRule?.isBuiltin ? ' (locked for built-in rule)' : ''}
+                </span>
+                <div className="tcr-scope-grid">
+                  {SCOPE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className="tcr-scope-card"
+                      data-active={scope === opt.value || undefined}
+                      disabled={Boolean(editingRule?.isBuiltin)}
+                      onClick={() => selectScope(opt.value)}
+                    >
+                      <strong>{opt.title}</strong>
+                      <small>{opt.desc}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="tcr-form-row">
+                <label className="tcr-field">
+                  <span>Rule name</span>
+                  <input
+                    type="text"
+                    className="tcr-input"
+                    value={name}
+                    maxLength={120}
+                    required
+                    autoFocus
+                    placeholder="e.g. Stripe API keys"
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+                <label className="tcr-field">
+                  <span>Replacement</span>
+                  <input
+                    type="text"
+                    className="tcr-input tcr-input-mono"
+                    value={replacement}
+                    maxLength={64}
+                    required
+                    placeholder="***"
+                    onChange={(e) => setReplacement(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              {scope === 'custom' && (
+                <label className="tcr-field">
+                  <span>Regex pattern (JS RegExp, flags gm)</span>
+                  <input
+                    type="text"
+                    className="tcr-input tcr-input-mono"
+                    value={valuePattern}
+                    maxLength={200}
+                    required
+                    placeholder="e.g. sk_live_[A-Za-z0-9]+"
+                    onChange={(e) => setValuePattern(e.target.value)}
+                  />
+                  {livePreview.regexError ? (
+                    <span className="tcr-field-error">Invalid regex: {livePreview.regexError}</span>
+                  ) : (
+                    <span className="tcr-field-hint">Every match in tool outputs or attachments is replaced with <code>{replacement.trim() || '***'}</code>.</span>
+                  )}
+                </label>
+              )}
+
+              <div className="tcr-field">
+                <span>File path filter (optional, comma-separated globs)</span>
+                <input
+                  type="text"
+                  className="tcr-input tcr-input-mono"
+                  value={pathPattern}
+                  maxLength={500}
+                  placeholder="Leave empty to apply to all files, or e.g. **/.env, **/.env.*"
+                  onChange={(e) => setPathPattern(e.target.value)}
+                />
+                <div className="tcr-path-chips">
+                  {PATH_CHIPS.map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      className="tcr-chip tcr-chip-sm"
+                      onClick={() => setPathPattern(chip.value)}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="tcr-tester-box">
+                <div className="tcr-tester-head">
+                  <strong>Live redaction tester</strong>
+                  <span className="tcr-tester-status" data-masked={livePreview.changed || undefined}>
+                    {livePreview.changed ? 'Masked' : 'No changes'}
+                  </span>
+                </div>
+                <div className="tcr-tester">
+                  <label className="tcr-tester-col">
+                    <span>Sample input (editable)</span>
+                    <textarea
+                      className="tcr-tester-textarea"
+                      value={sampleInput}
+                      onChange={(e) => setSampleInput(e.target.value)}
+                    />
+                  </label>
+                  <div className="tcr-tester-col">
+                    <span>Masked output</span>
+                    <pre className="tcr-tester-output">{livePreview.output}</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <footer className="tcr-modal-footer">
+              <button type="button" className="ui-button settings-secondary" disabled={busy} onClick={closeForm}>
+                Cancel
+              </button>
+              <button type="submit" className="ui-button work-primary" disabled={!canSave}>
+                <Check size={14} /> {busy ? 'Saving…' : editingRule ? 'Save changes' : 'Create rule'}
+              </button>
+            </footer>
+          </form>
+        </div>,
+        document.body,
+      )}
     </section>
   );
 }
