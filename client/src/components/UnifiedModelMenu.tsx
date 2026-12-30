@@ -49,7 +49,13 @@ type GroupedModelRow = {
 
 interface UnifiedModelMenuProps {
   cloudOnly?: boolean;
-  orchestration?: { mode?: 'auto' | 'pipeline'; configure: () => void; disable: () => void };
+  orchestration?: {
+    mode?: 'auto' | 'pipeline';
+    savedMode?: 'auto' | 'pipeline';
+    configure: () => void;
+    enable?: () => void;
+    disable: () => void;
+  };
   selectedProvider: Provider;
   agyModels: AgyModelsState | undefined;
   codexModels: CodexCatalogModel[];
@@ -523,10 +529,23 @@ export function UnifiedModelMenu({
             <button type="button" className="composer-option" aria-haspopup="dialog"
               onClick={() => { onClose(); orchestration.configure(); }}>
               <Network size={15} aria-hidden="true" />
-              <span><strong>AGY Orchestrator</strong><small>{orchestration.mode ? `${orchestration.mode === 'auto' ? 'Auto' : 'Pipeline'} · Configure workers` : 'Off · Configure workers'}</small></span>
+              <span>
+                <strong>AGY Orchestrator</strong>
+                <small>
+                  {orchestration.mode
+                    ? `${orchestration.mode === 'auto' ? 'Auto' : 'Pipeline'} · Configure workers`
+                    : orchestration.savedMode
+                      ? `Off · Saved ${orchestration.savedMode === 'auto' ? 'Auto' : 'Pipeline'}`
+                      : 'Off · Configure workers'}
+                </small>
+              </span>
               <ChevronRight size={14} aria-hidden="true" />
             </button>
-            {orchestration.mode && <button type="button" className="ui-button" onClick={orchestration.disable}>Turn off</button>}
+            {orchestration.mode ? (
+              <button type="button" className="ui-button" onClick={orchestration.disable}>Turn off</button>
+            ) : orchestration.enable ? (
+              <button type="button" className="ui-button" onClick={() => { orchestration.enable?.(); onClose(); }}>Turn on</button>
+            ) : null}
           </div>
         )}
         {canViewQuota && (

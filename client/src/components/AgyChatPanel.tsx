@@ -294,6 +294,28 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     && !/(?:^|[\\/])rest-scripts[\\/]*$/i.test(project.root_path);
   const canDelegateRef = useRef(canDelegate);
   canDelegateRef.current = canDelegate;
+  const orchStorageKey = `agy-orchestration-saved:${currentUserId || 'default'}`;
+  const [savedOrchestration, setSavedOrchestration] = useState<Orchestration | undefined>(() => {
+    try {
+      const raw = localStorage.getItem(orchStorageKey);
+      if (!raw) return undefined;
+      const parsed = JSON.parse(raw) as Orchestration;
+      if ((parsed.mode === 'auto' || parsed.mode === 'pipeline') && Array.isArray(parsed.allowedModels)) {
+        return parsed;
+      }
+    } catch { /* ignore malformed saved orchestration */ }
+    return undefined;
+  });
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(orchStorageKey);
+      if (!raw) { setSavedOrchestration(undefined); return; }
+      const parsed = JSON.parse(raw) as Orchestration;
+      setSavedOrchestration((parsed.mode === 'auto' || parsed.mode === 'pipeline') && Array.isArray(parsed.allowedModels) ? parsed : undefined);
+    } catch {
+      setSavedOrchestration(undefined);
+    }
+  }, [orchStorageKey]);
   const [orchestration, setOrchestration] = useState<Orchestration>();
   const [configOpen, setConfigOpen] = useState(false);
   const [subagents, setSubagents] = useState<Subagent[]>([]);
@@ -302,8 +324,12 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   const applyOrchestration = useCallback((settings?: Orchestration) => {
     consent.current = { revision: consent.current.revision + 1, settings };
     setOrchestration(settings);
+    if (settings) {
+      setSavedOrchestration(settings);
+      try { localStorage.setItem(orchStorageKey, JSON.stringify(settings)); } catch { /* ignore storage quota */ }
+    }
     setConfigOpen(false);
-  }, []);
+  }, [orchStorageKey]);
   const delegationScope = JSON.stringify([project.id, currentUserId, canDelegate]);
   const previousChat = useRef({ scope: delegationScope, id: session?.id });
   useLayoutEffect(() => {
@@ -1959,7 +1985,9 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
                   <UnifiedModelMenu
                     orchestration={canDelegate ? {
                       mode: orchestration?.mode,
+                      savedMode: savedOrchestration?.mode,
                       configure: () => setConfigOpen(true),
+                      enable: savedOrchestration ? () => applyOrchestration(savedOrchestration) : undefined,
                       disable: () => applyOrchestration(),
                     } : undefined}
                     selectedProvider={selectedProvider}
@@ -2020,7 +2048,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
         </div> : <span>{changing ? 'Applying settings…' : 'Shift + Enter for a new line'}</span>}
       </div>
     </footer>
-    {canDelegate && configOpen && <OrchestrationDialog projectId={project.id} main={activeModelName} value={orchestration}
+    {canDelegate && configOpen && <OrchestrationDialog projectId={project.id} main={activeModelName} value={orchestration ?? savedOrchestration}
       onApply={applyOrchestration} onClose={() => setConfigOpen(false)} />}
     {previewFile && (
       <FilePreviewModal
