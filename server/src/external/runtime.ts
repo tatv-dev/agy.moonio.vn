@@ -19,7 +19,7 @@ type ToolDef = {
   parameters: Record<string, unknown>;
 };
 
-const CODING_TOOLS: ToolDef[] = [
+export const CODING_TOOLS: ToolDef[] = [
   {
     name: 'list_dir',
     description: 'List files and directories inside the project workspace.',
@@ -162,6 +162,112 @@ function runShellCommand(command: string, cwd: string, signal: AbortSignal): Pro
       resolve({ exitCode, stdout, stderr });
     });
   });
+}
+
+/** Executes a workspace coding tool inside `projectRoot` with `ALLOWED_ROOTS` and toolcall redaction enforced. */
+export async function executeWorkspaceTool(
+  projectRoot: string,
+  name: string,
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<string> {
+  try {
+    if (name === 'list_dir') {
+      const { fullPath, relPath } = resolveWorkspacePath(projectRoot, typeof args.path === 'string' ? args.path : '.');
+      const maxDepth = Math.min(3, Math.max(1, Number(args.maxDepth) || 2));
+      const lines: string[] = [];
+      const walk = (dir: string, depth: number, prefix: string) => {
+        if (lines.length >= 250) return;
+        const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+        for (const entry of entries) {
+          if (IGNORED_DIRS.has(entry.name)) continue;
+          const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+          lines.push(entry.isDirectory() ? `${rel}/` : rel);
+          if (lines.length >= 250) return;
+          if (entry.isDirectory() && depth < maxDepth) {
+            walk(path.join(dir, entry.name), depth + 1, rel);
+          }
+        }
+      };
+      walk(fullPath, 1, relPath === '.' ? '' : relPath);
+      return lines.join('\n') || '(empty directory)';
+    }
+    if (name === 'read_file') {
+      const { fullPath, relPath } = resolveWorkspacePath(projectRoot, String(args.path ?? ''));
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile() || stat.size > 512_000) throw new Error('File is missing or larger than 500 KB.');
+      const allLines = fs.readFileSync(fullPath, 'utf8').split(/\r?\n/);
+      const start = Math.max(1, Number(args.startLine) || 1);
+      const end = Math.min(allLines.length, Number(args.endLine) || Math.min(allLines.length, start + 299));
+      return redactToolOutput(
+        allLines.slice(start - 1, end).map((l, idx) => `${start + idx}: ${l}`).join('\n'),
+        { filePath: relPath, toolName: 'read_file' },
+      );
+    }
+    if (name === 'write_file') {
+      const { fullPath, relPath } = resolveWorkspacePath(projectRoot, String(args.path ?? ''));
+      const nextText = String(args.content ?? '');
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(fullPath, nextText, 'utf8');
+      return `Wrote ${relPath} (${Buffer.byteLength(nextText, 'utf8')} bytes).`;
+    }
+    if (name === 'edit_file') {
+      const { fullPath, relPath } = resolveWorkspacePath(projectRoot, String(args.path ?? ''));
+      const oldSnippet = String(args.oldText ?? '');
+      const newSnippet = String(args.newText ?? '');
+      const oldText = fs.readFileSync(fullPath, 'utf8');
+      if (!oldText.includes(oldSnippet)) throw new Error('oldText not found in file.');
+      fs.writeFileSync(fullPath, oldText.replace(oldSnippet, newSnippet), 'utf8');
+      return `Edited ${relPath}.`;
+    }
+    if (name === 'search_files') {
+      const query = String(args.query ?? '').trim().toLowerCase();
+      if (!query) throw new Error('query is required.');
+      const { fullPath } = resolveWorkspacePath(projectRoot, typeof args.path === 'string' ? args.path : '.');
+      const validRoot = assertPathInAllowedRoots(projectRoot);
+      const matches: string[] = [];
+      const walk = (dir: string) => {
+        if (matches.length >= 60) return;
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (IGNORED_DIRS.has(entry.name)) continue;
+          const p = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            walk(p);
+          } else if (entry.isFile()) {
+            try {
+              const st = fs.statSync(p);
+              if (st.size > 512_000) continue;
+              const text = fs.readFileSync(p, 'utf8');
+              if (text.includes('\0')) continue;
+              const lines = text.split(/\r?\n/);
+              for (let i = 0; i < lines.length; i++) {
+                const rel = path.relative(validRoot, p).replace(/\\/g, '/');
+                const safeLine = redactToolOutput(lines[i], { filePath: rel, toolName: 'search_files' });
+                if (safeLine.toLowerCase().includes(query)) {
+                  matches.push(`${rel}:${i + 1}: ${safeLine.trim().slice(0, 140)}`);
+                  if (matches.length >= 60) return;
+                }
+              }
+            } catch { /* ignore unreadable */ }
+          }
+        }
+      };
+      walk(fullPath);
+      return matches.join('\n') || 'No matches found.';
+    }
+    if (name === 'run_command') {
+      const cmd = String(args.command ?? '').trim();
+      if (!cmd) throw new Error('command is required.');
+      const { fullPath } = resolveWorkspacePath(projectRoot, typeof args.cwd === 'string' ? args.cwd : '.');
+      const res = await runShellCommand(cmd, fullPath, signal);
+      const rawCombined = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join('\n');
+      const combined = redactToolOutput(rawCombined, { command: cmd, toolName: 'run_command' });
+      return `Exit code: ${res.exitCode ?? 'null'}\n${combined}`.trim();
+    }
+    throw new Error(`Unknown tool: ${name}`);
+  } catch (err) {
+    return `Error: ${err instanceof Error ? err.message : 'Tool execution failed'}`;
+  }
 }
 
 type HistoryMsg =

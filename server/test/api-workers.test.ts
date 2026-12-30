@@ -128,4 +128,52 @@ test('API workers use only the selected model and current task', { timeout: 1500
     await assert.rejects(runApiWorker(context(compatible)), /no longer available/);
     assert.equal(requests.length, count);
   });
+
+  await t.test('external workers get write and exec tools in allowed project roots and redact secrets', async () => {
+    updateExternalProvider(open.id, { enabled: true });
+    const projectDir = path.join(dir, 'project');
+    fs.mkdirSync(projectDir, { recursive: true });
+    fs.writeFileSync(path.join(projectDir, '.env'), 'API_SECRET=super_secret_value\n', 'utf8');
+
+    let step = 0;
+    reply = () => {
+      step += 1;
+      if (step === 1) {
+        return Response.json({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [
+                {
+                  id: 'tc_write',
+                  type: 'function',
+                  function: { name: 'write_file', arguments: JSON.stringify({ path: 'hello.txt', content: 'hi from worker' }) },
+                },
+                {
+                  id: 'tc_read',
+                  type: 'function',
+                  function: { name: 'read_file', arguments: JSON.stringify({ path: '.env' }) },
+                },
+              ],
+            },
+          }],
+        });
+      }
+      return Response.json({ choices: [{ message: { content: 'Created hello.txt and inspected .env safely.' } }] });
+    };
+
+    const result = await runApiWorker({
+      ...context(compatible),
+      root: projectDir,
+      task: 'Create hello.txt and read .env',
+    });
+    assert.equal(result, 'Created hello.txt and inspected .env safely.');
+    assert.equal(fs.readFileSync(path.join(projectDir, 'hello.txt'), 'utf8'), 'hi from worker');
+
+    const secondReqBody = JSON.parse(String(requests.at(-1)!.init.body)) as { messages: Array<{ role: string; content: string }> };
+    const envToolMsg = secondReqBody.messages.find((m) => m.role === 'tool' && m.content.includes('API_SECRET'));
+    assert.ok(envToolMsg);
+    assert.ok(envToolMsg.content.includes('API_SECRET=***'));
+    assert.equal(envToolMsg.content.includes('super_secret_value'), false);
+  });
 });

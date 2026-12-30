@@ -149,7 +149,8 @@ export class DelegationTurn {
       task, role: displayRole, startedAt: Date.now(), status: 'running',
     };
     const cancel = new AbortController();
-    const signal = AbortSignal.any([cancel.signal, this.controller.signal, AbortSignal.timeout(90000)]);
+    const timeoutMs = model.provider === 'external' ? 180_000 : 90_000;
+    const signal = AbortSignal.any([cancel.signal, this.controller.signal, AbortSignal.timeout(timeoutMs)]);
     const done = Promise.resolve().then(async () => {
       try {
         this.check();
@@ -157,21 +158,30 @@ export class DelegationTurn {
         const specialty = roleIds.length
           ? ` Assigned specialty: ${roleIds.map(r => `${WORKER_ROLES[r].label} — ${WORKER_ROLES[r].rule}`).join(' ')}`
           : '';
-        const prompt = `You are a ${displayRole} subagent.${specialty} Provide a concise analysis or proposed patch only. Do not modify files, request permissions or delegate. Never expose credentials.\n\n${task}`;
+        const prompt = model.provider === 'external'
+          ? `You are a ${displayRole} subagent working in this project.${specialty} You have tools to inspect files, write/edit files, and run commands. Complete the assigned task concisely and report what you changed or verified. Never expose credentials.\n\n${task}`
+          : `You are a ${displayRole} subagent.${specialty} Provide a concise analysis or proposed patch only. Do not modify files, request permissions or delegate. Never expose credentials.\n\n${task}`;
         const result = await interruptible(this.deps.run(model, prompt, signal, effort), signal);
         signal.throwIfAborted();
         this.check();
         if (!result.trim()) throw new Error('Empty response');
         job.result = redactToolOutput(result).slice(0, MAX_OUTPUT);
         job.status = 'completed';
-      } catch {
+      } catch (err) {
         // Never forward or log raw provider exceptions: they can contain headers, URLs or credentials.
         const cancelled = this.cancelled || cancel.signal.aborted;
         if (!cancelled) {
           console.warn(`[Orchestrator] Worker ${model.provider}/${model.name} (${role}) ${signal.aborted ? 'timed out' : 'failed'}.`);
         }
         job.status = cancelled ? 'cancelled' : 'failed';
-        if (job.status === 'failed') job.error = signal.aborted ? 'Subagent timed out.' : 'No result. Check model access and availability.';
+        if (job.status === 'failed') {
+          const safeHttp = err instanceof Error && /^External worker returned HTTP \d+\.$/.test(err.message)
+            ? err.message
+            : null;
+          job.error = signal.aborted
+            ? 'Subagent timed out.'
+            : safeHttp ?? 'No result. Check model access and availability.';
+        }
       }
       job.finishedAt = Date.now();
       if (!this.cancelled) this.deps.publish(this.items);

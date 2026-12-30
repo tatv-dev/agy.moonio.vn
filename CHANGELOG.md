@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **Feat**: Enable write and execute workspace tools by default for External API orchestrator workers (with Toolcall Redaction enforcement), add HTTP 400 / `reasoning_content` compatibility, and surface safe HTTP error codes (`api-workers.ts`, `external/runtime.ts`, `orchestration/turn.ts`).
 - **Fix**: Track per-request context window tokens (`last_context_tokens`) for accurate Context Meter & Auto-compact triggering, and raise External API tool-call step limit from 20 to 80 with a clear continuation notice (`db/index.ts`, `session-compaction.ts`, `external/runtime.ts`).
 - **UI**: Keep History and New chat header buttons always visible on mobile alongside Rewind and Fork (`index.css`).
 - **Feat**: Open another project in a new browser tab when a project is already active (`WorkspacePage.tsx`).
