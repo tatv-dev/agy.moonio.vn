@@ -214,7 +214,26 @@ export async function checkOpenCodeRuntime(): Promise<RuntimeStatus> {
     };
   }
   const version = parseSemver(verProbe.output) ?? 'installed';
-  if (process.env.OPENCODE_API_KEY?.trim()) {
+  const hasApiKey = Boolean(process.env.OPENCODE_API_KEY?.trim());
+  const modelsProbe = await probe(config.opencodeBin, ['models'], { timeout: 8000, maxBuffer: 256 * 1024 });
+  if (modelsProbe.code === 0) {
+    const modelLines = modelsProbe.output
+      .split(/\r?\n/)
+      .map((l) => l.trim().split(/\s+/)[0])
+      .filter((tok) => tok && /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._:@-]+)+$/.test(tok));
+    const uniqueModels = [...new Set(modelLines)];
+    if (uniqueModels.length > 0) {
+      const freeCount = uniqueModels.filter((m) => /(?:^|[-/:])free(?:$|[-/:])/i.test(m)).length;
+      return {
+        id: 'opencode',
+        cli,
+        auth: 'signed_in',
+        version,
+        detail: `Ready with ${uniqueModels.length} model(s)${freeCount > 0 ? ` (${freeCount} free)` : ''}${hasApiKey ? ' · OPENCODE_API_KEY set' : ' · no login required'}.`,
+      };
+    }
+  }
+  if (hasApiKey) {
     return {
       id: 'opencode',
       cli,
@@ -226,13 +245,13 @@ export async function checkOpenCodeRuntime(): Promise<RuntimeStatus> {
   const authProbe = await probe(config.opencodeBin, ['auth', 'list'], { timeout: 4000, maxBuffer: 16 * 1024 });
   if (authProbe.code === 0) {
     const out = authProbe.output.trim();
-    if (!out || /no (?:credentials|providers|auth)|0 credentials/i.test(out)) {
+    if (!out || /no (?:credentials|providers|auth|authenticated)|0 credentials/i.test(out)) {
       return {
         id: 'opencode',
         cli,
         auth: 'signed_out',
         version,
-        detail: 'OpenCode CLI is installed, but no provider credentials are signed in yet. Run `opencode` and `/connect`.',
+        detail: 'OpenCode CLI is installed, but no models or credentials were detected.',
       };
     }
     return {
@@ -248,7 +267,7 @@ export async function checkOpenCodeRuntime(): Promise<RuntimeStatus> {
     cli,
     auth: 'unknown',
     version,
-    detail: 'OpenCode CLI responds, but sign-in status could not be verified automatically.',
+    detail: 'OpenCode CLI responds, but available models could not be verified automatically.',
   };
 }
 
