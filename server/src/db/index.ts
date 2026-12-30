@@ -362,6 +362,16 @@ function runMigrations(db: Database.Database): void {
       updated_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS toolcall_provider_blocked_paths (
+      id TEXT PRIMARY KEY,
+      provider_id TEXT NOT NULL,
+      path_pattern TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE(provider_id, path_pattern)
+    );
+    CREATE INDEX IF NOT EXISTS idx_toolcall_provider_blocked_paths_provider
+      ON toolcall_provider_blocked_paths(provider_id);
+
     CREATE TABLE IF NOT EXISTS session_checkpoints (
       id TEXT PRIMARY KEY,
       agent_session_id TEXT NOT NULL,

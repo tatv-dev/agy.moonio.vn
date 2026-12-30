@@ -11,6 +11,7 @@ import { getDb, recordSessionUsage } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { runProjectVerification } from '../projects/verify-hook.js';
 import { redactToolOutput } from '../security/toolcall-redaction.js';
+import { assertProviderCommandAllowed, assertProviderPathAllowed, findBlockedPathMatch } from '../security/provider-path-policy.js';
 import { listExternalCatalogModels, resolveExternalModelSelection } from './store.js';
 import { buildRestAiPolicyPrompt, isRestScriptsWorkspace, wrapRestAiPrompt } from '../rest-client/ai-policy.js';
 
@@ -171,10 +172,12 @@ export async function executeWorkspaceTool(
   name: string,
   args: Record<string, unknown>,
   signal: AbortSignal,
+  providerId?: string,
 ): Promise<string> {
   try {
     if (name === 'list_dir') {
       const { fullPath, relPath } = resolveWorkspacePath(projectRoot, typeof args.path === 'string' ? args.path : '.');
+      assertProviderPathAllowed(providerId, fullPath, relPath);
       const maxDepth = Math.min(3, Math.max(1, Number(args.maxDepth) || 2));
       const lines: string[] = [];
       const walk = (dir: string, depth: number, prefix: string) => {
@@ -183,6 +186,7 @@ export async function executeWorkspaceTool(
         for (const entry of entries) {
           if (IGNORED_DIRS.has(entry.name)) continue;
           const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+          if (findBlockedPathMatch(providerId, path.join(dir, entry.name), rel)) continue;
           lines.push(entry.isDirectory() ? `${rel}/` : rel);
           if (lines.length >= 250) return;
           if (entry.isDirectory() && depth < maxDepth) {
@@ -195,6 +199,7 @@ export async function executeWorkspaceTool(
     }
     if (name === 'read_file') {
       const { fullPath, relPath } = resolveWorkspacePath(projectRoot, String(args.path ?? ''));
+      assertProviderPathAllowed(providerId, fullPath, relPath);
       const stat = fs.statSync(fullPath);
       if (!stat.isFile() || stat.size > 512_000) throw new Error('File is missing or larger than 500 KB.');
       const allLines = fs.readFileSync(fullPath, 'utf8').split(/\r?\n/);
@@ -207,6 +212,7 @@ export async function executeWorkspaceTool(
     }
     if (name === 'write_file') {
       const { fullPath, relPath } = resolveWorkspacePath(projectRoot, String(args.path ?? ''));
+      assertProviderPathAllowed(providerId, fullPath, relPath);
       const nextText = String(args.content ?? '');
       fs.mkdirSync(path.dirname(fullPath), { recursive: true });
       fs.writeFileSync(fullPath, nextText, 'utf8');
@@ -214,6 +220,7 @@ export async function executeWorkspaceTool(
     }
     if (name === 'edit_file') {
       const { fullPath, relPath } = resolveWorkspacePath(projectRoot, String(args.path ?? ''));
+      assertProviderPathAllowed(providerId, fullPath, relPath);
       const oldSnippet = String(args.oldText ?? '');
       const newSnippet = String(args.newText ?? '');
       const oldText = fs.readFileSync(fullPath, 'utf8');
@@ -224,7 +231,8 @@ export async function executeWorkspaceTool(
     if (name === 'search_files') {
       const query = String(args.query ?? '').trim().toLowerCase();
       if (!query) throw new Error('query is required.');
-      const { fullPath } = resolveWorkspacePath(projectRoot, typeof args.path === 'string' ? args.path : '.');
+      const { fullPath, relPath } = resolveWorkspacePath(projectRoot, typeof args.path === 'string' ? args.path : '.');
+      assertProviderPathAllowed(providerId, fullPath, relPath);
       const validRoot = assertPathInAllowedRoots(projectRoot);
       const matches: string[] = [];
       const walk = (dir: string) => {
@@ -232,6 +240,8 @@ export async function executeWorkspaceTool(
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
           if (IGNORED_DIRS.has(entry.name)) continue;
           const p = path.join(dir, entry.name);
+          const rel = path.relative(validRoot, p).replace(/\\/g, '/');
+          if (findBlockedPathMatch(providerId, p, rel)) continue;
           if (entry.isDirectory()) {
             walk(p);
           } else if (entry.isFile()) {
@@ -242,7 +252,6 @@ export async function executeWorkspaceTool(
               if (text.includes('\0')) continue;
               const lines = text.split(/\r?\n/);
               for (let i = 0; i < lines.length; i++) {
-                const rel = path.relative(validRoot, p).replace(/\\/g, '/');
                 const safeLine = redactToolOutput(lines[i], { filePath: rel, toolName: 'search_files' });
                 if (safeLine.toLowerCase().includes(query)) {
                   matches.push(`${rel}:${i + 1}: ${safeLine.trim().slice(0, 140)}`);
@@ -260,6 +269,7 @@ export async function executeWorkspaceTool(
       const cmd = String(args.command ?? '').trim();
       if (!cmd) throw new Error('command is required.');
       const { fullPath } = resolveWorkspacePath(projectRoot, typeof args.cwd === 'string' ? args.cwd : '.');
+      assertProviderCommandAllowed(providerId, cmd, fullPath, projectRoot);
       const res = await runShellCommand(cmd, fullPath, signal);
       const rawCombined = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join('\n');
       const combined = redactToolOutput(rawCombined, { command: cmd, toolName: 'run_command' });
@@ -647,7 +657,7 @@ export class ExternalSessionRuntime extends EventEmitter {
           if (call.name === 'write_file' || call.name === 'edit_file') {
             modifiedFiles = true;
           }
-          const output = await this.executeToolCall(call.id, call.name, call.args, this.abortController.signal);
+          const output = await this.executeToolCall(call.id, call.name, call.args, this.abortController.signal, activeTarget.provider.id);
           history.push({ role: 'tool', toolCallId: call.id, name: call.name, output });
         }
       }
@@ -751,7 +761,7 @@ export class ExternalSessionRuntime extends EventEmitter {
     }
   }
 
-  private async executeToolCall(toolId: string, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string> {
+  private async executeToolCall(toolId: string, name: string, args: Record<string, unknown>, signal: AbortSignal, providerId?: string): Promise<string> {
     const kind = toolKindForName(name);
     const title = toolTitleForCall(name, args);
     const locations: Array<{ path: string; line?: number }> = [];
@@ -772,6 +782,26 @@ export class ExternalSessionRuntime extends EventEmitter {
       ...(locations.length ? { locations } : {}),
     };
     this.upsertToolMessage(toolId, basePayload, false);
+
+    try {
+      if (name === 'run_command') {
+        const cmd = String(args.command ?? '').trim();
+        if (cmd) {
+          const { fullPath } = resolveWorkspacePath(this.projectRoot, typeof args.cwd === 'string' ? args.cwd : '.');
+          assertProviderCommandAllowed(providerId, cmd, fullPath, this.projectRoot);
+        }
+      } else if (name === 'list_dir' || name === 'search_files' || name === 'read_file' || name === 'write_file' || name === 'edit_file') {
+        const targetArg = typeof args.path === 'string' ? args.path : (name === 'list_dir' || name === 'search_files' ? '.' : '');
+        if (targetArg) {
+          const { fullPath, relPath } = resolveWorkspacePath(this.projectRoot, targetArg);
+          assertProviderPathAllowed(providerId, fullPath, relPath);
+        }
+      }
+    } catch (policyErr) {
+      const msg = policyErr instanceof Error ? policyErr.message : 'Access denied by provider path policy.';
+      this.upsertToolMessage(toolId, { ...basePayload, status: 'failed', content: [{ type: 'text', text: msg }] }, true);
+      return `Error: ${msg}`;
+    }
 
     if (name === 'write_file' || name === 'edit_file' || name === 'run_command') {
       if (this.executionMode === 'plan') {
@@ -800,6 +830,7 @@ export class ExternalSessionRuntime extends EventEmitter {
           for (const entry of entries) {
             if (IGNORED_DIRS.has(entry.name)) continue;
             const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+            if (findBlockedPathMatch(providerId, path.join(dir, entry.name), rel)) continue;
             lines.push(entry.isDirectory() ? `${rel}/` : rel);
             if (lines.length >= 250) return;
             if (entry.isDirectory() && depth < maxDepth) {
@@ -861,6 +892,8 @@ export class ExternalSessionRuntime extends EventEmitter {
           for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
             if (IGNORED_DIRS.has(entry.name)) continue;
             const p = path.join(dir, entry.name);
+            const rel = path.relative(validRoot, p).replace(/\\/g, '/');
+            if (findBlockedPathMatch(providerId, p, rel)) continue;
             if (entry.isDirectory()) {
               walk(p);
             } else if (entry.isFile()) {
@@ -871,7 +904,6 @@ export class ExternalSessionRuntime extends EventEmitter {
                 if (text.includes('\0')) continue;
                 const lines = text.split(/\r?\n/);
                 for (let i = 0; i < lines.length; i++) {
-                  const rel = path.relative(validRoot, p).replace(/\\/g, '/');
                   const safeLine = redactToolOutput(lines[i], { filePath: rel, toolName: 'search_files' });
                   if (safeLine.toLowerCase().includes(query)) {
                     matches.push(`${rel}:${i + 1}: ${safeLine.trim().slice(0, 140)}`);

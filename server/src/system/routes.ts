@@ -8,6 +8,12 @@ import {
   listRedactionRules,
   updateRedactionRule,
 } from '../security/toolcall-redaction.js';
+import {
+  addProviderBlockedPath,
+  deleteProviderBlockedPath,
+  listProviderBlockedPaths,
+} from '../security/provider-path-policy.js';
+import { listExternalProviders } from '../external/store.js';
 import { diagnosticCache } from './diagnostic-cache.js';
 import { historyCaches } from './cli-history-cache.js';
 import { checkAgyRuntime, checkAgyVersion, checkCliUpdate, checkCodexRuntime, updateCli } from './runtime-status.js';
@@ -368,5 +374,40 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : 'Could not delete rule.' });
     }
+  });
+
+  app.get('/api/system/toolcall-blocked-paths', { preHandler: requireAdmin }, async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return {
+      items: listProviderBlockedPaths(),
+      providers: listExternalProviders().map((p) => ({
+        id: p.id,
+        name: p.name,
+        enabled: p.enabled,
+      })),
+    };
+  });
+
+  app.post('/api/system/toolcall-blocked-paths', { preHandler: requireAdmin }, async (req, reply) => {
+    const parsed = z.object({
+      providerId: z.string().trim().min(1).max(128),
+      pathPattern: z.string().trim().min(1).max(500),
+    }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid blocked path payload.' });
+    try {
+      const item = addProviderBlockedPath(parsed.data);
+      logAudit(req.authUser!.id, 'toolcall_blocked_path.create', 'toolcall_policy', item.id);
+      return reply.code(201).send({ item });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Could not add blocked path.' });
+    }
+  });
+
+  app.delete('/api/system/toolcall-blocked-paths/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const deleted = deleteProviderBlockedPath(id);
+    if (!deleted) return reply.code(404).send({ error: 'Blocked path rule not found.' });
+    logAudit(req.authUser!.id, 'toolcall_blocked_path.delete', 'toolcall_policy', id);
+    return { ok: true };
   });
 }
