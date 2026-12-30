@@ -46,6 +46,7 @@ function runMigrations(db: Database.Database): void {
       allow_ssh INTEGER NOT NULL DEFAULT 0,
       auto_compact_enabled INTEGER NOT NULL DEFAULT 1,
       auto_compact_threshold INTEGER NOT NULL DEFAULT 85,
+      orchestration_pref_json TEXT,
       failed_attempts INTEGER NOT NULL DEFAULT 0,
       locked_until INTEGER,
       created_at INTEGER NOT NULL,
@@ -524,6 +525,9 @@ function runMigrations(db: Database.Database): void {
   }
   if (!userCols.some((c) => c.name === 'auto_compact_threshold')) {
     db.exec('ALTER TABLE users ADD COLUMN auto_compact_threshold INTEGER NOT NULL DEFAULT 85');
+  }
+  if (!userCols.some((c) => c.name === 'orchestration_pref_json')) {
+    db.exec('ALTER TABLE users ADD COLUMN orchestration_pref_json TEXT');
   }
 
   const projectCols = db.prepare('PRAGMA table_info(projects)').all() as Array<{ name: string }>;

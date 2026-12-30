@@ -20,6 +20,7 @@ export interface AuthUser {
   permissions?: ToolPermissions;
   defaultModel?: DefaultModelPref | null;
   autoCompact?: { enabled: boolean; threshold: number };
+  orchestrationPref?: { enabled: boolean; config: Record<string, unknown> | null } | null;
 }
 
 export interface AllowedRoot {

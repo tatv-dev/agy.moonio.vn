@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
+import { orchestrationSchema } from '../orchestration/turn.js';
 import { config } from '../config.js';
 import { generateToken, hashPassword, hashToken, verifyPassword } from './crypto.js';
 import {
@@ -69,10 +70,16 @@ const AutoCompactSchema = z.object({
   threshold: z.number().int().min(50).max(95),
 });
 
+const OrchestrationPrefSchema = z.object({
+  enabled: z.boolean(),
+  config: orchestrationSchema.nullable(),
+});
+
 const UpdatePreferencesSchema = z.object({
   defaultModel: DefaultModelSchema.optional(),
   autoCompact: AutoCompactSchema.optional(),
-}).refine((v) => v.defaultModel !== undefined || v.autoCompact !== undefined, {
+  orchestrationPref: OrchestrationPrefSchema.optional(),
+}).refine((v) => v.defaultModel !== undefined || v.autoCompact !== undefined || v.orchestrationPref !== undefined, {
   message: 'At least one preference must be provided',
 });
 
@@ -103,6 +110,19 @@ function readUserAutoCompact(userId: string): { enabled: boolean; threshold: num
   return { enabled, threshold };
 }
 
+function readUserOrchestrationPref(userId: string): z.infer<typeof OrchestrationPrefSchema> | null {
+  const row = getDb()
+    .prepare('SELECT orchestration_pref_json FROM users WHERE id = ?')
+    .get(userId) as { orchestration_pref_json?: string | null } | undefined;
+  if (!row?.orchestration_pref_json) return null;
+  try {
+    const parsed = OrchestrationPrefSchema.safeParse(JSON.parse(row.orchestration_pref_json));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
 
@@ -124,6 +144,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             permissions: user.permissions,
             defaultModel: readUserDefaultModel(user.id),
             autoCompact: readUserAutoCompact(user.id),
+            orchestrationPref: readUserOrchestrationPref(user.id),
           }
         : null,
     };
@@ -290,6 +311,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     return {
       defaultModel: readUserDefaultModel(req.authUser!.id),
       autoCompact: readUserAutoCompact(req.authUser!.id),
+      orchestrationPref: readUserOrchestrationPref(req.authUser!.id),
     };
   });
 
@@ -298,7 +320,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid preferences payload' });
     }
-    const { defaultModel, autoCompact } = parsed.data;
+    const { defaultModel, autoCompact, orchestrationPref } = parsed.data;
     if (defaultModel?.provider === 'codex' && !resolveProfile(req.authUser!)) {
       return reply.code(403).send({ error: 'Codex profile access denied' });
     }
@@ -312,13 +334,20 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       db.prepare('UPDATE users SET auto_compact_enabled = ?, auto_compact_threshold = ?, updated_at = ? WHERE id = ?')
         .run(autoCompact.enabled ? 1 : 0, autoCompact.threshold, now, req.authUser!.id);
     }
+    if (orchestrationPref !== undefined) {
+      db.prepare('UPDATE users SET orchestration_pref_json = ?, updated_at = ? WHERE id = ?')
+        .run(JSON.stringify(orchestrationPref), now, req.authUser!.id);
+    }
     const auditTarget = defaultModel !== undefined
       ? (defaultModel ? `${defaultModel.provider}:${defaultModel.modelId}` : 'default')
-      : `autoCompact:${autoCompact!.enabled ? autoCompact!.threshold : 'off'}`;
+      : autoCompact !== undefined
+        ? `autoCompact:${autoCompact.enabled ? autoCompact.threshold : 'off'}`
+        : `orchestration:${orchestrationPref!.enabled ? orchestrationPref!.config?.mode ?? 'on' : 'off'}`;
     logAudit(req.authUser!.id, 'auth.preferences_update', auditTarget, req.ip);
     return {
       defaultModel: readUserDefaultModel(req.authUser!.id),
       autoCompact: readUserAutoCompact(req.authUser!.id),
+      orchestrationPref: readUserOrchestrationPref(req.authUser!.id),
     };
   });
 

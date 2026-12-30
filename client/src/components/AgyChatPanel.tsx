@@ -307,6 +307,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   const canDelegateRef = useRef(canDelegate);
   canDelegateRef.current = canDelegate;
   const orchStorageKey = `agy-orchestration-saved:${currentUserId || 'default'}`;
+  const orchEnabledKey = `agy-orchestration-enabled:${currentUserId || 'default'}`;
   const [savedOrchestration, setSavedOrchestration] = useState<Orchestration | undefined>(() => {
     try {
       const raw = localStorage.getItem(orchStorageKey);
@@ -318,39 +319,84 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     } catch { /* ignore malformed saved orchestration */ }
     return undefined;
   });
+  const savedOrchRef = useRef<Orchestration | undefined>(savedOrchestration);
+  savedOrchRef.current = savedOrchestration;
+  const [orchEnabled, setOrchEnabled] = useState<boolean>(() => {
+    try { return localStorage.getItem(orchEnabledKey) === 'true'; } catch { return false; }
+  });
+  const orchEnabledRef = useRef(orchEnabled);
+  orchEnabledRef.current = orchEnabled;
   useEffect(() => {
     try {
       const raw = localStorage.getItem(orchStorageKey);
-      if (!raw) { setSavedOrchestration(undefined); return; }
-      const parsed = JSON.parse(raw) as Orchestration;
-      setSavedOrchestration((parsed.mode === 'auto' || parsed.mode === 'pipeline') && Array.isArray(parsed.allowedModels) ? parsed : undefined);
+      const nextSaved = (() => {
+        if (!raw) return undefined;
+        const parsed = JSON.parse(raw) as Orchestration;
+        return (parsed.mode === 'auto' || parsed.mode === 'pipeline') && Array.isArray(parsed.allowedModels) ? parsed : undefined;
+      })();
+      const nextEnabled = localStorage.getItem(orchEnabledKey) === 'true';
+      setSavedOrchestration(nextSaved);
+      savedOrchRef.current = nextSaved;
+      setOrchEnabled(nextEnabled);
+      orchEnabledRef.current = nextEnabled;
     } catch {
       setSavedOrchestration(undefined);
+      savedOrchRef.current = undefined;
+      setOrchEnabled(false);
+      orchEnabledRef.current = false;
     }
-  }, [orchStorageKey]);
-  const [orchestration, setOrchestration] = useState<Orchestration>();
+  }, [orchStorageKey, orchEnabledKey]);
+  const [orchestration, setOrchestration] = useState<Orchestration | undefined>(() => (
+    canDelegate && orchEnabled ? savedOrchestration : undefined
+  ));
   const [configOpen, setConfigOpen] = useState(false);
   const [subagents, setSubagents] = useState<Subagent[]>([]);
   // Socket callbacks outlive renders. Never capture consent in a callback or queued prompt.
-  const consent = useRef<{ revision: number; settings?: Orchestration }>({ revision: 0 });
-  const applyOrchestration = useCallback((settings?: Orchestration) => {
+  const consent = useRef<{ revision: number; settings?: Orchestration }>({
+    revision: 0,
+    settings: canDelegate && orchEnabled ? savedOrchestration : undefined,
+  });
+  const applyOrchestration = useCallback((settings?: Orchestration, persist = true) => {
     consent.current = { revision: consent.current.revision + 1, settings };
     setOrchestration(settings);
     if (settings) {
       setSavedOrchestration(settings);
-      try { localStorage.setItem(orchStorageKey, JSON.stringify(settings)); } catch { /* ignore storage quota */ }
+      savedOrchRef.current = settings;
+      setOrchEnabled(true);
+      orchEnabledRef.current = true;
+      try {
+        localStorage.setItem(orchStorageKey, JSON.stringify(settings));
+        localStorage.setItem(orchEnabledKey, 'true');
+      } catch { /* ignore storage quota */ }
+      if (persist) {
+        void api('/api/auth/preferences', {
+          method: 'PUT',
+          body: JSON.stringify({ orchestrationPref: { enabled: true, config: settings } }),
+        }).catch(() => {});
+      }
+    } else if (persist) {
+      setOrchEnabled(false);
+      orchEnabledRef.current = false;
+      try { localStorage.setItem(orchEnabledKey, 'false'); } catch { /* ignore */ }
+      void api('/api/auth/preferences', {
+        method: 'PUT',
+        body: JSON.stringify({ orchestrationPref: { enabled: false, config: savedOrchRef.current ?? null } }),
+      }).catch(() => {});
     }
     setConfigOpen(false);
-  }, [orchStorageKey]);
+  }, [orchStorageKey, orchEnabledKey]);
   const delegationScope = JSON.stringify([project.id, currentUserId, canDelegate]);
   const previousChat = useRef({ scope: delegationScope, id: session?.id });
   useLayoutEffect(() => {
     const previous = previousChat.current;
     previousChat.current = { scope: delegationScope, id: session?.id };
-    // Preserve orchestration when creating a new session from a draft (e.g. picking a main model or sending first prompt);
-    // reset when switching away from an existing conversation, project, user, or into an unsupported mode.
-    if (!canDelegate || previous.scope !== delegationScope || (previous.id && previous.id !== session?.id)) {
-      applyOrchestration();
+    if (!canDelegate) {
+      applyOrchestration(undefined, false);
+    } else if (previous.scope !== delegationScope || (previous.id && previous.id !== session?.id)) {
+      // Automatically keep the user's saved default orchestration active across new chats and projects.
+      const next = orchEnabledRef.current ? savedOrchRef.current : undefined;
+      consent.current = { revision: consent.current.revision + 1, settings: next };
+      setOrchestration(next);
     }
     if (queued.current && queued.current.id !== session?.id) queued.current = null;
     setSubagents([]);
@@ -928,7 +974,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
 
   function startDraft(next: Provider = preferredProvider, keepPrompt = false) {
     if (busy) return;
-    applyOrchestration();
     pendingSelection.current = null;
     pendingReasoning.current = null;
     queued.current = null;
@@ -984,7 +1029,10 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
 
   useEffect(() => {
     let active = true;
-    api<{ autoCompact?: AutoCompactConfig }>('/api/auth/preferences', { cache: 'no-store' })
+    api<{
+      autoCompact?: AutoCompactConfig;
+      orchestrationPref?: { enabled: boolean; config: Orchestration | null } | null;
+    }>('/api/auth/preferences', { cache: 'no-store' })
       .then((res) => {
         if (!active) return;
         if (res.autoCompact) {
@@ -992,6 +1040,23 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
             enabled: Boolean(res.autoCompact.enabled),
             threshold: clampAutoCompactThreshold(res.autoCompact.threshold),
           });
+        }
+        if (res.orchestrationPref) {
+          const cfg = res.orchestrationPref.config ?? undefined;
+          const enabled = Boolean(res.orchestrationPref.enabled && cfg);
+          setSavedOrchestration(cfg);
+          savedOrchRef.current = cfg;
+          setOrchEnabled(enabled);
+          orchEnabledRef.current = enabled;
+          try {
+            if (cfg) localStorage.setItem(orchStorageKey, JSON.stringify(cfg));
+            localStorage.setItem(orchEnabledKey, String(enabled));
+          } catch { /* ignore storage quota */ }
+          if (canDelegateRef.current) {
+            const nextActive = enabled ? cfg : undefined;
+            consent.current = { revision: consent.current.revision + 1, settings: nextActive };
+            setOrchestration(nextActive);
+          }
         }
         autoCompactLoadedRef.current = true;
       })
