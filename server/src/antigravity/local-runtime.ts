@@ -214,6 +214,20 @@ class LocalRuntime extends EventEmitter {
     this.event('queue_update', { items: this.queueView() });
   }
 
+  runQueuedPromptNow(id: string) {
+    if (this.disposed) return;
+    const idx = this.queue.findIndex(entry => entry.id === id);
+    if (idx === -1) return;
+    const [item] = this.queue.splice(idx, 1);
+    this.queue.unshift(item);
+    this.event('queue_update', { items: this.queueView() });
+    if (this.active) {
+      this.cancel();
+    } else if (!this.selecting) {
+      void this.drain(true);
+    }
+  }
+
   cancel() { this.active?.controller.abort(); }
 
   private persistMessage(role: 'user' | 'assistant', text: string): string {

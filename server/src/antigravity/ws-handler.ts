@@ -272,6 +272,8 @@ function handleAcpSocket(ws: WebSocket, url: URL, user: AuthUser): void {
         runtime.editQueuedPrompt(msg.id, msg.text);
       } else if (msg.type === 'queue_delete' && typeof msg.id === 'string') {
         runtime.deleteQueuedPrompt(msg.id);
+      } else if (msg.type === 'queue_run_now' && typeof msg.id === 'string') {
+        runtime.runQueuedPromptNow(msg.id);
       } else if (msg.type === 'cancel') {
         runtime.cancel();
       } else if (msg.type === 'permission_response' && msg.rpcId !== undefined) {
@@ -339,6 +341,9 @@ function handleLocalSocket(
           break;
         case 'queue_delete':
           if (typeof msg.id === 'string') runtime.deleteQueuedPrompt(msg.id);
+          break;
+        case 'queue_run_now':
+          if (typeof msg.id === 'string') runtime.runQueuedPromptNow(msg.id);
           break;
         case 'cancel': runtime.cancel(); break;
         // Local chat has no reasoning settings, execution modes or permission RPCs.

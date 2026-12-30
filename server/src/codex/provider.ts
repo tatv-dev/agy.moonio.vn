@@ -543,6 +543,21 @@ export class CodexSession extends EventEmitter {
     }
   }
 
+  runQueuedPromptNow(id: string) {
+    if (this.stopping) return;
+    const idx = this.queue.findIndex((item) => item.id === id);
+    if (idx === -1) return;
+    const [item] = this.queue.splice(idx, 1);
+    this.queue.unshift(item);
+    this.emitQueueUpdate();
+    if (this.provider.active === this) {
+      this.cancel();
+    } else if (!this.provider.active && !this.provider.changing && !this.provider.login) {
+      const next = this.queue.shift();
+      if (next) void this.startTurn(next, true);
+    }
+  }
+
   private async startTurn(entry: QueuedPrompt, fromQueue: boolean) {
     const { text: trimmed, attachments } = entry;
     this.provider.active = this;

@@ -1089,6 +1089,13 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     }
   }
 
+  function runQueueItemNow(id: string) {
+    if (send({ type: 'queue_run_now', id }) && editingQueueId === id) {
+      setEditingQueueId(null);
+      setEditingQueueText('');
+    }
+  }
+
   async function remove(targetId: string) {
     if (!isAdmin) return;
     const isActive = pendingConversation.current.id === targetId;
@@ -1627,6 +1634,15 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
                           <span className="chat-queue-att" title={item.attachmentNames.join(', ')}>+{item.attachmentNames.length} file</span>
                         )}
                         <div className="chat-queue-actions">
+                          <button
+                            type="button"
+                            className="ui-button"
+                            aria-label="Send queued message now"
+                            title="Send now (interrupt current turn and run immediately)"
+                            onClick={() => runQueueItemNow(item.id)}
+                          >
+                            <ArrowUp size={12} />
+                          </button>
                           <button
                             type="button"
                             className="ui-button"

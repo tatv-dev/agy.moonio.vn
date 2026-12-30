@@ -332,6 +332,24 @@ export class ExternalSessionRuntime extends EventEmitter {
     }
   }
 
+  runQueuedPromptNow(id: string): void {
+    if (this.disposed) return;
+    const idx = this.queue.findIndex((item) => item.id === id);
+    if (idx === -1) return;
+    const [item] = this.queue.splice(idx, 1);
+    this.queue.unshift(item);
+    this.emitEvent('queue_update', { items: this.getQueueView() });
+    if (this.turnActive) {
+      this.cancel();
+    } else {
+      const next = this.queue.shift();
+      if (next) {
+        this.emitEvent('status', { status: 'running', mode: 'external', fromQueue: true });
+        void this.executePrompt(next);
+      }
+    }
+  }
+
   get delegation() { return this.activePrompt?.delegation; }
 
   async sendPrompt(text: string, attachments: PromptAttachment[] = [], delegation?: QueuedPrompt['delegation']): Promise<void> {

@@ -727,6 +727,21 @@ class AcpSessionRuntime extends EventEmitter {
     }
   }
 
+  runQueuedPromptNow(id: string): void {
+    if (this.disposed) return;
+    const idx = this.queue.findIndex((item) => item.id === id);
+    if (idx === -1) return;
+    const [item] = this.queue.splice(idx, 1);
+    this.queue.unshift(item);
+    this.emitQueueUpdate();
+    if (this.turnActive) {
+      this.cancel();
+    } else if (!this.selectionChanging) {
+      const next = this.queue.shift();
+      if (next) void this.executePrompt(next, true);
+    }
+  }
+
   queueModelSelection(modelId?: string, reasoningId?: string): void {
     if (this.disposed) return;
     if (!this.turnActive && !this.selectionChanging) {
