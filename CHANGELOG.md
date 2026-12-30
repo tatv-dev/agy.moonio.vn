@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **Fix**: Remove `localStorage` persistence for AGY Orchestrator and Auto-compact preferences so server `/api/auth/preferences` is the single source of truth (`AgyChatPanel.tsx`).
 - **Feat**: Sync AGY Orchestrator enabled state and config with server user preferences (`/api/auth/preferences`) and auto-restore across new chats, project switches, and reloads (`db/index.ts`, `auth/routes.ts`, `AgyChatPanel.tsx`, `types.ts`).
 - **Feat**: Integrate **OpenCode CLI** into AGY Orchestrator with automatic `opencode models` scanning (free models prioritized), `opencode run --standalone --format json` worker execution, live tool progress streaming, and stripped secret env vars (`opencode-worker.ts`, `registry.ts`, `turn.ts`, `ChatOrchestration.tsx`).
 - **Feat**: Add **OpenCode CLI** status check, version check, npm update check & 1-click update to **Settings → Server** alongside AGY and Codex (`config.ts`, `runtime-status.ts`, `system/routes.ts`, `ServerSettings.tsx`).
