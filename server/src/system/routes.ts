@@ -6,6 +6,7 @@ import {
   createRedactionRule,
   deleteRedactionRule,
   listRedactionRules,
+  listToolcallRuleHits,
   updateRedactionRule,
 } from '../security/toolcall-redaction.js';
 import {
@@ -335,7 +336,13 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
 
   app.get('/api/system/toolcall-rules', { preHandler: requireAdmin }, async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return { rules: listRedactionRules() };
+    const hitsByRule = listToolcallRuleHits('redaction');
+    return {
+      rules: listRedactionRules().map((rule) => ({
+        ...rule,
+        hits: hitsByRule[rule.id] ?? [],
+      })),
+    };
   });
 
   app.post('/api/system/toolcall-rules', { preHandler: requireAdmin }, async (req, reply) => {
@@ -378,8 +385,12 @@ export async function registerSystemRoutes(app: FastifyInstance): Promise<void> 
 
   app.get('/api/system/toolcall-blocked-paths', { preHandler: requireAdmin }, async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');
+    const hitsByRule = listToolcallRuleHits('blocked_path');
     return {
-      items: listProviderBlockedPaths(),
+      items: listProviderBlockedPaths().map((item) => ({
+        ...item,
+        hits: hitsByRule[item.id] ?? [],
+      })),
       providers: listExternalProviders().map((p) => ({
         id: p.id,
         name: p.name,

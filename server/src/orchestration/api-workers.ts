@@ -215,7 +215,7 @@ export async function runApiWorker({ model, root, task, signal, onProgress }: Wo
         const name = tu.name as string;
         const args = (tu.input && typeof tu.input === 'object' ? tu.input : {}) as Record<string, unknown>;
         onProgress?.(formatWorkerToolStep(name, args));
-        const out = await executeWorkspaceTool(root, name, args, signal, provider.id);
+        const out = await executeWorkspaceTool(root, name, args, signal, provider.id, provider.name);
         toolSummaries.push(`${name}: ${out.slice(0, 120)}`);
         toolResults.push({ type: 'tool_result', tool_use_id: tu.id, content: out });
       }
@@ -248,7 +248,7 @@ export async function runApiWorker({ model, root, task, signal, onProgress }: Wo
           }
         }
         onProgress?.(formatWorkerToolStep(name, args));
-        const out = await executeWorkspaceTool(root, name, args, signal, provider.id);
+        const out = await executeWorkspaceTool(root, name, args, signal, provider.id, provider.name);
         toolSummaries.push(`${name}: ${out.slice(0, 120)}`);
         messages.push({ role: 'tool', tool_call_id: tc.id, content: out });
       }

@@ -372,6 +372,15 @@ function runMigrations(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_toolcall_provider_blocked_paths_provider
       ON toolcall_provider_blocked_paths(provider_id);
 
+    CREATE TABLE IF NOT EXISTS toolcall_rule_hits (
+      rule_type TEXT NOT NULL CHECK (rule_type IN ('redaction', 'blocked_path')),
+      rule_id TEXT NOT NULL,
+      provider_label TEXT NOT NULL,
+      hit_count INTEGER NOT NULL DEFAULT 0,
+      last_hit_at INTEGER NOT NULL,
+      PRIMARY KEY (rule_type, rule_id, provider_label)
+    );
+
     CREATE TABLE IF NOT EXISTS session_checkpoints (
       id TEXT PRIMARY KEY,
       agent_session_id TEXT NOT NULL,

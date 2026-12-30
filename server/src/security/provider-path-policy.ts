@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { getDb } from '../db/index.js';
+import { recordToolcallRuleHit } from './toolcall-redaction.js';
 
 export interface ProviderBlockedPath {
   id: string;
@@ -74,18 +75,26 @@ export function addProviderBlockedPath(input: { providerId: string; pathPattern:
 }
 
 export function deleteProviderBlockedPath(id: string): boolean {
-  const res = getDb()
+  const db = getDb();
+  const res = db
     .prepare('DELETE FROM toolcall_provider_blocked_paths WHERE id = ?')
     .run(id);
+  if (res.changes > 0) {
+    db.prepare("DELETE FROM toolcall_rule_hits WHERE rule_type = 'blocked_path' AND rule_id = ?").run(id);
+  }
   invalidateBlockedPathsCache();
   return res.changes > 0;
 }
 
-export function getBlockedPatternsForProvider(providerId?: string): string[] {
+export function getBlockedEntriesForProvider(providerId?: string): ProviderBlockedPath[] {
   if (!providerId) return [];
-  return listProviderBlockedPaths()
-    .filter((entry) => entry.providerId === '*' || entry.providerId === providerId)
-    .map((entry) => entry.pathPattern);
+  return listProviderBlockedPaths().filter(
+    (entry) => entry.providerId === '*' || entry.providerId === providerId,
+  );
+}
+
+export function getBlockedPatternsForProvider(providerId?: string): string[] {
+  return getBlockedEntriesForProvider(providerId).map((entry) => entry.pathPattern);
 }
 
 function normalizeSlashPath(value: string): string {
@@ -126,13 +135,13 @@ function isAbsolutePattern(normPat: string): boolean {
   return normPat.startsWith('/') || /^[A-Za-z]:\//.test(normPat);
 }
 
-export function findBlockedPathMatch(
+export function findBlockedPathEntry(
   providerId: string | undefined,
   fullPath: string,
   relPath?: string,
-): string | null {
-  const patterns = getBlockedPatternsForProvider(providerId);
-  if (patterns.length === 0) return null;
+): ProviderBlockedPath | null {
+  const entries = getBlockedEntriesForProvider(providerId);
+  if (entries.length === 0) return null;
 
   const isWin = process.platform === 'win32';
   const rawFull = normalizeSlashPath(fullPath);
@@ -140,19 +149,19 @@ export function findBlockedPathMatch(
   const normFull = isWin ? rawFull.toLowerCase() : rawFull;
   const normRel = isWin ? rawRel.toLowerCase() : rawRel;
 
-  for (const original of patterns) {
-    const rawPat = normalizeSlashPath(original).replace(/^\.\//, '');
+  for (const entry of entries) {
+    const rawPat = normalizeSlashPath(entry.pathPattern).replace(/^\.\//, '');
     if (!rawPat) continue;
     const normPat = isWin ? rawPat.toLowerCase() : rawPat;
 
     if (rawPat.includes('*')) {
       const re = globToRegex(rawPat, isWin);
-      if (re.test(rawFull) || (rawRel && re.test(rawRel))) return original;
+      if (re.test(rawFull) || (rawRel && re.test(rawRel))) return entry;
       continue;
     }
 
     if (isAbsolutePattern(rawPat)) {
-      if (normFull === normPat || normFull.startsWith(`${normPat}/`)) return original;
+      if (normFull === normPat || normFull.startsWith(`${normPat}/`)) return entry;
       continue;
     }
 
@@ -162,21 +171,31 @@ export function findBlockedPathMatch(
       (normRel && new RegExp(`(?:^|/)${escapeRegex(normPat)}(?:/|$)`).test(normRel)) ||
       new RegExp(`(?:^|/)${escapeRegex(normPat)}(?:/|$)`).test(normFull)
     ) {
-      return original;
+      return entry;
     }
   }
 
   return null;
 }
 
+export function findBlockedPathMatch(
+  providerId: string | undefined,
+  fullPath: string,
+  relPath?: string,
+): string | null {
+  return findBlockedPathEntry(providerId, fullPath, relPath)?.pathPattern ?? null;
+}
+
 export function assertProviderPathAllowed(
   providerId: string | undefined,
   fullPath: string,
   relPath?: string,
+  providerLabel?: string,
 ): void {
-  const matched = findBlockedPathMatch(providerId, fullPath, relPath);
+  const matched = findBlockedPathEntry(providerId, fullPath, relPath);
   if (matched) {
-    throw new Error(`Access denied: path is blocked for this provider (${matched}).`);
+    recordToolcallRuleHit('blocked_path', matched.id, providerLabel || providerId);
+    throw new Error(`Access denied: path is blocked for this provider (${matched.pathPattern}).`);
   }
 }
 
@@ -185,26 +204,28 @@ export function assertProviderCommandAllowed(
   command: string,
   cwd: string,
   projectRoot: string,
+  providerLabel?: string,
 ): void {
   const relCwd = path.relative(projectRoot, cwd).replace(/\\/g, '/');
-  assertProviderPathAllowed(providerId, cwd, relCwd === '' ? '.' : relCwd);
+  assertProviderPathAllowed(providerId, cwd, relCwd === '' ? '.' : relCwd, providerLabel);
 
-  const patterns = getBlockedPatternsForProvider(providerId);
-  if (patterns.length === 0) return;
+  const entries = getBlockedEntriesForProvider(providerId);
+  if (entries.length === 0) return;
 
   const isWin = process.platform === 'win32';
   const normCmd = command.replace(/\\/g, '/');
   const flags = isWin ? 'i' : '';
 
-  for (const original of patterns) {
-    const rawPat = normalizeSlashPath(original).replace(/^\.\//, '');
+  for (const entry of entries) {
+    const rawPat = normalizeSlashPath(entry.pathPattern).replace(/^\.\//, '');
     if (!rawPat) continue;
 
     if (rawPat.includes('*')) {
       const re = globToRegex(rawPat, isWin);
       const tokens = normCmd.split(/[\s"'`;|&<>()]+/).filter(Boolean);
       if (tokens.some((tok) => re.test(tok))) {
-        throw new Error(`Command blocked: references restricted path "${original}" for this provider.`);
+        recordToolcallRuleHit('blocked_path', entry.id, providerLabel || providerId);
+        throw new Error(`Command blocked: references restricted path "${entry.pathPattern}" for this provider.`);
       }
       continue;
     }
@@ -215,7 +236,8 @@ export function assertProviderCommandAllowed(
         flags,
       );
       if (absRe.test(normCmd)) {
-        throw new Error(`Command blocked: references restricted path "${original}" for this provider.`);
+        recordToolcallRuleHit('blocked_path', entry.id, providerLabel || providerId);
+        throw new Error(`Command blocked: references restricted path "${entry.pathPattern}" for this provider.`);
       }
       continue;
     }
@@ -225,7 +247,8 @@ export function assertProviderCommandAllowed(
       flags,
     );
     if (relRe.test(normCmd)) {
-      throw new Error(`Command blocked: references restricted path "${original}" for this provider.`);
+      recordToolcallRuleHit('blocked_path', entry.id, providerLabel || providerId);
+      throw new Error(`Command blocked: references restricted path "${entry.pathPattern}" for this provider.`);
     }
   }
 }

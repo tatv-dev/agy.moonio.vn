@@ -3,6 +3,12 @@ import { getDb } from '../db/index.js';
 
 export type RedactionScope = 'git_config' | 'env_file' | 'private_key' | 'db_uri' | 'custom';
 
+export interface RuleProviderHit {
+  provider: string;
+  count: number;
+  lastHitAt: number;
+}
+
 export interface ToolcallRedactionRule {
   id: string;
   name: string;
@@ -33,6 +39,48 @@ let cachedRules: ToolcallRedactionRule[] | null = null;
 
 export function invalidateRedactionCache(): void {
   cachedRules = null;
+}
+
+export function recordToolcallRuleHit(
+  ruleType: 'redaction' | 'blocked_path',
+  ruleId: string,
+  providerLabel?: string,
+): void {
+  try {
+    const label = (providerLabel?.trim() || 'System').slice(0, 80);
+    const now = Date.now();
+    getDb()
+      .prepare(`
+        INSERT INTO toolcall_rule_hits (rule_type, rule_id, provider_label, hit_count, last_hit_at)
+        VALUES (?, ?, ?, 1, ?)
+        ON CONFLICT(rule_type, rule_id, provider_label) DO UPDATE SET
+          hit_count = hit_count + 1,
+          last_hit_at = excluded.last_hit_at
+      `)
+      .run(ruleType, ruleId, label, now);
+  } catch {
+    // Telemetry must never break tool execution
+  }
+}
+
+export function listToolcallRuleHits(
+  ruleType: 'redaction' | 'blocked_path',
+): Record<string, RuleProviderHit[]> {
+  const rows = getDb()
+    .prepare(
+      'SELECT rule_id, provider_label, hit_count, last_hit_at FROM toolcall_rule_hits WHERE rule_type = ? ORDER BY hit_count DESC, last_hit_at DESC',
+    )
+    .all(ruleType) as Array<{ rule_id: string; provider_label: string; hit_count: number; last_hit_at: number }>;
+  const grouped: Record<string, RuleProviderHit[]> = {};
+  for (const row of rows) {
+    if (!grouped[row.rule_id]) grouped[row.rule_id] = [];
+    grouped[row.rule_id].push({
+      provider: row.provider_label,
+      count: row.hit_count,
+      lastHitAt: row.last_hit_at,
+    });
+  }
+  return grouped;
 }
 
 function mapRow(row: RuleRow): ToolcallRedactionRule {
@@ -245,7 +293,10 @@ export function redactDbUriText(text: string, replacement = '***'): string {
   return out;
 }
 
-export function redactToolOutput(text: string, ctx?: { filePath?: string; command?: string; toolName?: string }): string {
+export function redactToolOutput(
+  text: string,
+  ctx?: { filePath?: string; command?: string; toolName?: string; provider?: string },
+): string {
   if (!text) return text;
   let rules: ToolcallRedactionRule[];
   try {
@@ -256,6 +307,7 @@ export function redactToolOutput(text: string, ctx?: { filePath?: string; comman
   let out = text;
   for (const rule of rules) {
     if (!rule.enabled) continue;
+    const before = out;
     if (rule.scope === 'git_config') {
       const matched =
         !rule.pathPattern ||
@@ -295,11 +347,14 @@ export function redactToolOutput(text: string, ctx?: { filePath?: string; comman
         } catch { /* Ignore invalid regex at runtime */ }
       }
     }
+    if (out !== before) {
+      recordToolcallRuleHit('redaction', rule.id, ctx?.provider);
+    }
   }
   return out;
 }
 
-export function redactToolPayload(payload: Record<string, unknown>): Record<string, unknown> {
+export function redactToolPayload(payload: Record<string, unknown>, provider?: string): Record<string, unknown> {
   const rawInput = payload.rawInput && typeof payload.rawInput === 'object' ? (payload.rawInput as Record<string, unknown>) : undefined;
   const locations = Array.isArray(payload.locations) ? (payload.locations as Array<{ path?: unknown }>) : undefined;
   const filePath =
@@ -313,7 +368,7 @@ export function redactToolPayload(payload: Record<string, unknown>): Record<stri
     (typeof rawInput?.command === 'string' && rawInput.command) ||
     (typeof rawInput?.CommandLine === 'string' && rawInput.CommandLine) ||
     undefined;
-  const ctx = { filePath, command };
+  const ctx = { filePath, command, provider };
 
   const next: Record<string, unknown> = { ...payload };
   if (Array.isArray(payload.content)) {

@@ -636,7 +636,7 @@ export class CodexSession extends EventEmitter {
         reports ? `\n\n${reports}` : '',
         ...attachments
           .filter((a) => a.kind === 'text')
-          .map((a) => `\n\n--- Attached file: ${a.name} ---\n${redactToolOutput(a.data, { filePath: a.name })}`),
+          .map((a) => `\n\n--- Attached file: ${a.name} ---\n${redactToolOutput(a.data, { filePath: a.name, provider: 'Codex' })}`),
         ...attachments
           .filter((a) => a.kind === 'audio' || a.kind === 'file')
           .map((a) => `\n\n[Attached ${a.kind}: ${a.name} (${a.mimeType})]`),

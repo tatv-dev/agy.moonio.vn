@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **Feat**: Move Toolcall Redaction Rules description into a heading hover tooltip and track per-provider violation counts for redaction and blocked path rules (`toolcall-redaction.ts`, `provider-path-policy.ts`, `system/routes.ts`, `ToolcallRulesSettings.tsx`).
 - **Security**: Add per-Custom-Provider blocked path rules in Toolcall Rules to restrict directory/file access across workspace tools and shell commands (`provider-path-policy.ts`, `external/runtime.ts`, `api-workers.ts`, `system/routes.ts`, `ToolcallRulesSettings.tsx`).
 - **UI**: Match Toolcall Redaction Rules toggle switch to the icon-only borderless Active switch in Workspace accounts (`ToolcallRulesSettings.tsx`, `ToolcallRulesSettings.css`).
 - **Feat**: Add `/learn` session conventions memory (`AGENTS.md`/`GEMINI.md`/`CLAUDE.md`), live external worker toolcall progress streaming on SubagentCards, per-project `/verify` verification hook with auto-verify retries, server-synced Auto-compact preferences, and inline **Undo to this point** checkpoint button on user chat messages (`session-learn.ts`, `verify-hook.ts`, `api-workers.ts`, `auth/routes.ts`, `AgyChatPanel.tsx`, `ChatSlashFeatures.tsx`, `ChatOrchestration.tsx`).

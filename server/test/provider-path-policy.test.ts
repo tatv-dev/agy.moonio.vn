@@ -21,6 +21,10 @@ test('per-custom-provider blocked paths enforce workspace tools and shell comman
     const { closeDb } = await import('../src/db/index.js');
     const { createExternalProvider } = await import('../src/external/store.js');
     const {
+      listToolcallRuleHits,
+      redactToolOutput,
+    } = await import('../src/security/toolcall-redaction.js');
+    const {
       addProviderBlockedPath,
       assertProviderCommandAllowed,
       assertProviderPathAllowed,
@@ -65,7 +69,7 @@ test('per-custom-provider blocked paths enforce workspace tools and shell comman
 
     // Shell command referencing /opt/agy-control/.env is blocked for all providers
     assert.throws(
-      () => assertProviderCommandAllowed(providerB.id, "cut -d= -f1 /opt/agy-control/.env | sort", projectDir, projectDir),
+      () => assertProviderCommandAllowed(providerB.id, "cut -d= -f1 /opt/agy-control/.env | sort", projectDir, projectDir, providerB.name),
       /Command blocked/i,
     );
 
@@ -77,8 +81,20 @@ test('per-custom-provider blocked paths enforce workspace tools and shell comman
     const readBlocked = await executeWorkspaceTool(projectDir, 'read_file', { path: 'secrets/prod.key' }, AbortSignal.timeout(5000), providerA.id);
     assert.match(readBlocked, /Error: Access denied: path is blocked/);
 
-    const cmdBlocked = await executeWorkspaceTool(projectDir, 'run_command', { command: 'cat /opt/agy-control/.env' }, AbortSignal.timeout(5000), providerB.id);
+    const cmdBlocked = await executeWorkspaceTool(projectDir, 'run_command', { command: 'cat /opt/agy-control/.env' }, AbortSignal.timeout(5000), providerB.id, providerB.name);
     assert.match(cmdBlocked, /Error: Command blocked:/);
+
+    // Per-provider violation counters for blocked_path and redaction rules
+    const blockedHits = listToolcallRuleHits('blocked_path');
+    assert.equal(blockedHits[ruleA.id]?.[0]?.provider, providerA.id);
+    assert.equal(blockedHits[ruleA.id]?.[0]?.count, 2); // assertProviderPathAllowed + read_file
+    assert.equal(blockedHits[ruleAll.id]?.find((h) => h.provider === 'Provider B')?.count, 2); // assertProviderCommandAllowed + run_command
+
+    redactToolOutput('DB_PASS=secret_val', { filePath: '.env', provider: 'DeepSeek' });
+    redactToolOutput('DB_PASS=other_val', { filePath: '.env', provider: 'DeepSeek' });
+    redactToolOutput('clean text without secrets', { filePath: 'readme.md', provider: 'DeepSeek' });
+    const redactionHits = listToolcallRuleHits('redaction');
+    assert.equal(redactionHits['builtin-env-file']?.find((h) => h.provider === 'DeepSeek')?.count, 2);
 
     assert.equal(deleteProviderBlockedPath(ruleA.id), true);
     assert.equal(deleteProviderBlockedPath(ruleAll.id), true);

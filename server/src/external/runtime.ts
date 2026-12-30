@@ -173,11 +173,12 @@ export async function executeWorkspaceTool(
   args: Record<string, unknown>,
   signal: AbortSignal,
   providerId?: string,
+  providerLabel?: string,
 ): Promise<string> {
   try {
     if (name === 'list_dir') {
       const { fullPath, relPath } = resolveWorkspacePath(projectRoot, typeof args.path === 'string' ? args.path : '.');
-      assertProviderPathAllowed(providerId, fullPath, relPath);
+      assertProviderPathAllowed(providerId, fullPath, relPath, providerLabel);
       const maxDepth = Math.min(3, Math.max(1, Number(args.maxDepth) || 2));
       const lines: string[] = [];
       const walk = (dir: string, depth: number, prefix: string) => {
@@ -199,7 +200,7 @@ export async function executeWorkspaceTool(
     }
     if (name === 'read_file') {
       const { fullPath, relPath } = resolveWorkspacePath(projectRoot, String(args.path ?? ''));
-      assertProviderPathAllowed(providerId, fullPath, relPath);
+      assertProviderPathAllowed(providerId, fullPath, relPath, providerLabel);
       const stat = fs.statSync(fullPath);
       if (!stat.isFile() || stat.size > 512_000) throw new Error('File is missing or larger than 500 KB.');
       const allLines = fs.readFileSync(fullPath, 'utf8').split(/\r?\n/);
@@ -207,12 +208,12 @@ export async function executeWorkspaceTool(
       const end = Math.min(allLines.length, Number(args.endLine) || Math.min(allLines.length, start + 299));
       return redactToolOutput(
         allLines.slice(start - 1, end).map((l, idx) => `${start + idx}: ${l}`).join('\n'),
-        { filePath: relPath, toolName: 'read_file' },
+        { filePath: relPath, toolName: 'read_file', provider: providerLabel },
       );
     }
     if (name === 'write_file') {
       const { fullPath, relPath } = resolveWorkspacePath(projectRoot, String(args.path ?? ''));
-      assertProviderPathAllowed(providerId, fullPath, relPath);
+      assertProviderPathAllowed(providerId, fullPath, relPath, providerLabel);
       const nextText = String(args.content ?? '');
       fs.mkdirSync(path.dirname(fullPath), { recursive: true });
       fs.writeFileSync(fullPath, nextText, 'utf8');
@@ -220,7 +221,7 @@ export async function executeWorkspaceTool(
     }
     if (name === 'edit_file') {
       const { fullPath, relPath } = resolveWorkspacePath(projectRoot, String(args.path ?? ''));
-      assertProviderPathAllowed(providerId, fullPath, relPath);
+      assertProviderPathAllowed(providerId, fullPath, relPath, providerLabel);
       const oldSnippet = String(args.oldText ?? '');
       const newSnippet = String(args.newText ?? '');
       const oldText = fs.readFileSync(fullPath, 'utf8');
@@ -232,7 +233,7 @@ export async function executeWorkspaceTool(
       const query = String(args.query ?? '').trim().toLowerCase();
       if (!query) throw new Error('query is required.');
       const { fullPath, relPath } = resolveWorkspacePath(projectRoot, typeof args.path === 'string' ? args.path : '.');
-      assertProviderPathAllowed(providerId, fullPath, relPath);
+      assertProviderPathAllowed(providerId, fullPath, relPath, providerLabel);
       const validRoot = assertPathInAllowedRoots(projectRoot);
       const matches: string[] = [];
       const walk = (dir: string) => {
@@ -252,7 +253,7 @@ export async function executeWorkspaceTool(
               if (text.includes('\0')) continue;
               const lines = text.split(/\r?\n/);
               for (let i = 0; i < lines.length; i++) {
-                const safeLine = redactToolOutput(lines[i], { filePath: rel, toolName: 'search_files' });
+                const safeLine = redactToolOutput(lines[i], { filePath: rel, toolName: 'search_files', provider: providerLabel });
                 if (safeLine.toLowerCase().includes(query)) {
                   matches.push(`${rel}:${i + 1}: ${safeLine.trim().slice(0, 140)}`);
                   if (matches.length >= 60) return;
@@ -269,10 +270,10 @@ export async function executeWorkspaceTool(
       const cmd = String(args.command ?? '').trim();
       if (!cmd) throw new Error('command is required.');
       const { fullPath } = resolveWorkspacePath(projectRoot, typeof args.cwd === 'string' ? args.cwd : '.');
-      assertProviderCommandAllowed(providerId, cmd, fullPath, projectRoot);
+      assertProviderCommandAllowed(providerId, cmd, fullPath, projectRoot, providerLabel);
       const res = await runShellCommand(cmd, fullPath, signal);
       const rawCombined = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join('\n');
-      const combined = redactToolOutput(rawCombined, { command: cmd, toolName: 'run_command' });
+      const combined = redactToolOutput(rawCombined, { command: cmd, toolName: 'run_command', provider: providerLabel });
       return `Exit code: ${res.exitCode ?? 'null'}\n${combined}`.trim();
     }
     throw new Error(`Unknown tool: ${name}`);
@@ -550,7 +551,7 @@ export class ExternalSessionRuntime extends EventEmitter {
 
       const attachmentText = item.attachments
         .filter((a) => a.kind === 'text')
-        .map((a) => `\n\n--- Attached file: ${a.name} ---\n${redactToolOutput(a.data, { filePath: a.name })}`)
+        .map((a) => `\n\n--- Attached file: ${a.name} ---\n${redactToolOutput(a.data, { filePath: a.name, provider: activeTarget.provider.name })}`)
         .join('');
       const lastBeforeAttachment = history[history.length - 1];
       if (attachmentText && lastBeforeAttachment?.role === 'user') {
@@ -657,7 +658,7 @@ export class ExternalSessionRuntime extends EventEmitter {
           if (call.name === 'write_file' || call.name === 'edit_file') {
             modifiedFiles = true;
           }
-          const output = await this.executeToolCall(call.id, call.name, call.args, this.abortController.signal, activeTarget.provider.id);
+          const output = await this.executeToolCall(call.id, call.name, call.args, this.abortController.signal, activeTarget.provider.id, activeTarget.provider.name);
           history.push({ role: 'tool', toolCallId: call.id, name: call.name, output });
         }
       }
@@ -761,7 +762,7 @@ export class ExternalSessionRuntime extends EventEmitter {
     }
   }
 
-  private async executeToolCall(toolId: string, name: string, args: Record<string, unknown>, signal: AbortSignal, providerId?: string): Promise<string> {
+  private async executeToolCall(toolId: string, name: string, args: Record<string, unknown>, signal: AbortSignal, providerId?: string, providerLabel?: string): Promise<string> {
     const kind = toolKindForName(name);
     const title = toolTitleForCall(name, args);
     const locations: Array<{ path: string; line?: number }> = [];
@@ -788,13 +789,13 @@ export class ExternalSessionRuntime extends EventEmitter {
         const cmd = String(args.command ?? '').trim();
         if (cmd) {
           const { fullPath } = resolveWorkspacePath(this.projectRoot, typeof args.cwd === 'string' ? args.cwd : '.');
-          assertProviderCommandAllowed(providerId, cmd, fullPath, this.projectRoot);
+          assertProviderCommandAllowed(providerId, cmd, fullPath, this.projectRoot, providerLabel);
         }
       } else if (name === 'list_dir' || name === 'search_files' || name === 'read_file' || name === 'write_file' || name === 'edit_file') {
         const targetArg = typeof args.path === 'string' ? args.path : (name === 'list_dir' || name === 'search_files' ? '.' : '');
         if (targetArg) {
           const { fullPath, relPath } = resolveWorkspacePath(this.projectRoot, targetArg);
-          assertProviderPathAllowed(providerId, fullPath, relPath);
+          assertProviderPathAllowed(providerId, fullPath, relPath, providerLabel);
         }
       }
     } catch (policyErr) {
@@ -850,7 +851,7 @@ export class ExternalSessionRuntime extends EventEmitter {
         const end = Math.min(allLines.length, Number(args.endLine) || Math.min(allLines.length, start + 299));
         output = redactToolOutput(
           allLines.slice(start - 1, end).map((l, idx) => `${start + idx}: ${l}`).join('\n'),
-          { filePath: relPath, toolName: 'read_file' },
+          { filePath: relPath, toolName: 'read_file', provider: providerLabel },
         );
         content.push({ type: 'text', text: output });
       } else if (name === 'write_file') {
@@ -863,8 +864,8 @@ export class ExternalSessionRuntime extends EventEmitter {
         content.push({
           type: 'diff',
           path: relPath,
-          oldText: redactToolOutput(oldText, { filePath: relPath }),
-          newText: redactToolOutput(nextText, { filePath: relPath }),
+          oldText: redactToolOutput(oldText, { filePath: relPath, provider: providerLabel }),
+          newText: redactToolOutput(nextText, { filePath: relPath, provider: providerLabel }),
         });
       } else if (name === 'edit_file') {
         const { fullPath, relPath } = resolveWorkspacePath(this.projectRoot, String(args.path ?? ''));
@@ -878,8 +879,8 @@ export class ExternalSessionRuntime extends EventEmitter {
         content.push({
           type: 'diff',
           path: relPath,
-          oldText: redactToolOutput(oldText, { filePath: relPath }),
-          newText: redactToolOutput(newText, { filePath: relPath }),
+          oldText: redactToolOutput(oldText, { filePath: relPath, provider: providerLabel }),
+          newText: redactToolOutput(newText, { filePath: relPath, provider: providerLabel }),
         });
       } else if (name === 'search_files') {
         const query = String(args.query ?? '').trim().toLowerCase();
@@ -904,7 +905,7 @@ export class ExternalSessionRuntime extends EventEmitter {
                 if (text.includes('\0')) continue;
                 const lines = text.split(/\r?\n/);
                 for (let i = 0; i < lines.length; i++) {
-                  const safeLine = redactToolOutput(lines[i], { filePath: rel, toolName: 'search_files' });
+                  const safeLine = redactToolOutput(lines[i], { filePath: rel, toolName: 'search_files', provider: providerLabel });
                   if (safeLine.toLowerCase().includes(query)) {
                     matches.push(`${rel}:${i + 1}: ${safeLine.trim().slice(0, 140)}`);
                     if (matches.length >= 60) return;
@@ -923,7 +924,7 @@ export class ExternalSessionRuntime extends EventEmitter {
         const { fullPath } = resolveWorkspacePath(this.projectRoot, typeof args.cwd === 'string' ? args.cwd : '.');
         const res = await runShellCommand(cmd, fullPath, signal);
         const rawCombined = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join('\n');
-        const combined = redactToolOutput(rawCombined, { command: cmd, toolName: 'run_command' });
+        const combined = redactToolOutput(rawCombined, { command: cmd, toolName: 'run_command', provider: providerLabel });
         output = `Exit code: ${res.exitCode ?? 'null'}\n${combined}`.trim();
         if (combined) content.push({ type: 'text', text: combined.slice(0, 6000) });
         if (res.exitCode !== 0) {
@@ -933,8 +934,8 @@ export class ExternalSessionRuntime extends EventEmitter {
             content,
             rawOutput: {
               ...res,
-              stdout: redactToolOutput(res.stdout, { command: cmd, toolName: 'run_command' }),
-              stderr: redactToolOutput(res.stderr, { command: cmd, toolName: 'run_command' }),
+              stdout: redactToolOutput(res.stdout, { command: cmd, toolName: 'run_command', provider: providerLabel }),
+              stderr: redactToolOutput(res.stderr, { command: cmd, toolName: 'run_command', provider: providerLabel }),
             },
           }, true);
           return output;

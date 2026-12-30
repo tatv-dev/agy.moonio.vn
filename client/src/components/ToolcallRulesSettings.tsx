@@ -1,13 +1,20 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronDown, FolderLock, Plus, Shield, Trash2 } from 'lucide-react';
+import { ChevronDown, FolderLock, Info, Plus, Shield, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import './ToolcallRulesSettings.css';
+
+interface RuleProviderHit {
+  provider: string;
+  count: number;
+  lastHitAt: number;
+}
 
 interface ProviderBlockedPath {
   id: string;
   providerId: string;
   pathPattern: string;
   createdAt: number;
+  hits?: RuleProviderHit[];
 }
 
 interface ProviderOption {
@@ -27,6 +34,7 @@ interface ToolcallRedactionRule {
   replacement: string;
   enabled: boolean;
   isBuiltin: boolean;
+  hits?: RuleProviderHit[];
 }
 
 const SCOPE_LABELS: Record<RedactionScope, string> = {
@@ -169,17 +177,19 @@ export function ToolcallRulesSettings() {
     return providers.find((p) => p.id === id)?.name ?? 'Removed provider';
   };
 
+  const TOOLCALL_RULES_DESC =
+    'Automatically replaces matching secrets with *** before External API models, attachments, or subagents receive them, and in displayed/stored tool outputs for ACP and Codex CLIs.';
+
   return (
     <section className="settings-card" aria-labelledby="toolcall-rules-heading">
       <div className="settings-card-toolbar">
-        <header className="settings-card-heading">
+        <header className="settings-card-heading tcr-heading-wrap" title={TOOLCALL_RULES_DESC} tabIndex={0}>
           <Shield size={17} />
           <h3 id="toolcall-rules-heading">Toolcall Redaction Rules</h3>
+          <Info size={13} className="tcr-heading-info" aria-hidden="true" />
+          <span className="tcr-heading-tip" role="tooltip">{TOOLCALL_RULES_DESC}</span>
         </header>
       </div>
-      <p className="settings-help">
-        Automatically replaces matching secrets with <code>***</code> before External API models, attachments, or subagents receive them, and in displayed/stored tool outputs for ACP and Codex CLIs.
-      </p>
 
       {error && <p className="chat-error" role="alert">{error}</p>}
 
@@ -214,6 +224,22 @@ export function ToolcallRulesSettings() {
               <div className="tcr-card-meta">
                 <span>Files: <code>{rule.pathPattern || 'All files (*)'}</code></span>
                 <span>Replace with: <code>{rule.replacement}</code></span>
+              </div>
+              <div className="tcr-hits-row">
+                <span className="tcr-hits-label">Violations:</span>
+                {rule.hits && rule.hits.length > 0 ? (
+                  rule.hits.map((h) => (
+                    <span
+                      key={h.provider}
+                      className="tcr-hit-chip"
+                      title={`Last triggered: ${new Date(h.lastHitAt).toLocaleString()}`}
+                    >
+                      {h.provider} <b>{h.count}</b>
+                    </span>
+                  ))
+                ) : (
+                  <span className="tcr-hits-none">0</span>
+                )}
               </div>
             </article>
           ))}
@@ -271,6 +297,19 @@ export function ToolcallRulesSettings() {
               <div key={item.id} className="tcr-blocked-row">
                 <span className="tcr-badge tcr-badge-scope">{providerName(item.providerId)}</span>
                 <code className="tcr-blocked-path">{item.pathPattern}</code>
+                {item.hits && item.hits.length > 0 && (
+                  <span className="tcr-blocked-hits">
+                    {item.hits.map((h) => (
+                      <span
+                        key={h.provider}
+                        className="tcr-hit-chip"
+                        title={`Last blocked: ${new Date(h.lastHitAt).toLocaleString()}`}
+                      >
+                        {h.provider} <b>{h.count}</b>
+                      </span>
+                    ))}
+                  </span>
+                )}
                 <button
                   type="button"
                   className="ui-button tcr-blocked-del"
