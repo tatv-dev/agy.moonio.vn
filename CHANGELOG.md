@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **UI**: Simplify Toolcall Redaction Rules to toggle-only (Enabled/Disabled) and close redaction gaps on headless attachments and persisted file diffs (`ToolcallRulesSettings.tsx`, `acp-bridge.ts`, `external/runtime.ts`).
 - **Feat**: Persist last AGY Orchestrator configuration in localStorage and add 1-click Turn on/Turn off toggle in model menu (`AgyChatPanel.tsx`, `UnifiedModelMenu.tsx`).
 - **Security**: Add built-in Toolcall Redaction Rules for Private/SSH keys and Database/Cache connection strings (MariaDB, MySQL, PostgreSQL, SQL/MSSQL, MongoDB, Redis, JDBC/ADO.NET) (`toolcall-redaction.ts`, `db/index.ts`, `ToolcallRulesSettings.tsx`).
 - **Feat**: Enable write and execute workspace tools by default for External API orchestrator workers (with Toolcall Redaction enforcement), add HTTP 400 / `reasoning_content` compatibility, and surface safe HTTP error codes (`api-workers.ts`, `external/runtime.ts`, `orchestration/turn.ts`).

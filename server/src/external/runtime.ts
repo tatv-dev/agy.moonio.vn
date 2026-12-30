@@ -774,7 +774,12 @@ export class ExternalSessionRuntime extends EventEmitter {
         fs.mkdirSync(path.dirname(fullPath), { recursive: true });
         fs.writeFileSync(fullPath, nextText, 'utf8');
         output = `Wrote ${relPath} (${Buffer.byteLength(nextText, 'utf8')} bytes).`;
-        content.push({ type: 'diff', path: relPath, oldText, newText: nextText });
+        content.push({
+          type: 'diff',
+          path: relPath,
+          oldText: redactToolOutput(oldText, { filePath: relPath }),
+          newText: redactToolOutput(nextText, { filePath: relPath }),
+        });
       } else if (name === 'edit_file') {
         const { fullPath, relPath } = resolveWorkspacePath(this.projectRoot, String(args.path ?? ''));
         const oldSnippet = String(args.oldText ?? '');
@@ -784,7 +789,12 @@ export class ExternalSessionRuntime extends EventEmitter {
         const newText = oldText.replace(oldSnippet, newSnippet);
         fs.writeFileSync(fullPath, newText, 'utf8');
         output = `Edited ${relPath}.`;
-        content.push({ type: 'diff', path: relPath, oldText, newText });
+        content.push({
+          type: 'diff',
+          path: relPath,
+          oldText: redactToolOutput(oldText, { filePath: relPath }),
+          newText: redactToolOutput(newText, { filePath: relPath }),
+        });
       } else if (name === 'search_files') {
         const query = String(args.query ?? '').trim().toLowerCase();
         if (!query) throw new Error('query is required.');

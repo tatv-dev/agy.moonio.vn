@@ -837,7 +837,7 @@ class AcpSessionRuntime extends EventEmitter {
         promptText,
         ...attachments
           .filter((att) => att.kind === 'text')
-          .map((att) => `\n\n--- Attached file: ${att.name} ---\n${att.data}`),
+          .map((att) => `\n\n--- Attached file: ${att.name} ---\n${redactToolOutput(att.data, { filePath: att.name })}`),
         ...attachments
           .filter((att) => att.kind !== 'text')
           .map((att) => `\n\n[Attached ${att.kind}: ${att.name} (${att.mimeType})]`),
