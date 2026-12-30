@@ -51,6 +51,7 @@ export function inferContextWindow(mode: string, modelId?: string | null): numbe
   const m = (modelId ?? '').toLowerCase();
   if (mode === 'local') return 32_768;
   if (m.includes('gemini')) return 1_000_000;
+  if (m.includes('deepseek')) return 1_000_000;
   if (m.includes('claude')) return 200_000;
   if (m.includes('gpt-5') || m.includes('codex') || m.includes('o3') || m.includes('o4')) return 200_000;
   if (m.includes('gpt-4')) return 128_000;
