@@ -107,7 +107,11 @@ function ensureBuiltins(): void {
     VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
   `);
   insert.run('builtin-git-config', 'Git config tokens & credentials', 'git_config', '**/.git/config, **/.gitconfig, **/.git-credentials', '', '***', now, now);
-  insert.run('builtin-env-file', 'Environment files (.env)', 'env_file', '**/.env, **/.env.*', '', '***', now + 1, now + 1);
+  insert.run('builtin-env-file', 'Environment files (.env)', 'env_file', '**/.env, **/.env.*, **/*.env, **/*.env.*', '', '***', now + 1, now + 1);
+  // Upgrade older default pattern so suffix files like `deploy/env/orchestrator.env` are also masked.
+  db.prepare(
+    "UPDATE toolcall_redaction_rules SET path_pattern = '**/.env, **/.env.*, **/*.env, **/*.env.*', updated_at = ? WHERE id = 'builtin-env-file' AND path_pattern = '**/.env, **/.env.*'",
+  ).run(now);
   insert.run('builtin-private-key', 'Private keys & SSH keys', 'private_key', '**/*.pem, **/*.key, **/*.p12, **/.ssh/id_*, **/.ssh/*_key', '', '***', now + 2, now + 2);
   insert.run('builtin-db-uri', 'Database & cache connection strings', 'db_uri', '', '', '***', now + 3, now + 3);
 }
@@ -318,7 +322,7 @@ export function redactToolOutput(
     } else if (rule.scope === 'env_file') {
       const matched =
         matchesPathPattern(ctx?.filePath, rule.pathPattern) ||
-        Boolean(ctx?.command && /(?:^|[\s"'\\/])\.env(?:\.[A-Za-z0-9_.-]+)?(?:$|[\s"'\\/])/i.test(ctx.command));
+        Boolean(ctx?.command && /(?:^|[\s"'\\/])(?:\.env(?:\.[A-Za-z0-9_.-]+)?|[A-Za-z0-9_.-]+\.env(?:\.[A-Za-z0-9_.-]+)?)(?:$|[\s"'\\/])/i.test(ctx.command));
       if (matched) {
         out = redactEnvText(out, rule.replacement);
       } else if (ctx?.toolName === 'search_files') {

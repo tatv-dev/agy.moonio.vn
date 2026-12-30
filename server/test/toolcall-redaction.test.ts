@@ -79,6 +79,13 @@ test('toolcall redaction masks git config tokens, .env RHS values, and custom pa
   assert.match(redactedSearch, /src\/app\.ts:10: const SECRET_TOKEN = process\.env\.SECRET_TOKEN;/);
   assert.doesNotMatch(redactedSearch, /topsecret999/);
 
+  // 2b. Suffix *.env files such as deploy/env/orchestrator.env
+  const suffixEnv = '1: TICKETD_TOKEN=super_secret_orchestrator_tok\n2: API_HOST=internal.local';
+  const redactedSuffixEnv = redactToolOutput(suffixEnv, { filePath: 'deploy/env/orchestrator.env', toolName: 'read_file' });
+  assert.match(redactedSuffixEnv, /1: TICKETD_TOKEN=\*\*\*/);
+  assert.match(redactedSuffixEnv, /2: API_HOST=\*\*\*/);
+  assert.doesNotMatch(redactedSuffixEnv, /super_secret_orchestrator_tok|internal\.local/);
+
   // 3. run_command output & ACP payload redaction
   const cmdOut = redactToolOutput('JWT_SECRET=dont_leak_this', { command: 'cat .env', toolName: 'run_command' });
   assert.equal(cmdOut, 'JWT_SECRET=***');
