@@ -443,6 +443,9 @@ function runMigrations(db: Database.Database): void {
   if (!agentSessionCols.some((c) => c.name === 'compacted_at')) {
     db.exec('ALTER TABLE agent_sessions ADD COLUMN compacted_at INTEGER');
   }
+  if (!agentSessionCols.some((c) => c.name === 'last_context_tokens')) {
+    db.exec('ALTER TABLE agent_sessions ADD COLUMN last_context_tokens INTEGER NOT NULL DEFAULT 0');
+  }
 
   const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
   if (!userCols.some((c) => c.name === 'agy_profile_id')) {
@@ -517,8 +520,11 @@ export function recordSessionUsage(
     sets.push('input_tokens = MAX(input_tokens, ?)');
     params.push(totalIn);
   } else if (typeof opts.addInputTokens === 'number' && Number.isFinite(opts.addInputTokens) && opts.addInputTokens > 0) {
+    const addedIn = Math.floor(opts.addInputTokens);
     sets.push('input_tokens = input_tokens + ?');
-    params.push(Math.floor(opts.addInputTokens));
+    params.push(addedIn);
+    sets.push('last_context_tokens = ?');
+    params.push(addedIn);
   }
 
   if (totalOut > 0) {

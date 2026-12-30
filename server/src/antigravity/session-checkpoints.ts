@@ -223,9 +223,11 @@ export function rewindSessionToCheckpoint(params: {
     .prepare('SELECT mode, compacted_at FROM agent_sessions WHERE id = ?')
     .get(params.sessionId) as { mode: string; compacted_at: number | null } | undefined;
   if (sess?.compacted_at && sess.compacted_at >= cutoffTs) {
-    db.prepare('UPDATE agent_sessions SET compacted_summary = NULL, compacted_at = NULL WHERE id = ?').run(
+    db.prepare('UPDATE agent_sessions SET compacted_summary = NULL, compacted_at = NULL, last_context_tokens = 0 WHERE id = ?').run(
       params.sessionId,
     );
+  } else {
+    db.prepare('UPDATE agent_sessions SET last_context_tokens = 0 WHERE id = ?').run(params.sessionId);
   }
 
   if (sess?.mode === 'codex') {

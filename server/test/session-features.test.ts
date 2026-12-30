@@ -38,7 +38,7 @@ test('compaction, /init guide, and /rewind checkpoints (preserving .env)', async
   process.env.ALLOWED_ROOTS = tmpDir;
 
   try {
-    const { getDb, closeDb } = await import('../src/db/index.js');
+    const { getDb, closeDb, recordSessionUsage } = await import('../src/db/index.js');
     const { compactSession, computeContextUsage } = await import('../src/antigravity/session-compaction.js');
     const { consumeSessionHandoff } = await import('../src/antigravity/session-handoff.js');
     const { scanProjectForInit, writeInitGuide } = await import('../src/projects/init-guide.js');
@@ -112,9 +112,13 @@ test('compaction, /init guide, and /rewind checkpoints (preserving .env)', async
     const cps = listSessionCheckpoints(sessionId);
     assert.equal(cps.length, 2);
 
-    // 3. Compaction + context usage + handoff
+    // 3. Compaction + context usage + handoff (last_context_tokens tracks single-call context, not cumulative)
+    recordSessionUsage(sessionId, { addInputTokens: 10_000 });
+    recordSessionUsage(sessionId, { addInputTokens: 10_000 });
+    recordSessionUsage(sessionId, { addInputTokens: 10_000 });
     const beforeUsage = computeContextUsage(sessionId);
     assert.equal(beforeUsage.activeMessageCount, 3);
+    assert.equal(beforeUsage.usedTokens, 10_000);
 
     const compactRes = await compactSession({
       sessionId,
@@ -126,6 +130,7 @@ test('compaction, /init guide, and /rewind checkpoints (preserving .env)', async
     assert.equal(compactRes.compactedMessageCount, 3);
     assert.equal(compactRes.contextUsage.hasCompactedSummary, true);
     assert.equal(compactRes.contextUsage.activeMessageCount, 0);
+    assert.ok(compactRes.contextUsage.usedTokens < 10_000);
 
     const compactionMsg = db
       .prepare("SELECT content_json FROM agent_messages WHERE agent_session_id = ? AND role = 'system' ORDER BY created_at DESC LIMIT 1")

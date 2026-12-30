@@ -461,7 +461,9 @@ export class ExternalSessionRuntime extends EventEmitter {
             'Always use project-relative paths. Keep edits minimal and accurate.',
           ].join('\n');
 
-      for (let step = 0; step < 20; step++) {
+      const MAX_TOOL_STEPS = 80;
+      let hitStepLimit = false;
+      for (let step = 0; step < MAX_TOOL_STEPS; step++) {
         if (this.abortController.signal.aborted || this.disposed) break;
 
         const turnResult = activeTarget.provider.apiFormat === 'anthropic-messages'
@@ -476,6 +478,10 @@ export class ExternalSessionRuntime extends EventEmitter {
           break;
         }
 
+        if (step === MAX_TOOL_STEPS - 1) {
+          hitStepLimit = true;
+        }
+
         history.push({ role: 'assistant', text: turnResult.text, toolCalls: turnResult.toolCalls });
 
         for (const call of turnResult.toolCalls) {
@@ -483,6 +489,12 @@ export class ExternalSessionRuntime extends EventEmitter {
           const output = await this.executeToolCall(call.id, call.name, call.args, this.abortController.signal);
           history.push({ role: 'tool', toolCallId: call.id, name: call.name, output });
         }
+      }
+
+      if (hitStepLimit && !this.abortController.signal.aborted && !this.disposed) {
+        const notice = `\n\n> Reached the maximum of ${MAX_TOOL_STEPS} tool-call steps for a single turn. Reply **"continue"** to keep going.`;
+        this.activeAssistantText += notice;
+        this.emitEvent('message_chunk', { text: notice });
       }
 
       if (this.activeAssistantText) {

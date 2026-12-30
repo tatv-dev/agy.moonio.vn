@@ -34,6 +34,7 @@ interface SessionRow {
   external_model_id: string | null;
   input_tokens: number;
   output_tokens: number;
+  last_context_tokens: number;
   compacted_summary: string | null;
   compacted_at: number | null;
   root_path: string;
@@ -75,7 +76,7 @@ export function computeContextUsage(sessionId: string): ContextUsageInfo {
   const session = db
     .prepare(
       `SELECT mode, model_id, local_model_id, external_model_id,
-              input_tokens, output_tokens, compacted_summary, compacted_at
+              input_tokens, output_tokens, last_context_tokens, compacted_summary, compacted_at
        FROM agent_sessions WHERE id = ?`,
     )
     .get(sessionId) as Omit<SessionRow, 'id' | 'user_id' | 'project_id' | 'root_path'> | undefined;
@@ -104,10 +105,10 @@ export function computeContextUsage(sessionId: string): ContextUsageInfo {
     charCount += extractMessageText(row.content_json).length;
   }
 
-  let usedTokens = Math.ceil(charCount / 4);
-  if (!session.compacted_at && session.input_tokens > 0) {
-    usedTokens = Math.max(usedTokens, session.input_tokens);
-  }
+  const estimatedTokens = Math.ceil(charCount / 4);
+  const usedTokens = session.last_context_tokens > 0
+    ? Math.max(estimatedTokens, session.last_context_tokens)
+    : estimatedTokens;
 
   const activeModelId =
     session.mode === 'external'
@@ -276,7 +277,7 @@ export async function compactSession(params: {
   const now = Date.now();
   db.prepare(
     `UPDATE agent_sessions
-     SET compacted_summary = ?, compacted_at = ?, updated_at = ?
+     SET compacted_summary = ?, compacted_at = ?, last_context_tokens = 0, updated_at = ?
      WHERE id = ?`,
   ).run(summary, now, now, session.id);
 
