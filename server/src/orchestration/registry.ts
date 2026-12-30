@@ -43,14 +43,14 @@ export function createDelegation(user: AuthUser, sessionId: string, projectId: s
     checkAccess, publish,
     catalog: () => workerCatalog(user, cwd, projectId, [...config.allowedModels, config.planner, config.executor, config.reviewer]
       .filter((id): id is string => Boolean(id))),
-    run: async (model, task, signal, effort) => {
+    run: async (model, task, signal, effort, onProgress) => {
       const count = active.get(user.id) ?? 0;
       if (count >= 3) throw new Error('Subagent limit reached.');
       active.set(user.id, count + 1);
       try {
         logAudit(user.id, 'orchestrator.delegate', `${sessionId}: ${model.provider} · ${model.name}`, null);
         const run = model.provider === 'acp' ? runAgy : model.provider === 'codex' ? runCodex : runApiWorker;
-        return await run({ model, user, root: cwd, task, signal, effort });
+        return await run({ model, user, root: cwd, task, signal, effort, onProgress });
       } finally {
         const left = (active.get(user.id) ?? 1) - 1;
         if (left > 0) active.set(user.id, left);

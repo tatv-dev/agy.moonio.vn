@@ -19,6 +19,7 @@ export interface AuthUser {
   role: 'admin' | 'viewer';
   permissions?: ToolPermissions;
   defaultModel?: DefaultModelPref | null;
+  autoCompact?: { enabled: boolean; threshold: number };
 }
 
 export interface AllowedRoot {
@@ -34,6 +35,8 @@ export interface Project {
   root_path: string;
   description: string;
   default_model: string;
+  verify_command?: string;
+  auto_verify?: number;
   last_opened_at: number | null;
   created_at: number;
 }
@@ -137,6 +140,11 @@ export interface AgentMessage {
   role: 'user' | 'assistant' | 'tool' | 'system';
   content: Record<string, unknown>;
   createdAt: number;
+  checkpoint?: {
+    id: string;
+    turnIndex: number;
+    hasCodeSnapshot: boolean;
+  };
 }
 
 export interface PermissionOption {

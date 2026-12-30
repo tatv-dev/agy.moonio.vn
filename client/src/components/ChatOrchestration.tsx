@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Ban, CheckCircle2, ChevronRight, CircleAlert, Clock3, LoaderCircle, Network, Plus, ShieldCheck, X } from 'lucide-react';
+import { Ban, CheckCircle2, ChevronRight, CircleAlert, Clock3, Loader2, LoaderCircle, Network, Plus, ShieldCheck, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { ChatProvider } from '../lib/types';
 import { SearchableSelect } from './ui/SearchableSelect';
@@ -45,6 +45,8 @@ export type Subagent = {
   task: string;
   role: string;
   status: 'running' | 'completed' | 'failed' | 'cancelled' | 'queued';
+  progress?: string;
+  toolSteps?: string[];
   result?: string;
   error?: string;
   startedAt: number;
@@ -318,6 +320,20 @@ export function SubagentCards({ items, onCancel }: { items: Subagent[]; onCancel
           {active && <button type="button" className="ui-button" aria-label={`Cancel ${item.name}`} title="Cancel worker" onClick={() => onCancel(item.id)}><X size={14} /></button>}
         </header>
         <p><b>{item.role}</b>{item.finishedAt && ` · ${((item.finishedAt - item.startedAt) / 1000).toFixed(1)}s`} · {item.task.length > 180 ? `${item.task.slice(0, 180)}…` : item.task}</p>
+        {item.status === 'running' && item.progress && (
+          <p className="subagent-progress" role="status">
+            <Loader2 size={12} className="spin" aria-hidden="true" />
+            <code>{item.progress}</code>
+          </p>
+        )}
+        {item.toolSteps && item.toolSteps.length > 0 && (
+          <details className="subagent-steps">
+            <summary><ChevronRight size={13} />Tool steps ({item.toolSteps.length})</summary>
+            <ul>
+              {item.toolSteps.map((step, idx) => <li key={`${idx}-${step}`}><code>{step}</code></li>)}
+            </ul>
+          </details>
+        )}
         {item.task.length > 180 && <details><summary><ChevronRight size={13} />Full task</summary><pre>{item.task}</pre></details>}
         {item.error && <p role="alert">{item.error}</p>}
         {item.result && <details><summary><ChevronRight size={13} />Worker suggestion</summary><pre>{item.result}</pre></details>}

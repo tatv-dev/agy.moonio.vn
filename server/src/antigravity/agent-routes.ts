@@ -22,6 +22,7 @@ import { externalManager } from '../external/runtime.js';
 import { listExternalCatalogModels } from '../external/store.js';
 import { compactSession, computeContextUsage } from './session-compaction.js';
 import { askSideQuestion } from './session-btw.js';
+import { extractSessionLesson, saveSessionLesson } from './session-learn.js';
 import { listSessionCheckpoints, rewindSessionToCheckpoint } from './session-checkpoints.js';
 import { ALLOWED_INIT_TARGETS, scanProjectForInit, writeInitGuide } from '../projects/init-guide.js';
 
@@ -522,6 +523,13 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       rows.reverse();
     }
 
+    const checkpointByMsg = new Map(
+      listSessionCheckpoints(sessionId).map((cp) => [
+        cp.messageId,
+        { id: cp.id, turnIndex: cp.turnIndex, hasCodeSnapshot: cp.hasCodeSnapshot },
+      ]),
+    );
+
     const messages = rows.map((r) => {
       let content: Record<string, unknown> = {};
       try {
@@ -529,7 +537,14 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       } catch {
         content = { text: r.content_json };
       }
-      return { id: r.id, role: r.role, content, createdAt: r.created_at };
+      const checkpoint = checkpointByMsg.get(r.id);
+      return {
+        id: r.id,
+        role: r.role,
+        content,
+        createdAt: r.created_at,
+        ...(checkpoint ? { checkpoint } : {}),
+      };
     });
 
     const contextUsage = computeContextUsage(sessionId);
@@ -584,6 +599,56 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
       });
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : 'Failed to answer side question' });
+    }
+  });
+
+  app.post('/api/sessions/:sessionId/learn', { preHandler: requireAnyChatAccess }, async (req, reply) => {
+    const { sessionId } = req.params as { sessionId: string };
+    const session = getDb()
+      .prepare(
+        `SELECT s.id, s.project_id, p.root_path
+         FROM agent_sessions s JOIN projects p ON p.id = s.project_id
+         WHERE s.id = ? AND s.user_id = ?`,
+      )
+      .get(sessionId, req.authUser!.id) as { id: string; project_id: string; root_path: string } | undefined;
+    if (!session) return reply.code(404).send({ error: 'Session not found' });
+    if (!canUserAccessProject(req.authUser!, session.project_id)) {
+      return reply.code(403).send({ error: 'Access denied' });
+    }
+    if (isRestScriptsWorkspace(session.root_path)) {
+      return reply.code(403).send({ error: '/learn is disabled for REST Scripts internal workspace' });
+    }
+    const parsed = z.discriminatedUnion('action', [
+      z.object({
+        action: z.literal('extract'),
+        focus: z.string().max(500).optional(),
+        targetFile: z.enum(ALLOWED_INIT_TARGETS).optional(),
+      }),
+      z.object({
+        action: z.literal('save'),
+        targetFile: z.enum(ALLOWED_INIT_TARGETS),
+        content: z.string().min(1).max(16_000),
+      }),
+    ]).safeParse(req.body ?? { action: 'extract' });
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid /learn payload' });
+    try {
+      if (parsed.data.action === 'extract') {
+        return await extractSessionLesson({
+          sessionId,
+          user: req.authUser!,
+          focus: parsed.data.focus,
+          targetFile: parsed.data.targetFile,
+        });
+      }
+      const saved = saveSessionLesson({
+        projectRoot: session.root_path,
+        targetFile: parsed.data.targetFile,
+        content: parsed.data.content,
+      });
+      logAudit(req.authUser!.id, 'session_learn_save', 'project', session.project_id);
+      return saved;
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Failed to process /learn' });
     }
   });
 

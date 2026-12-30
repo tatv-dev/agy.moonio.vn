@@ -162,12 +162,15 @@ test('API workers use only the selected model and current task', { timeout: 1500
       return Response.json({ choices: [{ message: { content: 'Created hello.txt and inspected .env safely.' } }] });
     };
 
+    const progressSteps: string[] = [];
     const result = await runApiWorker({
       ...context(compatible),
       root: projectDir,
       task: 'Create hello.txt and read .env',
+      onProgress: (step) => progressSteps.push(step),
     });
     assert.equal(result, 'Created hello.txt and inspected .env safely.');
+    assert.deepEqual(progressSteps, ['write_file(hello.txt)', 'read_file(.env)']);
     assert.equal(fs.readFileSync(path.join(projectDir, 'hello.txt'), 'utf8'), 'hi from worker');
 
     const secondReqBody = JSON.parse(String(requests.at(-1)!.init.body)) as { messages: Array<{ role: string; content: string }> };

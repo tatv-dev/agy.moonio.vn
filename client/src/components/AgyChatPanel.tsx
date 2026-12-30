@@ -21,8 +21,10 @@ import {
   BtwOverlayCard,
   ContextUsageMeter,
   InitProjectDialog,
+  LearnDialog,
   RewindDialog,
   SLASH_COMMANDS,
+  VerifyHookDialog,
   clampAutoCompactThreshold,
   type AutoCompactConfig,
   type ContextUsageInfo,
@@ -185,8 +187,18 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     return { enabled, threshold: clampAutoCompactThreshold(Number.isFinite(raw) ? raw : 85) };
   });
   const autoCompactAttemptedRef = useRef('');
+  const autoCompactLoadedRef = useRef(false);
   const [rewindOpen, setRewindOpen] = useState(false);
+  const [rewindInitialCheckpointId, setRewindInitialCheckpointId] = useState<string | null>(null);
   const [initOpen, setInitOpen] = useState(false);
+  const [learnOpen, setLearnOpen] = useState(false);
+  const [learnFocus, setLearnFocus] = useState<string | undefined>(undefined);
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [verifyAutoRun, setVerifyAutoRun] = useState(false);
+  const [verifyHook, setVerifyHook] = useState<{ verifyCommand: string; autoVerify: boolean }>({
+    verifyCommand: project.verify_command ?? '',
+    autoVerify: Boolean(project.auto_verify),
+  });
   const [btwState, setBtwState] = useState<{
     question: string;
     answer: string;
@@ -964,9 +976,49 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   }
 
   useEffect(() => {
+    setVerifyHook({
+      verifyCommand: project.verify_command ?? '',
+      autoVerify: Boolean(project.auto_verify),
+    });
+  }, [project.id, project.verify_command, project.auto_verify]);
+
+  useEffect(() => {
+    let active = true;
+    api<{ autoCompact?: AutoCompactConfig }>('/api/auth/preferences', { cache: 'no-store' })
+      .then((res) => {
+        if (!active) return;
+        if (res.autoCompact) {
+          setAutoCompact({
+            enabled: Boolean(res.autoCompact.enabled),
+            threshold: clampAutoCompactThreshold(res.autoCompact.threshold),
+          });
+        }
+        autoCompactLoadedRef.current = true;
+      })
+      .catch(() => {
+        autoCompactLoadedRef.current = true;
+      });
+    return () => { active = false; };
+  }, [currentUserId]);
+
+  useEffect(() => {
     localStorage.setItem('agy-auto-compact-enabled', String(autoCompact.enabled));
     localStorage.setItem('agy-auto-compact-threshold', String(autoCompact.threshold));
   }, [autoCompact]);
+
+  function handleAutoCompactChange(next: AutoCompactConfig) {
+    const normalized: AutoCompactConfig = {
+      enabled: Boolean(next.enabled),
+      threshold: clampAutoCompactThreshold(next.threshold),
+    };
+    setAutoCompact(normalized);
+    if (autoCompactLoadedRef.current) {
+      void api('/api/auth/preferences', {
+        method: 'PUT',
+        body: JSON.stringify({ autoCompact: normalized }),
+      }).catch(() => {});
+    }
+  }
 
   useEffect(() => {
     if (!session || isViewingOtherUser || running || compacting || !autoCompact.enabled || !contextUsage) return;
@@ -1042,7 +1094,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   }
 
   function handleSlashSubmit(rawText: string): boolean {
-    const match = rawText.match(/^\/(compact|init|plan|btw|rewind|clear)(?:\s+([\s\S]*))?$/i);
+    const match = rawText.match(/^\/(compact|init|learn|verify|plan|btw|rewind|clear)(?:\s+([\s\S]*))?$/i);
     if (!match) return false;
     const cmd = match[1].toLowerCase() as SlashCommandDef['name'];
     const args = (match[2] ?? '').trim();
@@ -1059,12 +1111,29 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
       setInitOpen(true);
       return true;
     }
+    if (cmd === 'learn') {
+      if (!session) {
+        setError('Start a conversation before running /learn.');
+        return true;
+      }
+      setPrompt('');
+      setLearnFocus(args || undefined);
+      setLearnOpen(true);
+      return true;
+    }
+    if (cmd === 'verify') {
+      setPrompt('');
+      setVerifyAutoRun(/^run$/i.test(args));
+      setVerifyOpen(true);
+      return true;
+    }
     if (cmd === 'rewind') {
       if (!session) {
         setError('No active conversation to rewind.');
         return true;
       }
       setPrompt('');
+      setRewindInitialCheckpointId(null);
       setRewindOpen(true);
       return true;
     }
@@ -1546,7 +1615,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
       <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {providerLabel(selectedProvider)}{isCodex && codexProfile && ' · ' + codexProfile.name}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
         {session && !isViewingOtherUser && messages.length > 0 && (
-          <button type="button" className="ui-button" aria-label="Rewind conversation" title="Rewind to a previous turn (/rewind)" onClick={() => setRewindOpen(true)} disabled={!canStartNew || running}><RotateCcw size={15} /><span className="chat-action-label">Rewind</span></button>
+          <button type="button" className="ui-button" aria-label="Rewind conversation" title="Rewind to a previous turn (/rewind)" onClick={() => { setRewindInitialCheckpointId(null); setRewindOpen(true); }} disabled={!canStartNew || running}><RotateCcw size={15} /><span className="chat-action-label">Rewind</span></button>
         )}
         {session && !isLocal && !isViewingOtherUser && messages.length > 0 && (
           <button type="button" className="ui-button" aria-label="Fork conversation" title="Fork conversation from here" onClick={() => void forkSession()} disabled={!canStartNew || running}><GitFork size={16} /><span className="chat-action-label">Fork</span></button>
@@ -1631,7 +1700,20 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
         {isEmpty && <div className="chat-welcome"><div className="chat-mark"><Bot size={26} /></div><h1>{welcomeTitle ?? 'What are we building?'}</h1><p>{welcomeSubtitle ?? <>Ask about your code, review changes, or plan your next step in <strong>{project.name}</strong>.</>}</p><div className="chat-suggestions">{(welcomeSuggestions ?? suggestions).map(text => <button type="button" key={text} onClick={() => { setPrompt(text); input.current?.focus(); }}>{text}</button>)}</div></div>}
         {groupedMessages.map(entry => entry.kind === 'tools'
           ? <ToolCallGroup key={entry.key} items={entry.items} projectRoot={project.root_path} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />
-          : <Message key={entry.message.id} message={entry.message} providerName={providerLabel(selectedProvider)} projectId={project.id} projectRoot={project.root_path} onPreviewFile={handlePreviewFile} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />)}
+          : <Message
+              key={entry.message.id}
+              message={entry.message}
+              providerName={providerLabel(selectedProvider)}
+              projectId={project.id}
+              projectRoot={project.root_path}
+              onPreviewFile={handlePreviewFile}
+              onOpenFile={onOpenFile}
+              onOpenDiff={onOpenDiff}
+              onUndoToPoint={session && !running && !isViewingOtherUser ? (checkpointId) => {
+                setRewindInitialCheckpointId(checkpointId);
+                setRewindOpen(true);
+              } : undefined}
+            />)}
         {canDelegate && subagents.length > 0 && <SubagentCards items={subagents} onCancel={id => {
           if (!send({ type: 'cancel_subagent', id })) setError('Reconnect to cancel this worker.');
         }} />}
@@ -1752,7 +1834,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
             compacting={compacting}
             disabled={running}
             autoCompact={autoCompact}
-            onAutoCompactChange={setAutoCompact}
+            onAutoCompactChange={handleAutoCompactChange}
             onCompact={() => void runCompact()}
           />
         </div>
@@ -2062,7 +2144,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
       <RewindDialog
         sessionId={session.id}
         open={rewindOpen}
-        onClose={() => setRewindOpen(false)}
+        initialCheckpointId={rewindInitialCheckpointId}
+        onClose={() => { setRewindOpen(false); setRewindInitialCheckpointId(null); }}
         onRewound={(res) => {
           if (res.contextUsage) setContextUsage(res.contextUsage);
           void fetchMessagePage(session.id, new AbortController().signal).then((page) => setHistory(page));
@@ -2072,6 +2155,29 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
         }}
       />
     )}
+    {session && (
+      <LearnDialog
+        sessionId={session.id}
+        projectName={project.name}
+        open={learnOpen}
+        initialFocus={learnFocus}
+        onClose={() => setLearnOpen(false)}
+        onSaved={(msg) => setProviderNotice(msg)}
+      />
+    )}
+    <VerifyHookDialog
+      projectId={project.id}
+      projectName={project.name}
+      initialCommand={verifyHook.verifyCommand}
+      initialAutoVerify={verifyHook.autoVerify}
+      autoRunOnOpen={verifyAutoRun}
+      open={verifyOpen}
+      onClose={() => { setVerifyOpen(false); setVerifyAutoRun(false); }}
+      onSaved={(next, notice) => {
+        setVerifyHook(next);
+        setProviderNotice(notice);
+      }}
+    />
     <InitProjectDialog
       projectId={project.id}
       projectName={project.name}
@@ -2126,6 +2232,7 @@ const Message = memo(function Message({
   onPreviewFile,
   onOpenFile,
   onOpenDiff,
+  onUndoToPoint,
 }: {
   message: AgentMessage;
   providerName?: string;
@@ -2134,6 +2241,7 @@ const Message = memo(function Message({
   onPreviewFile?: (path: string, title?: string) => void;
   onOpenFile?: (path: string, location?: SearchLocation) => void;
   onOpenDiff?: (path: string, original: string, modified: string, context?: string) => void;
+  onUndoToPoint?: (checkpointId: string) => void;
 }) {
   if (message.role === 'tool') return <ToolCallRow item={{ id: message.id, content: message.content }} projectRoot={projectRoot} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />;
   if (message.role === 'system' && message.content.kind === 'compaction') {
@@ -2178,6 +2286,19 @@ const Message = memo(function Message({
           </div>
         )}
         {text && <div className="chat-user-text">{text}</div>}
+        {message.checkpoint && onUndoToPoint && (
+          <div className="chat-user-actions">
+            <button
+              type="button"
+              className="chat-user-undo"
+              title={`Undo to Turn #${message.checkpoint.turnIndex}${message.checkpoint.hasCodeSnapshot ? ' (chat + code)' : ' (chat)'}`}
+              onClick={() => onUndoToPoint(message.checkpoint!.id)}
+            >
+              <RotateCcw size={11} aria-hidden="true" />
+              <span>Undo to this point</span>
+            </button>
+          </div>
+        )}
       </>
     ) : (
       <div className="chat-markdown">

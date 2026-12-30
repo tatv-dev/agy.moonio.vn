@@ -4,6 +4,7 @@ import { listExternalCatalogModels, normalizeBaseUrl, resolveExternalModelSelect
 import { generateLocalText, listLocalModels } from '../local/inference.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
 import { isRestScriptsWorkspace } from '../rest-client/ai-policy.js';
+import { redactToolOutput } from '../security/toolcall-redaction.js';
 import type { WorkerContext, WorkerModel } from './types.js';
 
 const MAX_RESPONSE_BYTES = 128 * 1024;
@@ -129,7 +130,17 @@ async function postWorkerJson(
   return data;
 }
 
-export async function runApiWorker({ model, root, task, signal }: WorkerContext): Promise<string> {
+function formatWorkerToolStep(name: string, args: Record<string, unknown>): string {
+  const target =
+    (typeof args.path === 'string' && args.path) ||
+    (typeof args.command === 'string' && args.command) ||
+    (typeof args.query === 'string' && args.query) ||
+    '';
+  const raw = target ? `${name}(${target})` : name;
+  return redactToolOutput(raw).replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+export async function runApiWorker({ model, root, task, signal, onProgress }: WorkerContext): Promise<string> {
   signal.throwIfAborted();
   if (model.provider === 'local') {
     const text = await generateLocalText(model.modelId, task, { maxTokens: 512, signal });
@@ -203,6 +214,7 @@ export async function runApiWorker({ model, root, task, signal }: WorkerContext)
         signal.throwIfAborted();
         const name = tu.name as string;
         const args = (tu.input && typeof tu.input === 'object' ? tu.input : {}) as Record<string, unknown>;
+        onProgress?.(formatWorkerToolStep(name, args));
         const out = await executeWorkspaceTool(root, name, args, signal);
         toolSummaries.push(`${name}: ${out.slice(0, 120)}`);
         toolResults.push({ type: 'tool_result', tool_use_id: tu.id, content: out });
@@ -235,6 +247,7 @@ export async function runApiWorker({ model, root, task, signal }: WorkerContext)
             args = {};
           }
         }
+        onProgress?.(formatWorkerToolStep(name, args));
         const out = await executeWorkspaceTool(root, name, args, signal);
         toolSummaries.push(`${name}: ${out.slice(0, 120)}`);
         messages.push({ role: 'tool', tool_call_id: tc.id, content: out });

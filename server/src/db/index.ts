@@ -44,6 +44,8 @@ function runMigrations(db: Database.Database): void {
       allow_rest INTEGER NOT NULL DEFAULT 0,
       allow_db INTEGER NOT NULL DEFAULT 0,
       allow_ssh INTEGER NOT NULL DEFAULT 0,
+      auto_compact_enabled INTEGER NOT NULL DEFAULT 1,
+      auto_compact_threshold INTEGER NOT NULL DEFAULT 85,
       failed_attempts INTEGER NOT NULL DEFAULT 0,
       locked_until INTEGER,
       created_at INTEGER NOT NULL,
@@ -70,6 +72,8 @@ function runMigrations(db: Database.Database): void {
       root_path TEXT NOT NULL UNIQUE,
       description TEXT NOT NULL DEFAULT '',
       default_model TEXT NOT NULL DEFAULT 'default',
+      verify_command TEXT NOT NULL DEFAULT '',
+      auto_verify INTEGER NOT NULL DEFAULT 0,
       last_opened_at INTEGER,
       created_at INTEGER NOT NULL
     );
@@ -495,6 +499,20 @@ function runMigrations(db: Database.Database): void {
   }
   if (!userCols.some((c) => c.name === 'allow_ssh')) {
     db.exec('ALTER TABLE users ADD COLUMN allow_ssh INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!userCols.some((c) => c.name === 'auto_compact_enabled')) {
+    db.exec('ALTER TABLE users ADD COLUMN auto_compact_enabled INTEGER NOT NULL DEFAULT 1');
+  }
+  if (!userCols.some((c) => c.name === 'auto_compact_threshold')) {
+    db.exec('ALTER TABLE users ADD COLUMN auto_compact_threshold INTEGER NOT NULL DEFAULT 85');
+  }
+
+  const projectCols = db.prepare('PRAGMA table_info(projects)').all() as Array<{ name: string }>;
+  if (!projectCols.some((c) => c.name === 'verify_command')) {
+    db.exec("ALTER TABLE projects ADD COLUMN verify_command TEXT NOT NULL DEFAULT ''");
+  }
+  if (!projectCols.some((c) => c.name === 'auto_verify')) {
+    db.exec('ALTER TABLE projects ADD COLUMN auto_verify INTEGER NOT NULL DEFAULT 0');
   }
 
   const restColCols = db.prepare('PRAGMA table_info(rest_collections)').all() as Array<{ name: string }>;

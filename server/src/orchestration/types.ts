@@ -24,4 +24,5 @@ export interface WorkerContext {
   task: string;
   signal: AbortSignal;
   effort?: string;
+  onProgress?: (step: string) => void;
 }

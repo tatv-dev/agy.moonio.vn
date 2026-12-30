@@ -8,8 +8,10 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { browseProjectFolders, requireProjectParent } from './project-browser.js';
-import { logAudit, requireAdmin, requireAuth, type AuthUser } from '../auth/session.js';
+import { logAudit, requireAdmin, requireAuth, requireChatAccess, type AuthUser } from '../auth/session.js';
 import { canUserAccessProject } from './access.js';
+import { isRestScriptsWorkspace } from '../rest-client/ai-policy.js';
+import { runProjectVerification } from './verify-hook.js';
 import { inspectProjectServices } from '../system/project-services.js';
 import { inspectProjectTasks } from '../system/project-tasks.js';
 import {
@@ -185,11 +187,11 @@ function isAllowedProject(rootPath: string): boolean {
   }
 }
 
-export function getProjectById(projectId: string): { id: string; name: string; root_path: string } | null {
+export function getProjectById(projectId: string): { id: string; name: string; root_path: string; verify_command: string; auto_verify: number } | null {
   const db = getDb();
   const row = db
-    .prepare('SELECT id, name, root_path FROM projects WHERE id = ?')
-    .get(projectId) as { id: string; name: string; root_path: string } | undefined;
+    .prepare('SELECT id, name, root_path, verify_command, auto_verify FROM projects WHERE id = ?')
+    .get(projectId) as { id: string; name: string; root_path: string; verify_command: string; auto_verify: number } | undefined;
   return row && isAllowedProject(row.root_path) ? row : null;
 }
 
@@ -197,7 +199,7 @@ function requireProjectForUser(
   projectId: string,
   user: AuthUser,
   reply: FastifyReply,
-): { id: string; name: string; root_path: string } | null {
+): { id: string; name: string; root_path: string; verify_command: string; auto_verify: number } | null {
   const project = getProjectById(projectId);
   if (!project) {
     reply.code(404).send({ error: 'Project not found' });
@@ -263,7 +265,7 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     const user = req.authUser!;
     const allProjects = db
       .prepare(
-        'SELECT id, name, root_path, description, default_model, last_opened_at, created_at FROM projects ORDER BY COALESCE(last_opened_at, created_at) DESC',
+        'SELECT id, name, root_path, description, default_model, verify_command, auto_verify, last_opened_at, created_at FROM projects ORDER BY COALESCE(last_opened_at, created_at) DESC',
       )
       .all() as Array<{ id: string; root_path: string }>;
     return {
@@ -848,6 +850,50 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
       return inspectProjectTasks(id, root);
     } catch (err) {
       return handlePathError(err, reply);
+    }
+  });
+
+  app.patch('/api/projects/:id/verify-hook', { preHandler: requireChatAccess }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
+    if (isRestScriptsWorkspace(project.root_path)) {
+      return reply.code(403).send({ error: 'Verification hook is disabled for REST Scripts internal workspace' });
+    }
+    const parsed = z.object({
+      verifyCommand: z.string().trim().max(500),
+      autoVerify: z.boolean(),
+    }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid verification hook payload' });
+    const db = getDb();
+    db.prepare('UPDATE projects SET verify_command = ?, auto_verify = ? WHERE id = ?')
+      .run(parsed.data.verifyCommand, parsed.data.autoVerify ? 1 : 0, project.id);
+    logAudit(req.authUser!.id, 'project_verify_hook', 'project', project.id);
+    return {
+      verifyCommand: parsed.data.verifyCommand,
+      autoVerify: parsed.data.autoVerify,
+    };
+  });
+
+  app.post('/api/projects/:id/verify-run', { preHandler: requireChatAccess }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
+    if (isRestScriptsWorkspace(project.root_path)) {
+      return reply.code(403).send({ error: 'Verification hook is disabled for REST Scripts internal workspace' });
+    }
+    const parsed = z.object({
+      command: z.string().trim().max(500).optional(),
+    }).safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid verification run payload' });
+    const command = parsed.data.command || project.verify_command;
+    if (!command.trim()) {
+      return reply.code(400).send({ error: 'No verification command configured for this project.' });
+    }
+    try {
+      return await runProjectVerification(project.root_path, command);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : 'Verification failed' });
     }
   });
 }

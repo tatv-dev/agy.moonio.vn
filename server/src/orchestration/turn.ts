@@ -36,13 +36,15 @@ interface Job {
   startedAt: number;
   finishedAt?: number;
   status: 'running' | 'completed' | 'failed' | 'cancelled';
+  progress?: string;
+  toolSteps?: string[];
   result?: string;
   error?: string;
 }
 interface Dependencies {
   checkAccess: () => void;
   catalog: () => Promise<WorkerModel[]>;
-  run: (model: WorkerModel, task: string, signal: AbortSignal, effort?: string) => Promise<string>;
+  run: (model: WorkerModel, task: string, signal: AbortSignal, effort?: string, onProgress?: (step: string) => void) => Promise<string>;
   publish: (items: Job[]) => void;
 }
 const taskSchema = z.string().trim().min(1).max(16000);
@@ -93,6 +95,7 @@ export class DelegationTurn {
     for (const { job } of this.jobs.values()) {
       if (job.status !== 'running') continue;
       job.status = 'cancelled';
+      job.progress = undefined;
       job.finishedAt = Date.now();
       changed = true;
     }
@@ -161,11 +164,23 @@ export class DelegationTurn {
         const prompt = model.provider === 'external'
           ? `You are a ${displayRole} subagent working in this project.${specialty} You have tools to inspect files, write/edit files, and run commands. Complete the assigned task concisely and report what you changed or verified. Never expose credentials.\n\n${task}`
           : `You are a ${displayRole} subagent.${specialty} Provide a concise analysis or proposed patch only. Do not modify files, request permissions or delegate. Never expose credentials.\n\n${task}`;
-        const result = await interruptible(this.deps.run(model, prompt, signal, effort), signal);
+        const onProgress = (step: string) => {
+          if (this.cancelled || cancel.signal.aborted || job.status !== 'running') return;
+          const safeStep = redactToolOutput(step).trim().slice(0, 140);
+          if (!safeStep) return;
+          job.progress = safeStep;
+          if (!job.toolSteps) job.toolSteps = [];
+          if (job.toolSteps.length < 30) {
+            job.toolSteps.push(safeStep);
+          }
+          this.deps.publish(this.items);
+        };
+        const result = await interruptible(this.deps.run(model, prompt, signal, effort, onProgress), signal);
         signal.throwIfAborted();
         this.check();
         if (!result.trim()) throw new Error('Empty response');
         job.result = redactToolOutput(result).slice(0, MAX_OUTPUT);
+        job.progress = undefined;
         job.status = 'completed';
       } catch (err) {
         // Never forward or log raw provider exceptions: they can contain headers, URLs or credentials.
@@ -173,6 +188,7 @@ export class DelegationTurn {
         if (!cancelled) {
           console.warn(`[Orchestrator] Worker ${model.provider}/${model.name} (${role}) ${signal.aborted ? 'timed out' : 'failed'}.`);
         }
+        job.progress = undefined;
         job.status = cancelled ? 'cancelled' : 'failed';
         if (job.status === 'failed') {
           const safeHttp = err instanceof Error && /^External worker returned HTTP \d+\.$/.test(err.message)

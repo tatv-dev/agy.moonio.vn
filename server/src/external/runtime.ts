@@ -9,6 +9,7 @@ import { captureTurnCheckpoint } from '../antigravity/session-checkpoints.js';
 import { maybeAutoTitleSession } from '../antigravity/session-title.js';
 import { getDb, recordSessionUsage } from '../db/index.js';
 import { assertPathInAllowedRoots } from '../projects/fs-safe.js';
+import { runProjectVerification } from '../projects/verify-hook.js';
 import { redactToolOutput } from '../security/toolcall-redaction.js';
 import { listExternalCatalogModels, resolveExternalModelSelection } from './store.js';
 import { buildRestAiPolicyPrompt, isRestScriptsWorkspace, wrapRestAiPrompt } from '../rest-client/ai-policy.js';
@@ -569,6 +570,8 @@ export class ExternalSessionRuntime extends EventEmitter {
 
       const MAX_TOOL_STEPS = 80;
       let hitStepLimit = false;
+      let modifiedFiles = false;
+      let verifyRetries = 0;
       for (let step = 0; step < MAX_TOOL_STEPS; step++) {
         if (this.abortController.signal.aborted || this.disposed) break;
 
@@ -581,6 +584,55 @@ export class ExternalSessionRuntime extends EventEmitter {
         }
 
         if (!turnResult.toolCalls.length) {
+          if (modifiedFiles && this.executionMode !== 'plan' && !isRestScripts && verifyRetries < 2) {
+            const projectHook = getDb()
+              .prepare('SELECT verify_command, auto_verify FROM projects WHERE root_path = ?')
+              .get(this.projectRoot) as { verify_command?: string; auto_verify?: number } | undefined;
+            const verifyCmd = projectHook?.verify_command?.trim() ?? '';
+            if (projectHook?.auto_verify === 1 && verifyCmd) {
+              const verifyToolId = `verify-${verifyRetries + 1}`;
+              this.emitEvent('tool_call', {
+                toolCall: {
+                  id: verifyToolId,
+                  name: 'verify_hook',
+                  status: 'running',
+                  input: { command: verifyCmd },
+                },
+              });
+              try {
+                const res = await runProjectVerification(this.projectRoot, verifyCmd, this.abortController.signal);
+                this.emitEvent('tool_call', {
+                  toolCall: {
+                    id: verifyToolId,
+                    name: 'verify_hook',
+                    status: res.ok ? 'completed' : 'error',
+                    input: { command: verifyCmd },
+                    output: res.output || (res.ok ? `Passed (${res.durationMs}ms)` : `Exited with code ${res.exitCode}`),
+                  },
+                });
+                if (!res.ok) {
+                  verifyRetries++;
+                  modifiedFiles = false;
+                  history.push({ role: 'assistant', text: turnResult.text || 'Completed edits.' });
+                  history.push({
+                    role: 'user',
+                    text: `Verification command "${res.command}" failed (exit ${res.exitCode}):\n${res.output.slice(0, 4000)}\n\nPlease fix the errors and verify again.`,
+                  });
+                  continue;
+                }
+              } catch (verifyErr) {
+                this.emitEvent('tool_call', {
+                  toolCall: {
+                    id: verifyToolId,
+                    name: 'verify_hook',
+                    status: 'error',
+                    input: { command: verifyCmd },
+                    output: verifyErr instanceof Error ? verifyErr.message : 'Verification failed',
+                  },
+                });
+              }
+            }
+          }
           break;
         }
 
@@ -592,6 +644,9 @@ export class ExternalSessionRuntime extends EventEmitter {
 
         for (const call of turnResult.toolCalls) {
           if (this.abortController.signal.aborted || this.disposed) break;
+          if (call.name === 'write_file' || call.name === 'edit_file') {
+            modifiedFiles = true;
+          }
           const output = await this.executeToolCall(call.id, call.name, call.args, this.abortController.signal);
           history.push({ role: 'tool', toolCallId: call.id, name: call.name, output });
         }

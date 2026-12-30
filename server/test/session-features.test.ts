@@ -157,6 +157,51 @@ test('compaction, /init guide, and /rewind checkpoints (preserving .env)', async
     assert.equal(fs.existsSync(path.join(projectDir, 'temp-after.txt')), false);
     assert.equal(fs.readFileSync(path.join(projectDir, '.env'), 'utf8'), 'SECRET_KEY=keep-me-safe\n');
 
+    // 5. /learn: saveSessionLesson creates and appends under ## Learned Conventions
+    const { saveSessionLesson } = await import('../src/antigravity/session-learn.js');
+    const saved1 = saveSessionLesson({
+      projectRoot: projectDir,
+      targetFile: 'AGENTS.md',
+      content: '- Always run `npm test` before pushing.',
+    });
+    assert.equal(saved1.targetFile, 'AGENTS.md');
+    assert.equal(saved1.appended, true); // AGENTS.md was created by writeInitGuide above
+    const saved2 = saveSessionLesson({
+      projectRoot: projectDir,
+      targetFile: 'AGENTS.md',
+      content: '- Keep .env keys redacted.',
+    });
+    assert.equal(saved2.appended, true);
+    const agentsContent = fs.readFileSync(path.join(projectDir, 'AGENTS.md'), 'utf8');
+    assert.ok(agentsContent.includes('## Learned Conventions'));
+    assert.ok(agentsContent.includes('Always run `npm test` before pushing.'));
+    assert.ok(agentsContent.includes('Keep .env keys redacted.'));
+
+    // 6. Verification hook: passing & failing command + redaction
+    const { runProjectVerification } = await import('../src/projects/verify-hook.js');
+    const passVerify = await runProjectVerification(projectDir, 'node -e "console.log(\'mysql://admin:secret_123@localhost:3306/app\')"');
+    assert.equal(passVerify.ok, true);
+    assert.equal(passVerify.exitCode, 0);
+    assert.ok(passVerify.output.includes('mysql://admin:***@localhost:3306/app'));
+    assert.ok(!passVerify.output.includes('secret_123'));
+
+    const failVerify = await runProjectVerification(projectDir, 'node -e "process.exit(2)"');
+    assert.equal(failVerify.ok, false);
+    assert.equal(failVerify.exitCode, 2);
+
+    // 7. DB columns for server-synced auto-compact & project verification hook
+    const userPrefRow = db
+      .prepare('SELECT auto_compact_enabled, auto_compact_threshold FROM users WHERE id = ?')
+      .get(userId) as { auto_compact_enabled: number; auto_compact_threshold: number };
+    assert.equal(userPrefRow.auto_compact_enabled, 1);
+    assert.equal(userPrefRow.auto_compact_threshold, 85);
+
+    const projectHookRow = db
+      .prepare('SELECT verify_command, auto_verify FROM projects WHERE id = ?')
+      .get(projectId) as { verify_command: string; auto_verify: number };
+    assert.equal(projectHookRow.verify_command, '');
+    assert.equal(projectHookRow.auto_verify, 0);
+
     closeDb();
   } finally {
     if (prevDbPath === undefined) delete process.env.DB_PATH;

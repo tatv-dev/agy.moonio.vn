@@ -64,8 +64,16 @@ const DefaultModelSchema = z.object({
   label: z.string().trim().min(1).max(160).optional(),
 }).nullable();
 
+const AutoCompactSchema = z.object({
+  enabled: z.boolean(),
+  threshold: z.number().int().min(50).max(95),
+});
+
 const UpdatePreferencesSchema = z.object({
-  defaultModel: DefaultModelSchema,
+  defaultModel: DefaultModelSchema.optional(),
+  autoCompact: AutoCompactSchema.optional(),
+}).refine((v) => v.defaultModel !== undefined || v.autoCompact !== undefined, {
+  message: 'At least one preference must be provided',
 });
 
 function readUserDefaultModel(userId: string) {
@@ -79,6 +87,20 @@ function readUserDefaultModel(userId: string) {
   } catch {
     return null;
   }
+}
+
+function readUserAutoCompact(userId: string): { enabled: boolean; threshold: number } {
+  const row = getDb()
+    .prepare('SELECT auto_compact_enabled, auto_compact_threshold FROM users WHERE id = ?')
+    .get(userId) as { auto_compact_enabled?: number | null; auto_compact_threshold?: number | null } | undefined;
+  const enabled = row?.auto_compact_enabled === undefined || row?.auto_compact_enabled === null
+    ? true
+    : Number(row.auto_compact_enabled) !== 0;
+  const rawThreshold = Number(row?.auto_compact_threshold ?? 85);
+  const threshold = Number.isFinite(rawThreshold)
+    ? Math.max(50, Math.min(95, Math.round(rawThreshold)))
+    : 85;
+  return { enabled, threshold };
 }
 
 const MAX_FAILED_ATTEMPTS = 5;
@@ -101,6 +123,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             role: user.role,
             permissions: user.permissions,
             defaultModel: readUserDefaultModel(user.id),
+            autoCompact: readUserAutoCompact(user.id),
           }
         : null,
     };
@@ -264,24 +287,39 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/auth/preferences', { preHandler: requireAuth }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return { defaultModel: readUserDefaultModel(req.authUser!.id) };
+    return {
+      defaultModel: readUserDefaultModel(req.authUser!.id),
+      autoCompact: readUserAutoCompact(req.authUser!.id),
+    };
   });
 
   app.put('/api/auth/preferences', { preHandler: requireAuth }, async (req, reply) => {
     const parsed = UpdatePreferencesSchema.safeParse(req.body);
     if (!parsed.success) {
-      return reply.code(400).send({ error: 'Invalid default model preference' });
+      return reply.code(400).send({ error: 'Invalid preferences payload' });
     }
-    const next = parsed.data.defaultModel;
-    if (next?.provider === 'codex' && !resolveProfile(req.authUser!)) {
+    const { defaultModel, autoCompact } = parsed.data;
+    if (defaultModel?.provider === 'codex' && !resolveProfile(req.authUser!)) {
       return reply.code(403).send({ error: 'Codex profile access denied' });
     }
     const db = getDb();
     const now = Date.now();
-    db.prepare('UPDATE users SET default_model_json = ?, updated_at = ? WHERE id = ?')
-      .run(next ? JSON.stringify(next) : null, now, req.authUser!.id);
-    logAudit(req.authUser!.id, 'auth.preferences_update', next ? `${next.provider}:${next.modelId}` : 'default', req.ip);
-    return { defaultModel: next };
+    if (defaultModel !== undefined) {
+      db.prepare('UPDATE users SET default_model_json = ?, updated_at = ? WHERE id = ?')
+        .run(defaultModel ? JSON.stringify(defaultModel) : null, now, req.authUser!.id);
+    }
+    if (autoCompact !== undefined) {
+      db.prepare('UPDATE users SET auto_compact_enabled = ?, auto_compact_threshold = ?, updated_at = ? WHERE id = ?')
+        .run(autoCompact.enabled ? 1 : 0, autoCompact.threshold, now, req.authUser!.id);
+    }
+    const auditTarget = defaultModel !== undefined
+      ? (defaultModel ? `${defaultModel.provider}:${defaultModel.modelId}` : 'default')
+      : `autoCompact:${autoCompact!.enabled ? autoCompact!.threshold : 'off'}`;
+    logAudit(req.authUser!.id, 'auth.preferences_update', auditTarget, req.ip);
+    return {
+      defaultModel: readUserDefaultModel(req.authUser!.id),
+      autoCompact: readUserAutoCompact(req.authUser!.id),
+    };
   });
 
   app.get('/api/auth/audit-logs', { preHandler: requireAdmin }, async (req, reply) => {
