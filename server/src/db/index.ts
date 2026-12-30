@@ -151,6 +151,20 @@ function runMigrations(db: Database.Database): void {
       model_id TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS opencode_sessions (
+      agent_session_id TEXT NOT NULL,
+      worker_key TEXT NOT NULL,
+      opencode_session_id TEXT NOT NULL,
+      model_id TEXT,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (agent_session_id, worker_key),
+      FOREIGN KEY (agent_session_id) REFERENCES agent_sessions(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS codex_profiles (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL COLLATE NOCASE UNIQUE,

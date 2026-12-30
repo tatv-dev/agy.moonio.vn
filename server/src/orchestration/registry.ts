@@ -58,7 +58,7 @@ export function createDelegation(user: AuthUser, sessionId: string, projectId: s
             : model.provider === 'opencode'
               ? runOpenCode
               : runApiWorker;
-        return await run({ model, user, root: cwd, task, signal, effort, onProgress });
+        return await run({ model, user, root: cwd, task, signal, sessionId, effort, onProgress });
       } finally {
         const left = (active.get(user.id) ?? 1) - 1;
         if (left > 0) active.set(user.id, left);

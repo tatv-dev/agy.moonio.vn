@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import { config } from '../config.js';
+import { getDb, recordSessionUsage } from '../db/index.js';
 import { redactToolOutput } from '../security/toolcall-redaction.js';
 import type { WorkerContext, WorkerModel } from './types.js';
 
@@ -17,6 +18,20 @@ const STRIPPED_ENV_KEYS = [
   'COOKIE_SECRET',
 ];
 
+export interface OpenCodeTokenStats {
+  input: number;
+  output: number;
+  reasoning: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface OpenCodeRunResult {
+  text: string;
+  sessionId: string | null;
+  tokens: OpenCodeTokenStats | null;
+}
+
 let cachedModels: { at: number; items: WorkerModel[] } | null = null;
 
 function buildSanitizedEnv(): NodeJS.ProcessEnv {
@@ -25,6 +40,61 @@ function buildSanitizedEnv(): NodeJS.ProcessEnv {
     delete env[key];
   }
   return env;
+}
+
+export function getMappedOpenCodeSession(agentSessionId: string, modelId: string): string | null {
+  try {
+    const row = getDb()
+      .prepare('SELECT opencode_session_id FROM opencode_sessions WHERE agent_session_id = ? AND worker_key = ?')
+      .get(agentSessionId, modelId) as { opencode_session_id?: string } | undefined;
+    return row?.opencode_session_id?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveMappedOpenCodeSession(
+  agentSessionId: string,
+  modelId: string,
+  opencodeSessionId: string,
+  tokens: OpenCodeTokenStats | null,
+): void {
+  try {
+    const now = Date.now();
+    getDb()
+      .prepare(`
+        INSERT INTO opencode_sessions
+          (agent_session_id, worker_key, opencode_session_id, model_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(agent_session_id, worker_key) DO UPDATE SET
+          opencode_session_id = excluded.opencode_session_id,
+          model_id = excluded.model_id,
+          input_tokens = input_tokens + excluded.input_tokens,
+          output_tokens = output_tokens + excluded.output_tokens,
+          cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
+          cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
+          updated_at = excluded.updated_at
+      `)
+      .run(
+        agentSessionId,
+        modelId,
+        opencodeSessionId,
+        modelId,
+        tokens?.input ?? 0,
+        tokens?.output ?? 0,
+        tokens?.cacheRead ?? 0,
+        tokens?.cacheWrite ?? 0,
+        now,
+      );
+    if (tokens && (tokens.input > 0 || tokens.output > 0)) {
+      recordSessionUsage(agentSessionId, {
+        addInputTokens: tokens.input,
+        addOutputTokens: tokens.output,
+      });
+    }
+  } catch {
+    // Do not fail worker reply if usage/mapping write fails
+  }
 }
 
 export function parseOpenCodeModelsOutput(raw: string): WorkerModel[] {
@@ -36,7 +106,6 @@ export function parseOpenCodeModelsOutput(raw: string): WorkerModel[] {
     const trimmed = line.trim();
     if (!trimmed) continue;
     if (/^(?:#|warning|error|info|available|fetching|loading|usage|models?:)/i.test(trimmed)) continue;
-    // Accept typical OpenCode model IDs like `opencode/deepseek-v4.1-flash-free` or `deepseek-v4.1-flash-free`.
     const token = trimmed.split(/\s+/)[0];
     if (!token || token.length > 160 || !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._:@-]+)*$/.test(token)) continue;
     if (seen.has(token)) continue;
@@ -49,11 +118,10 @@ export function parseOpenCodeModelsOutput(raw: string): WorkerModel[] {
       name: isFree ? `${displayName} (free)` : displayName,
       provider: 'opencode',
       modelId: token,
-      description: `OpenCode CLI (${token})`,
+      description: `OpenCode CLI (${token}) · native session caching`,
     });
   }
 
-  // Surface free promotional models at the top for convenience.
   models.sort((a, b) => {
     const af = a.name.endsWith('(free)') ? 0 : 1;
     const bf = b.name.endsWith('(free)') ? 0 : 1;
@@ -87,12 +155,14 @@ export async function listOpenCodeModels(force = false): Promise<WorkerModel[]> 
   }
 }
 
-export function parseOpenCodeRunOutput(raw: string): string {
+export function parseOpenCodeRunResult(raw: string): OpenCodeRunResult {
   const cleaned = stripVTControlCharacters(raw).trim();
-  if (!cleaned) return '';
+  if (!cleaned) return { text: '', sessionId: null, tokens: null };
 
   const textParts: string[] = [];
   let sawJson = false;
+  let sessionId: string | null = null;
+  let totals: OpenCodeTokenStats | null = null;
 
   for (const line of cleaned.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -100,7 +170,13 @@ export function parseOpenCodeRunOutput(raw: string): string {
     try {
       const evt = JSON.parse(trimmed) as Record<string, unknown>;
       sawJson = true;
+      if (!sessionId && typeof evt.sessionID === 'string' && evt.sessionID.trim()) {
+        sessionId = evt.sessionID.trim();
+      }
       const part = evt.part && typeof evt.part === 'object' ? (evt.part as Record<string, unknown>) : undefined;
+      if (!sessionId && typeof part?.sessionID === 'string' && part.sessionID.trim()) {
+        sessionId = part.sessionID.trim();
+      }
       if (evt.type === 'text' && typeof part?.text === 'string' && part.text.trim()) {
         textParts.push(part.text);
       } else if (evt.type === 'text' && typeof evt.text === 'string' && evt.text.trim()) {
@@ -113,13 +189,32 @@ export function parseOpenCodeRunOutput(raw: string): string {
           textParts.push(msg.content);
         }
       }
+      if (evt.type === 'step_finish' && part?.tokens && typeof part.tokens === 'object') {
+        const t = part.tokens as Record<string, unknown>;
+        const cache = t.cache && typeof t.cache === 'object' ? (t.cache as Record<string, unknown>) : undefined;
+        if (!totals) {
+          totals = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
+        }
+        totals.input += Number(t.input) || 0;
+        totals.output += Number(t.output) || 0;
+        totals.reasoning += Number(t.reasoning) || 0;
+        totals.cacheRead += Number(cache?.read) || 0;
+        totals.cacheWrite += Number(cache?.write) || 0;
+      }
     } catch {
       // Ignore malformed JSON line
     }
   }
 
-  if (textParts.length > 0) return textParts.join('\n').trim();
-  return sawJson ? '' : cleaned;
+  return {
+    text: textParts.length > 0 ? textParts.join('\n').trim() : (sawJson ? '' : cleaned),
+    sessionId,
+    tokens: totals,
+  };
+}
+
+export function parseOpenCodeRunOutput(raw: string): string {
+  return parseOpenCodeRunResult(raw).text;
 }
 
 function extractProgressLabel(line: string): string | null {
@@ -145,11 +240,21 @@ function extractProgressLabel(line: string): string | null {
   return null;
 }
 
-export async function runOpenCode({ model, root, task, signal, onProgress }: WorkerContext): Promise<string> {
-  signal.throwIfAborted();
-  const args = ['run', '--standalone', '--model', model.modelId, '--format', 'json', task];
+function spawnOpenCodeOnce(
+  modelId: string,
+  root: string,
+  task: string,
+  signal: AbortSignal,
+  existingSessionId: string | null,
+  onProgress?: (step: string) => void,
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const args = ['run', '--standalone', '--model', modelId, '--format', 'json'];
+  if (existingSessionId) {
+    args.push('--session', existingSessionId);
+  }
+  args.push(task);
 
-  return new Promise<string>((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const child = spawn(config.opencodeBin, args, {
       cwd: root,
       env: buildSanitizedEnv(),
@@ -164,12 +269,12 @@ export async function runOpenCode({ model, root, task, signal, onProgress }: Wor
     let lineBuffer = '';
     let settled = false;
 
-    const finish = (err?: Error, output?: string) => {
+    const finish = (err?: Error, res?: { code: number | null; stdout: string; stderr: string }) => {
       if (settled) return;
       settled = true;
       signal.removeEventListener('abort', onAbort);
       if (err) reject(err);
-      else resolve(output ?? '');
+      else resolve(res!);
     };
 
     const onAbort = () => {
@@ -213,20 +318,41 @@ export async function runOpenCode({ model, root, task, signal, onProgress }: Wor
         finish(new Error('OpenCode worker cancelled.'));
         return;
       }
-      const stdout = Buffer.concat(stdoutChunks).toString('utf8');
-      const stderr = Buffer.concat(stderrChunks).toString('utf8');
-      const parsed = parseOpenCodeRunOutput(stdout);
-      if (code !== 0 && !parsed) {
-        const safeErr = redactToolOutput(stripVTControlCharacters(stderr).trim()).slice(0, 300);
-        finish(new Error(safeErr || `OpenCode CLI exited with code ${String(code ?? 'unknown')}.`));
-        return;
-      }
-      const safeOut = redactToolOutput(parsed).trim().slice(0, MAX_OUTPUT_CHARS).replace(/[\uD800-\uDBFF]$/, '');
-      if (!safeOut) {
-        finish(new Error('OpenCode worker returned no text.'));
-        return;
-      }
-      finish(undefined, safeOut);
+      finish(undefined, {
+        code: typeof code === 'number' ? code : null,
+        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+        stderr: Buffer.concat(stderrChunks).toString('utf8'),
+      });
     });
   });
+}
+
+export async function runOpenCode({ model, root, task, signal, sessionId, onProgress }: WorkerContext): Promise<string> {
+  signal.throwIfAborted();
+  const mappedSessionId = sessionId ? getMappedOpenCodeSession(sessionId, model.modelId) : null;
+
+  let run = await spawnOpenCodeOnce(model.modelId, root, task, signal, mappedSessionId, onProgress);
+  let parsed = parseOpenCodeRunResult(run.stdout);
+
+  // If a previously mapped native session expired or cannot be resumed, retry once fresh.
+  if (mappedSessionId && run.code !== 0 && !parsed.text) {
+    signal.throwIfAborted();
+    run = await spawnOpenCodeOnce(model.modelId, root, task, signal, null, onProgress);
+    parsed = parseOpenCodeRunResult(run.stdout);
+  }
+
+  if (run.code !== 0 && !parsed.text) {
+    const safeErr = redactToolOutput(stripVTControlCharacters(run.stderr).trim()).slice(0, 300);
+    throw new Error(safeErr || `OpenCode CLI exited with code ${String(run.code ?? 'unknown')}.`);
+  }
+
+  if (sessionId && parsed.sessionId) {
+    saveMappedOpenCodeSession(sessionId, model.modelId, parsed.sessionId, parsed.tokens);
+  }
+
+  const safeOut = redactToolOutput(parsed.text).trim().slice(0, MAX_OUTPUT_CHARS).replace(/[\uD800-\uDBFF]$/, '');
+  if (!safeOut) {
+    throw new Error('OpenCode worker returned no text.');
+  }
+  return safeOut;
 }

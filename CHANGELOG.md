@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-30
 
+- **Feat**: Persist native OpenCode `sessionID` mapping (`opencode_sessions` table) and token/cache metrics across follow-ups via `--session`, avoiding redundant context re-sending (`db/index.ts`, `opencode-worker.ts`, `registry.ts`, `turn.ts`).
 - **Fix**: Treat **OpenCode CLI** as ready automatically when `opencode models` returns available free/local models without requiring `auth login` (`runtime-status.ts`).
 - **Fix**: Remove `localStorage` persistence for AGY Orchestrator and Auto-compact preferences so server `/api/auth/preferences` is the single source of truth (`AgyChatPanel.tsx`).
 - **Feat**: Sync AGY Orchestrator enabled state and config with server user preferences (`/api/auth/preferences`) and auto-restore across new chats, project switches, and reloads (`db/index.ts`, `auth/routes.ts`, `AgyChatPanel.tsx`, `types.ts`).

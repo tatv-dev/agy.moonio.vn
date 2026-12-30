@@ -23,6 +23,7 @@ export interface WorkerContext {
   model: WorkerModel;
   task: string;
   signal: AbortSignal;
+  sessionId?: string;
   effort?: string;
   onProgress?: (step: string) => void;
 }

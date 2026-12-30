@@ -227,7 +227,11 @@ export class DelegationTurn {
     if (name === 'send_subagent_message') {
       if (entry.job.status !== 'completed') throw new Error('Wait for a completed result before following up.');
       const { message } = z.object({ message: taskSchema }).parse(args);
-      return { id: this.start(entry.model.id, `Previous task: ${entry.job.task.slice(0, 4000)}\nPrevious answer: ${entry.job.result}\nFollow-up: ${message}`, 'Follow-up').id };
+      // OpenCode workers reuse their native --session ID and prompt cache, so send only the follow-up message.
+      const followUpTask = entry.model.provider === 'opencode'
+        ? message
+        : `Previous task: ${entry.job.task.slice(0, 4000)}\nPrevious answer: ${entry.job.result}\nFollow-up: ${message}`;
+      return { id: this.start(entry.model.id, followUpTask, 'Follow-up').id };
     }
     if (name === 'cancel_subagent') { this.cancel(id); await entry.done; }
     else if (name !== 'get_subagent_status') throw new Error('Unknown delegation tool.');
