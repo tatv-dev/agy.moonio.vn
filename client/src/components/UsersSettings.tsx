@@ -533,7 +533,7 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                     <div className="users-row-actions">
                       <button
                         type="button"
-                        className="ui-button settings-secondary users-active-switch"
+                        className="ui-button users-active-switch"
                         role="switch"
                         aria-checked={u.isActive}
                         aria-label={`Active account: ${u.username}`}
@@ -547,15 +547,15 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
                         disabled={busy} aria-expanded={passwordId === u.id} title={isSelf ? 'Change password' : 'Reset password'}
                         aria-label={(isSelf ? 'Change password for ' : 'Reset password for ') + u.username}
                         onClick={() => { setEditingId(null); setPasswordId(passwordId === u.id ? null : u.id); }}>
-                        <KeyRound size={15} aria-hidden="true" />
+                        <KeyRound size={13} aria-hidden="true" />
                       </button>}
                       {!isEditing && (
                         <>
                           <button type="button" className="ui-button settings-secondary users-icon-action" aria-label={`Edit ${u.username}`} title={canEdit ? `Edit ${u.username}` : 'Administrator accounts cannot be edited'} disabled={busy || !canEdit} onClick={() => startEdit(u)}>
-                            <Pencil size={15} aria-hidden="true" />
+                            <Pencil size={13} aria-hidden="true" />
                           </button>
                           <button type="button" className="ui-button settings-danger users-icon-action" aria-label={`Delete ${u.username}`} title={u.role === 'admin' ? 'Administrator accounts cannot be deleted' : `Delete ${u.username}`} disabled={busy || isSelf || u.role === 'admin'} onClick={() => void handleDelete(u)}>
-                            <Trash2 size={15} aria-hidden="true" />
+                            <Trash2 size={13} aria-hidden="true" />
                           </button>
                         </>
                       )}
@@ -631,10 +631,10 @@ export function UsersSettings({ currentUser, projects }: { currentUser: AuthUser
 
                       <div className="users-row-actions">
                         <button type="submit" className="ui-button settings-save users-icon-action" aria-label={busy ? 'Saving…' : 'Save changes'} title="Save changes" disabled={busy}>
-                          <Check size={16} aria-hidden="true" />
+                          <Check size={13} aria-hidden="true" />
                         </button>
                         <button type="button" className="ui-button settings-secondary users-icon-action" aria-label="Cancel" title="Cancel" disabled={busy} onClick={() => setEditingId(null)}>
-                          <X size={16} aria-hidden="true" />
+                          <X size={13} aria-hidden="true" />
                         </button>
                       </div>
                     </form>
