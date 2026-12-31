@@ -419,7 +419,7 @@ export function EditorPanel({ projectId, theme, tabs, activeTabPath, diffView, s
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return;
       if (!(activeTabPath || diffView) || !panelRef.current?.getClientRects().length) return;
       event.preventDefault();
       if (!diffView && activeTabPath && dirty && !saveBusy && !event.repeat) onSaveTab(activeTabPath);

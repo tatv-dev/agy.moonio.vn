@@ -101,6 +101,7 @@ export function WorkspacePage({ user, theme, onToggleTheme, onLogout }: { user: 
   const [fileShare, setFileShare] = useState(() => preference('agy-sidebar-split', 52, 25, 75));
   const sidebarStack = useRef<HTMLDivElement>(null);
   const [filesRevision, setFilesRevision] = useState(0);
+  const [searchSignal, setSearchSignal] = useState(0);
   const [gitSnapshot, setGitSnapshot] = useState<{ projectId: string; status: GitStatusResult } | null>(null);
   const [skillsRevision, setSkillsRevision] = useState(0);
   const [taskCount, setTaskCount] = useState<number | null>(null);
@@ -386,6 +387,23 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [projectsOpen]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (event.shiftKey && key === 'f') {
+        if (!activeProject) return;
+        event.preventDefault();
+        setLeft(true);
+        setSearchSignal(v => v + 1);
+      } else if (!event.shiftKey && key === 's') {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeProject]);
   const handleCloseHistory = useCallback(() => {
     setRight(prev => prev === 'history' ? (centerRef.current === 'editor' ? 'chat' : null) : prev);
     setCompactView(prev => prev === 'history' ? 'chat' : prev);
@@ -607,7 +625,7 @@ function gitStatusEqual(a: GitStatusResult, b: GitStatusResult): boolean {
                 <button type="button" className="ui-button ide-desktop" aria-label="Collapse left panel" title="Collapse left panel" onClick={() => setLeft(false)}><PanelLeftClose size={15} /></button>
               </div>
             </header>
-            <ProjectSidebar activeProject={activeProject} onOpenFile={(path, location) => void openFile(path, location)} activeFilePath={diff ? diff.path : activeTab} refreshTrigger={filesRevision} gitStatus={explorerGitStatus} onFilesChanged={filesChanged} requestConfirm={requestConfirm} />
+            <ProjectSidebar activeProject={activeProject} onOpenFile={(path, location) => void openFile(path, location)} activeFilePath={diff ? diff.path : activeTab} refreshTrigger={filesRevision} searchSignal={searchSignal} gitStatus={explorerGitStatus} onFilesChanged={filesChanged} requestConfirm={requestConfirm} />
           </section>
           {showGit && activeProject && <>
             <SidebarSplitter axis="y" controls="workspace-explorer" label="Resize Explorer and Git panes" min={25} max={75} step={5} value={fileShare} scale={() => 100 / Math.max(1, (sidebarStack.current?.clientHeight ?? 0) - 7)} onChange={setFileShare} />

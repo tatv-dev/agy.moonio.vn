@@ -24,6 +24,7 @@ interface ProjectSidebarProps {
   onOpenFile: (filePath: string, location?: SearchLocation) => void;
   activeFilePath: string | null;
   refreshTrigger?: number;
+  searchSignal?: number;
   gitStatus: GitStatusResult | null;
   onFilesChanged: () => void;
   requestConfirm: RequestConfirm;
@@ -44,6 +45,7 @@ export function ProjectSidebar({
   onOpenFile,
   activeFilePath,
   refreshTrigger = 0,
+  searchSignal = 0,
   gitStatus,
   onFilesChanged,
   requestConfirm,
@@ -51,6 +53,13 @@ export function ProjectSidebar({
   const decorations = useMemo(() => gitStatus?.isRepo ? gitDecorations(gitStatus.files) : null, [gitStatus]);
   const [searchOpen, setSearchOpen] = useState(false);
   const searchToggle = useRef<HTMLButtonElement>(null);
+  const prevSearchSignalRef = useRef(searchSignal);
+
+  useEffect(() => {
+    if (prevSearchSignalRef.current === searchSignal) return;
+    prevSearchSignalRef.current = searchSignal;
+    if (activeProject) setSearchOpen(true);
+  }, [searchSignal, activeProject]);
 
   function closeSearch() {
     setSearchOpen(false);

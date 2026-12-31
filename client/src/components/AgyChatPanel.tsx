@@ -11,6 +11,7 @@ import { remarkChatBreaks } from '../lib/remark-chat-breaks';
 import { ComposerUsagePill, type AgyQuotaUsage } from './AgyQuota';
 import { ComposerPopover } from './ComposerPopover';
 import { OrchestrationDialog, SubagentCards, type Orchestration, type Subagent } from './ChatOrchestration';
+import { ChatSearchBar } from './ChatSearchBar';
 import { FilePreviewModal } from './FilePreviewModal';
 import { EXPLORER_DRAG_MIME } from './ProjectSidebar';
 import { REST_API_DRAG_MIME, type RestApiDragPayload } from './rest/types';
@@ -193,6 +194,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   const autoCompactAttemptedRef = useRef('');
   const autoCompactLoadedRef = useRef(false);
   const [rewindOpen, setRewindOpen] = useState(false);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [rewindInitialCheckpointId, setRewindInitialCheckpointId] = useState<string | null>(null);
   const rewindPromptRef = useRef<string | null>(null);
   const [initOpen, setInitOpen] = useState(false);
@@ -1675,8 +1677,31 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     [stream],
   );
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && key === 'n') {
+        if (!canStartNew) return;
+        event.preventDefault();
+        setProviderNotice('');
+        startDraft(preferredProvider);
+        input.current?.focus();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && key === 'f') {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest('.xterm, .monaco-editor, .agy-editor-panel, .project-search')) return;
+        event.preventDefault();
+        setChatSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canStartNew, preferredProvider, startDraft]);
+
   return <section
     className="chat-shell"
+    style={{ position: 'relative' }}
     aria-label="Agent conversation"
     data-dragging={dragging || undefined}
     onDragEnter={handleDragEnter}
@@ -1697,6 +1722,14 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
         <button type="button" className="ui-button" aria-label="New conversation" onClick={() => { setProviderNotice(''); startDraft(preferredProvider); input.current?.focus(); }} disabled={!canStartNew}><Plus size={17} /><span className="chat-action-label">New</span></button>
       </div>
     </header>
+    <ChatSearchBar
+      open={chatSearchOpen}
+      containerRef={scroll}
+      onClose={() => {
+        setChatSearchOpen(false);
+        input.current?.focus();
+      }}
+    />
     {historyOpen && historyTarget && createPortal(<>
       <header className="ide-pane-bar"><strong>History</strong><div className="chat-history-actions">
         <button type="button" className="ui-button" aria-label="Close conversation history" title="Close history" onClick={onCloseHistory}><X size={16} /></button>
