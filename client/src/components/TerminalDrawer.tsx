@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { Eraser, Plus, RotateCw, Terminal, Trash2, X } from 'lucide-react';
+import { Eraser, History, Plus, RotateCw, Search, Terminal, Trash2, X } from 'lucide-react';
 import { api, buildWsUrl } from '../lib/api';
-import { attachTerminalClipboardShortcuts } from '../lib/xterm-clipboard';
+import {
+  attachTerminalClipboardShortcuts,
+  attachTerminalContextMenu,
+  createCommandLineTracker,
+} from '../lib/xterm-clipboard';
+import { TerminalSearchBar } from './TerminalSearchBar';
+import { TerminalHistoryPopover, type TerminalHistoryItem } from './TerminalHistoryPopover';
 import type { Project } from '../lib/types';
 
 interface TerminalDrawerProps {
@@ -24,6 +31,8 @@ type TerminalActions = {
   sendKey: (seq: string) => void;
   clear: () => void;
   restart: () => void;
+  openSearch: () => void;
+  focus: () => void;
 };
 
 const MAX_TERMINALS = 12;
@@ -42,6 +51,10 @@ interface TerminalPaneProps {
   active: boolean;
   onMeta: (shellName: string) => void;
   onStatus: (connected: boolean, exited: boolean) => void;
+  onCommand: (command: string) => void;
+  onOpenSearch: () => void;
+  searchOpen: boolean;
+  onCloseSearch: () => void;
   registerActions: (id: string, actions: TerminalActions | null) => void;
 }
 
@@ -52,18 +65,28 @@ function TerminalPane({
   active,
   onMeta,
   onStatus,
+  onCommand,
+  onOpenSearch,
+  searchOpen,
+  onCloseSearch,
   registerActions,
 }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const searchRef = useRef<SearchAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const onMetaRef = useRef(onMeta);
   const onStatusRef = useRef(onStatus);
+  const onCommandRef = useRef(onCommand);
+  const onOpenSearchRef = useRef(onOpenSearch);
   onMetaRef.current = onMeta;
   onStatusRef.current = onStatus;
+  onCommandRef.current = onCommand;
+  onOpenSearchRef.current = onOpenSearch;
 
   const [reconnectSeq, setReconnectSeq] = useState(0);
+  const [searchAddon, setSearchAddon] = useState<SearchAddon | null>(null);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -78,10 +101,20 @@ function TerminalPane({
           : { background: '#ffffff', foreground: '#0f172a', cursor: '#2563eb' },
     });
     const fit = new FitAddon();
+    const search = new SearchAddon();
     term.loadAddon(fit);
+    term.loadAddon(search);
     term.loadAddon(new WebLinksAddon());
     term.open(containerRef.current);
-    attachTerminalClipboardShortcuts(term);
+    attachTerminalClipboardShortcuts(term, {
+      onFind: () => onOpenSearchRef.current(),
+    });
+    const detachContextMenu = attachTerminalContextMenu(containerRef.current, term, (text) => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'input', data: text }));
+      }
+    });
+    const cmdTracker = createCommandLineTracker((cmd) => onCommandRef.current(cmd));
 
     try {
       fit.fit();
@@ -91,6 +124,8 @@ function TerminalPane({
 
     termRef.current = term;
     fitRef.current = fit;
+    searchRef.current = search;
+    setSearchAddon(search);
 
     const restartParam = reconnectSeq > 0 ? '&restart=1' : '';
     const ws = new WebSocket(
@@ -139,6 +174,7 @@ function TerminalPane({
     };
 
     const dataDisp = term.onData((data) => {
+      cmdTracker.feed(data);
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'input', data }));
       }
@@ -171,16 +207,25 @@ function TerminalPane({
       restart: () => {
         setReconnectSeq((s) => s + 1);
       },
+      openSearch: () => {
+        onOpenSearchRef.current();
+      },
+      focus: () => {
+        term.focus();
+      },
     });
 
     return () => {
       registerActions(terminalId, null);
+      detachContextMenu();
       obs.disconnect();
       dataDisp.dispose();
       ws.close();
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
+      searchRef.current = null;
+      setSearchAddon(null);
       wsRef.current = null;
     };
   }, [projectId, terminalId, reconnectSeq, registerActions]);
@@ -213,14 +258,71 @@ function TerminalPane({
     return () => cancelAnimationFrame(raf);
   }, [active]);
 
-  return <div ref={containerRef} className="terminal-pane" hidden={!active} />;
+  return (
+    <>
+      <div ref={containerRef} className="terminal-pane" hidden={!active} />
+      {active && (
+        <TerminalSearchBar
+          open={searchOpen}
+          searchAddon={searchAddon}
+          onClose={() => {
+            onCloseSearch();
+            termRef.current?.focus();
+          }}
+        />
+      )}
+    </>
+  );
 }
 
 export function TerminalDrawer({ project, theme, onClose }: TerminalDrawerProps) {
   const [terminals, setTerminals] = useState<TerminalItem[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<TerminalHistoryItem[]>([]);
   const actionsRef = useRef<Map<string, TerminalActions>>(new Map());
+  const historyScope = project ? `project:${project.id}` : '';
+
+  const recordCommand = useCallback(
+    (command: string) => {
+      if (!historyScope) return;
+      void api<{ commands: TerminalHistoryItem[] }>('/api/terminal/history', {
+        method: 'POST',
+        body: JSON.stringify({ scope: historyScope, command }),
+      })
+        .then((res) => setHistoryItems(res.commands))
+        .catch(() => {});
+    },
+    [historyScope],
+  );
+
+  const clearHistory = useCallback(() => {
+    if (!historyScope) return;
+    void api(`/api/terminal/history?scope=${encodeURIComponent(historyScope)}`, {
+      method: 'DELETE',
+    })
+      .then(() => setHistoryItems([]))
+      .catch(() => {});
+  }, [historyScope]);
+
+  useEffect(() => {
+    if (!historyScope) {
+      setHistoryItems([]);
+      return;
+    }
+    const controller = new AbortController();
+    void api<{ commands: TerminalHistoryItem[] }>(
+      `/api/terminal/history?scope=${encodeURIComponent(historyScope)}`,
+      { cache: 'no-store', signal: controller.signal },
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) setHistoryItems(res.commands);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [historyScope]);
 
   const registerActions = useCallback((id: string, actions: TerminalActions | null) => {
     if (actions) actionsRef.current.set(id, actions);
@@ -342,6 +444,34 @@ export function TerminalDrawer({ project, theme, onClose }: TerminalDrawerProps)
           </button>
           <button
             type="button"
+            onClick={() => {
+              setHistoryOpen(false);
+              setSearchOpen((v) => !v);
+            }}
+            disabled={!activeId}
+            className="ui-button terminal-icon-btn"
+            aria-label="Find in terminal"
+            aria-pressed={searchOpen}
+            title="Find in terminal (Ctrl+F)"
+          >
+            <Search size={13} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSearchOpen(false);
+              setHistoryOpen((v) => !v);
+            }}
+            disabled={!activeId}
+            className="ui-button terminal-icon-btn"
+            aria-label="Recent commands"
+            aria-pressed={historyOpen}
+            title="Recent commands (last 30)"
+          >
+            <History size={13} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             onClick={() => activeActions?.clear()}
             disabled={!activeId}
             className="ui-button terminal-icon-btn"
@@ -402,7 +532,20 @@ export function TerminalDrawer({ project, theme, onClose }: TerminalDrawerProps)
       </div>
 
       <div className="terminal-body">
-        <div className="terminal-stage">
+        <div className="terminal-stage" style={{ position: 'relative' }}>
+          <TerminalHistoryPopover
+            open={historyOpen}
+            items={historyItems}
+            onInsert={(cmd, execute) => {
+              activeActions?.sendKey(execute ? `${cmd}\r` : cmd);
+              if (execute) recordCommand(cmd);
+            }}
+            onClear={clearHistory}
+            onClose={() => {
+              setHistoryOpen(false);
+              activeActions?.focus();
+            }}
+          />
           {loading ? (
             <p className="terminal-empty">Loading terminals…</p>
           ) : terminals.length === 0 ? (
@@ -434,6 +577,13 @@ export function TerminalDrawer({ project, theme, onClose }: TerminalDrawerProps)
                     ),
                   )
                 }
+                onCommand={recordCommand}
+                onOpenSearch={() => {
+                  setHistoryOpen(false);
+                  setSearchOpen(true);
+                }}
+                searchOpen={searchOpen}
+                onCloseSearch={() => setSearchOpen(false)}
                 registerActions={registerActions}
               />
             ))

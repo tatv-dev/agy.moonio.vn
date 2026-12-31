@@ -411,6 +411,18 @@ function runMigrations(db: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_session_checkpoints_session
       ON session_checkpoints(agent_session_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS terminal_command_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      scope_key TEXT NOT NULL,
+      command TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_terminal_history_user_scope
+      ON terminal_command_history(user_id, scope_key, id DESC);
   `);
 
   // Keep the original account key and CODEX_HOME so existing threads still resume.

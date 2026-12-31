@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
-import { logAudit, requireAdmin, requireAnyChatAccess, requireChatAccess, type AuthUser } from '../auth/session.js';
+import { logAudit, requireAdmin, requireAnyChatAccess, requireAuth, requireChatAccess, type AuthUser } from '../auth/session.js';
 import { getProjectById } from '../projects/routes.js';
 import { canUserAccessProject, listUserAllowedPaths, listUserProjectIds } from '../projects/access.js';
 import { isRestScriptsWorkspace } from '../rest-client/ai-policy.js';
@@ -771,6 +771,92 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
     if (!getProjectById(projectId)) return reply.code(404).send({ error: 'Project not found' });
     if (!isValidTerminalId(terminalId)) return reply.code(400).send({ error: 'Invalid terminal ID' });
     ptyManager.kill(req.authUser!.id, projectId, terminalId);
+    return { ok: true };
+  });
+
+  const TERMINAL_HISTORY_LIMIT = 30;
+  const TerminalHistoryBodySchema = z.object({
+    scope: z.string().trim().min(3).max(160),
+    command: z.string().min(1).max(1024),
+  });
+
+  function validateTerminalHistoryScope(scope: string, user: AuthUser, reply: { code: (n: number) => { send: (body: unknown) => unknown } }): boolean {
+    if (scope.startsWith('project:')) {
+      const projectId = scope.slice('project:'.length);
+      if (!projectId || !canUserAccessProject(user, projectId)) {
+        reply.code(403).send({ error: 'Access denied: project is not assigned to this account' });
+        return false;
+      }
+      return true;
+    }
+    if (scope.startsWith('ssh:')) {
+      const serverId = scope.slice('ssh:'.length);
+      if (!serverId) {
+        reply.code(400).send({ error: 'Invalid SSH scope' });
+        return false;
+      }
+      return true;
+    }
+    reply.code(400).send({ error: 'Invalid terminal history scope' });
+    return false;
+  }
+
+  function listTerminalHistory(userId: string, scopeKey: string) {
+    return getDb()
+      .prepare(
+        `SELECT id, command, created_at AS createdAt
+         FROM terminal_command_history
+         WHERE user_id = ? AND scope_key = ?
+         ORDER BY id DESC
+         LIMIT ?`,
+      )
+      .all(userId, scopeKey, TERMINAL_HISTORY_LIMIT) as Array<{ id: number; command: string; createdAt: number }>;
+  }
+
+  app.get('/api/terminal/history', { preHandler: requireAuth }, async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { scope = '' } = req.query as { scope?: string };
+    const trimmed = scope.trim();
+    if (!validateTerminalHistoryScope(trimmed, req.authUser!, reply)) return;
+    return { commands: listTerminalHistory(req.authUser!.id, trimmed) };
+  });
+
+  app.post('/api/terminal/history', { preHandler: requireAuth, bodyLimit: 4096 }, async (req, reply) => {
+    const parsed = TerminalHistoryBodySchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid command history payload' });
+    const { scope } = parsed.data;
+    if (!validateTerminalHistoryScope(scope, req.authUser!, reply)) return;
+    const command = parsed.data.command.replace(/[\r\n\0]/g, '').trim();
+    if (command.length < 2) return { commands: listTerminalHistory(req.authUser!.id, scope) };
+
+    const db = getDb();
+    db.transaction(() => {
+      db.prepare('DELETE FROM terminal_command_history WHERE user_id = ? AND scope_key = ? AND command = ?')
+        .run(req.authUser!.id, scope, command);
+      db.prepare(
+        'INSERT INTO terminal_command_history (user_id, scope_key, command, created_at) VALUES (?, ?, ?, ?)',
+      ).run(req.authUser!.id, scope, command, Date.now());
+      db.prepare(
+        `DELETE FROM terminal_command_history
+         WHERE user_id = ? AND scope_key = ? AND id NOT IN (
+           SELECT id FROM terminal_command_history
+           WHERE user_id = ? AND scope_key = ?
+           ORDER BY id DESC
+           LIMIT ?
+         )`,
+      ).run(req.authUser!.id, scope, req.authUser!.id, scope, TERMINAL_HISTORY_LIMIT);
+    })();
+
+    return { commands: listTerminalHistory(req.authUser!.id, scope) };
+  });
+
+  app.delete('/api/terminal/history', { preHandler: requireAuth }, async (req, reply) => {
+    const { scope = '' } = req.query as { scope?: string };
+    const trimmed = scope.trim();
+    if (!validateTerminalHistoryScope(trimmed, req.authUser!, reply)) return;
+    getDb()
+      .prepare('DELETE FROM terminal_command_history WHERE user_id = ? AND scope_key = ?')
+      .run(req.authUser!.id, trimmed);
     return { ok: true };
   });
 }

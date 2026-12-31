@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { Clipboard, Copy, Eraser, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
-import { buildWsUrl } from '../../lib/api';
-import { attachTerminalClipboardShortcuts, copyTerminalText } from '../../lib/xterm-clipboard';
+import { Clipboard, Copy, Eraser, History, RotateCw, Search, ZoomIn, ZoomOut } from 'lucide-react';
+import { api, buildWsUrl } from '../../lib/api';
+import {
+  attachTerminalClipboardShortcuts,
+  attachTerminalContextMenu,
+  copyTerminalText,
+  createCommandLineTracker,
+} from '../../lib/xterm-clipboard';
+import { TerminalSearchBar } from '../TerminalSearchBar';
+import { TerminalHistoryPopover, type TerminalHistoryItem } from '../TerminalHistoryPopover';
 
 interface SshTerminalViewProps {
   serverId: string;
@@ -23,6 +31,11 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
   const [statusText, setStatusText] = useState(`Connecting to ${serverName}…`);
   const [fontSize, setFontSize] = useState(13);
   const [reconnectSeq, setReconnectSeq] = useState(0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchAddon, setSearchAddon] = useState<SearchAddon | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<TerminalHistoryItem[]>([]);
+  const historyScope = `ssh:${serverId}`;
 
   const sendKey = useCallback((seq: string) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -30,6 +43,39 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
       termRef.current?.focus();
     }
   }, []);
+
+  const recordCommand = useCallback(
+    (command: string) => {
+      void api<{ commands: TerminalHistoryItem[] }>('/api/terminal/history', {
+        method: 'POST',
+        body: JSON.stringify({ scope: historyScope, command }),
+      })
+        .then((res) => setHistoryItems(res.commands))
+        .catch(() => {});
+    },
+    [historyScope],
+  );
+
+  const clearHistory = useCallback(() => {
+    void api(`/api/terminal/history?scope=${encodeURIComponent(historyScope)}`, {
+      method: 'DELETE',
+    })
+      .then(() => setHistoryItems([]))
+      .catch(() => {});
+  }, [historyScope]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<{ commands: TerminalHistoryItem[] }>(
+      `/api/terminal/history?scope=${encodeURIComponent(historyScope)}`,
+      { cache: 'no-store', signal: controller.signal },
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) setHistoryItems(res.commands);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [historyScope]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -45,10 +91,23 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
           : { background: '#ffffff', foreground: '#0f172a', cursor: '#2563eb' },
     });
     const fit = new FitAddon();
+    const search = new SearchAddon();
     term.loadAddon(fit);
+    term.loadAddon(search);
     term.loadAddon(new WebLinksAddon());
     term.open(containerRef.current);
-    attachTerminalClipboardShortcuts(term);
+    attachTerminalClipboardShortcuts(term, {
+      onFind: () => {
+        setHistoryOpen(false);
+        setSearchOpen(true);
+      },
+    });
+    const detachContextMenu = attachTerminalContextMenu(containerRef.current, term, (text) => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'input', data: text }));
+      }
+    });
+    const cmdTracker = createCommandLineTracker((cmd) => recordCommand(cmd));
 
     try {
       fit.fit();
@@ -58,6 +117,7 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
 
     termRef.current = term;
     fitRef.current = fit;
+    setSearchAddon(search);
     setStatus('connecting');
     setStatusText(`Connecting to ${serverName}…`);
 
@@ -114,6 +174,7 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
     };
 
     const disp = term.onData((data) => {
+      cmdTracker.feed(data);
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'input', data }));
       }
@@ -133,15 +194,17 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
     obs.observe(containerRef.current);
 
     return () => {
+      detachContextMenu();
       obs.disconnect();
       disp.dispose();
       ws.close();
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
+      setSearchAddon(null);
       wsRef.current = null;
     };
-  }, [serverId, serverName, reconnectSeq]);
+  }, [serverId, serverName, reconnectSeq, recordCommand]);
 
   useEffect(() => {
     if (!termRef.current) return;
@@ -210,6 +273,32 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
         </span>
 
         <div className="ssh-terminal-actions">
+          <button
+            type="button"
+            className="ui-button ssh-icon-btn"
+            onClick={() => {
+              setHistoryOpen(false);
+              setSearchOpen((v) => !v);
+            }}
+            aria-pressed={searchOpen}
+            title="Find in terminal (Ctrl+F)"
+            aria-label="Find in terminal"
+          >
+            <Search size={14} />
+          </button>
+          <button
+            type="button"
+            className="ui-button ssh-icon-btn"
+            onClick={() => {
+              setSearchOpen(false);
+              setHistoryOpen((v) => !v);
+            }}
+            aria-pressed={historyOpen}
+            title="Recent commands (last 30)"
+            aria-label="Recent commands"
+          >
+            <History size={14} />
+          </button>
           <button
             type="button"
             className="ui-button ssh-icon-btn"
@@ -293,7 +382,30 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
         ))}
       </div>
 
-      <div ref={containerRef} className="ssh-terminal-canvas" />
+      <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <TerminalSearchBar
+          open={searchOpen}
+          searchAddon={searchAddon}
+          onClose={() => {
+            setSearchOpen(false);
+            termRef.current?.focus();
+          }}
+        />
+        <TerminalHistoryPopover
+          open={historyOpen}
+          items={historyItems}
+          onInsert={(cmd, execute) => {
+            sendKey(execute ? `${cmd}\r` : cmd);
+            if (execute) recordCommand(cmd);
+          }}
+          onClear={clearHistory}
+          onClose={() => {
+            setHistoryOpen(false);
+            termRef.current?.focus();
+          }}
+        />
+        <div ref={containerRef} className="ssh-terminal-canvas" />
+      </div>
     </div>
   );
 }
