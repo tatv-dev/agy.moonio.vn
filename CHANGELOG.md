@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here in reverse chronological order (newest-first by date).
 
+## 2026-12-31
+
+- **UI**: Clicking Edit on a queued message now loads its text directly into the main chat composer and focuses the cursor at the end for comfortable editing, saving back to the same queue slot on Send/Enter (`AgyChatPanel.tsx`).
+
 ## 2026-12-30
 
 - **UI**: Improve vertical spacing in chat messages between `.chat-markdown`, `.chat-detail` (Agent activity), headers, and consecutive blocks on `.chat-canvas` (`index.css`).

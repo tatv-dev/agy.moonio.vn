@@ -223,7 +223,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   const [permissions, setPermissions] = useState<PermissionRequest[]>([]);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
-  const [editingQueueText, setEditingQueueText] = useState('');
   const [previewFile, setPreviewFile] = useState<{ path: string; title?: string } | null>(null);
   const [skills, setSkills] = useState<WorkspaceSkill[]>([]);
   const [skillTrigger, setSkillTrigger] = useState<{ char: '/' | '@'; query: string; start: number; end: number } | null>(null);
@@ -690,7 +689,6 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     setPermissions([]);
     setQueue([]);
     setEditingQueueId(null);
-    setEditingQueueText('');
     setModels(undefined);
     setChanging(false);
     setNextModelLabel('');
@@ -1206,10 +1204,38 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     return false;
   }
 
+  function startQueueEdit(item: QueueItem) {
+    setEditingQueueId(item.id);
+    setPrompt(item.text);
+    requestAnimationFrame(() => {
+      const el = input.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      el.setSelectionRange(end, end);
+    });
+  }
+
+  function cancelQueueEdit() {
+    setEditingQueueId(null);
+    setPrompt('');
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     const rawText = prompt.trim();
     if (busy || changing || restoringSession.current) return;
+    if (editingQueueId) {
+      const target = queue.find(item => item.id === editingQueueId);
+      if (target && (rawText || target.attachmentNames.length > 0)) {
+        if (send({ type: 'queue_edit', id: editingQueueId, text: rawText })) {
+          setEditingQueueId(null);
+          setPrompt('');
+        }
+        return;
+      }
+      setEditingQueueId(null);
+    }
     if (rawText.startsWith('/') && handleSlashSubmit(rawText)) return;
     const text = rawText.replace(/^\/plan\s+/i, '').trim();
     if ((!text && attachments.length === 0) || (isLocal && !localChatAvailable) || (selectedProvider === 'codex' && (!codexConnected || (session && !models?.options.length)))) return;
@@ -1240,27 +1266,17 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
     }
   }
 
-  function saveQueueEdit(id: string) {
-    const trimmed = editingQueueText.trim();
-    const target = queue.find(item => item.id === id);
-    if (!target || (!trimmed && target.attachmentNames.length === 0)) return;
-    if (send({ type: 'queue_edit', id, text: trimmed })) {
-      setEditingQueueId(null);
-      setEditingQueueText('');
-    }
-  }
-
   function deleteQueueItem(id: string) {
     if (send({ type: 'queue_delete', id }) && editingQueueId === id) {
       setEditingQueueId(null);
-      setEditingQueueText('');
+      setPrompt('');
     }
   }
 
   function runQueueItemNow(id: string) {
     if (send({ type: 'queue_run_now', id }) && editingQueueId === id) {
       setEditingQueueId(null);
-      setEditingQueueText('');
+      setPrompt('');
     }
   }
 
@@ -1803,22 +1819,12 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
                       #{idx + 1}
                     </span>
                     {isEditing ? (
-                      <div className="chat-queue-edit">
-                        <input
-                          type="text"
-                          value={editingQueueText}
-                          maxLength={16000}
-                          autoFocus
-                          aria-label="Edit queued message"
-                          onChange={e => setEditingQueueText(e.target.value)}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') { e.preventDefault(); saveQueueEdit(item.id); }
-                            else if (e.key === 'Escape') { e.preventDefault(); setEditingQueueId(null); setEditingQueueText(''); }
-                          }}
-                        />
-                        <button type="button" className="ui-button" aria-label="Save queued message" title="Save" onClick={() => saveQueueEdit(item.id)}><Check size={13} /></button>
-                        <button type="button" className="ui-button" aria-label="Cancel editing" title="Cancel" onClick={() => { setEditingQueueId(null); setEditingQueueText(''); }}><X size={13} /></button>
-                      </div>
+                      <>
+                        <span className="chat-queue-text" title={label}>Editing in chat box below…</span>
+                        <div className="chat-queue-actions">
+                          <button type="button" className="ui-button" aria-label="Cancel editing" title="Cancel editing" onClick={cancelQueueEdit}><X size={12} /></button>
+                        </div>
+                      </>
                     ) : (
                       <>
                         <span className="chat-queue-text" title={label}>{label}</span>
@@ -1840,7 +1846,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
                             className="ui-button"
                             aria-label="Edit queued message"
                             title={item.status === 'running' ? 'Edit & rerun' : 'Edit queued message'}
-                            onClick={() => { setEditingQueueId(item.id); setEditingQueueText(item.text); }}
+                            onClick={() => startQueueEdit(item)}
                           >
                             <Pencil size={12} />
                           </button>
