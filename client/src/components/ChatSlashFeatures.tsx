@@ -220,7 +220,7 @@ export function RewindDialog({
   open: boolean;
   initialCheckpointId?: string | null;
   onClose: () => void;
-  onRewound: (result: { rewoundToTurn: number; deletedMessages: number; restoredFiles: boolean; contextUsage?: ContextUsageInfo }) => void;
+  onRewound: (result: { rewoundToTurn: number; deletedMessages: number; restoredFiles: boolean; contextUsage?: ContextUsageInfo; promptPreview?: string }) => void;
 }) {
   const [checkpoints, setCheckpoints] = useState<CheckpointSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string>('');
@@ -265,7 +265,7 @@ export function RewindDialog({
         method: 'POST',
         body: JSON.stringify({ checkpointId: selectedId, restoreFiles: Boolean(selected?.hasCodeSnapshot && restoreFiles) }),
       });
-      onRewound(res);
+      onRewound({ ...res, promptPreview: selected?.userPromptPreview });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to rewind session');

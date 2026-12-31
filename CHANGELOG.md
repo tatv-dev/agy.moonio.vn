@@ -4,6 +4,7 @@ All notable changes to this project are documented here in reverse chronological
 
 ## 2026-12-31
 
+- **UI**: Restore the rewound user prompt directly into the main chat composer (focused at end) after confirming **Undo to this point** or `/rewind` (`AgyChatPanel.tsx`, `ChatSlashFeatures.tsx`).
 - **UI**: Clicking Edit on a queued message now loads its text directly into the main chat composer and focuses the cursor at the end for comfortable editing, saving back to the same queue slot on Send/Enter (`AgyChatPanel.tsx`).
 
 ## 2026-12-30

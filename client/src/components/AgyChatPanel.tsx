@@ -194,6 +194,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
   const autoCompactLoadedRef = useRef(false);
   const [rewindOpen, setRewindOpen] = useState(false);
   const [rewindInitialCheckpointId, setRewindInitialCheckpointId] = useState<string | null>(null);
+  const rewindPromptRef = useRef<string | null>(null);
   const [initOpen, setInitOpen] = useState(false);
   const [learnOpen, setLearnOpen] = useState(false);
   const [learnFocus, setLearnFocus] = useState<string | undefined>(undefined);
@@ -1173,6 +1174,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
         return true;
       }
       setPrompt('');
+      rewindPromptRef.current = null;
       setRewindInitialCheckpointId(null);
       setRewindOpen(true);
       return true;
@@ -1686,7 +1688,7 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
       <div className="chat-heading"><Bot size={18} /><div><strong>{session?.title ?? 'New conversation'}</strong><small>{project.name} · {providerLabel(selectedProvider)}{isCodex && codexProfile && ' · ' + codexProfile.name}{running ? ' · Working' : session && link === 'connecting' ? ' · Connecting' : ''}</small></div></div>
       <div className="chat-header-actions">
         {session && !isViewingOtherUser && messages.length > 0 && (
-          <button type="button" className="ui-button" aria-label="Rewind conversation" title="Rewind to a previous turn (/rewind)" onClick={() => { setRewindInitialCheckpointId(null); setRewindOpen(true); }} disabled={!canStartNew || running}><RotateCcw size={15} /><span className="chat-action-label">Rewind</span></button>
+          <button type="button" className="ui-button" aria-label="Rewind conversation" title="Rewind to a previous turn (/rewind)" onClick={() => { rewindPromptRef.current = null; setRewindInitialCheckpointId(null); setRewindOpen(true); }} disabled={!canStartNew || running}><RotateCcw size={15} /><span className="chat-action-label">Rewind</span></button>
         )}
         {session && !isLocal && !isViewingOtherUser && messages.length > 0 && (
           <button type="button" className="ui-button" aria-label="Fork conversation" title="Fork conversation from here" onClick={() => void forkSession()} disabled={!canStartNew || running}><GitFork size={16} /><span className="chat-action-label">Fork</span></button>
@@ -1780,7 +1782,8 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
               onPreviewFile={handlePreviewFile}
               onOpenFile={onOpenFile}
               onOpenDiff={onOpenDiff}
-              onUndoToPoint={session && !running && !isViewingOtherUser ? (checkpointId) => {
+              onUndoToPoint={session && !running && !isViewingOtherUser ? (checkpointId, msgText) => {
+                rewindPromptRef.current = msgText;
                 setRewindInitialCheckpointId(checkpointId);
                 setRewindOpen(true);
               } : undefined}
@@ -2233,9 +2236,21 @@ export const AgyChatPanel = memo(function AgyChatPanel({ project, allowOrchestra
         sessionId={session.id}
         open={rewindOpen}
         initialCheckpointId={rewindInitialCheckpointId}
-        onClose={() => { setRewindOpen(false); setRewindInitialCheckpointId(null); }}
+        onClose={() => { setRewindOpen(false); setRewindInitialCheckpointId(null); rewindPromptRef.current = null; }}
         onRewound={(res) => {
           if (res.contextUsage) setContextUsage(res.contextUsage);
+          const restoredText = (rewindPromptRef.current ?? res.promptPreview ?? '').trim();
+          rewindPromptRef.current = null;
+          if (restoredText) {
+            setPrompt(restoredText);
+            requestAnimationFrame(() => {
+              const el = input.current;
+              if (!el) return;
+              el.focus();
+              const end = el.value.length;
+              el.setSelectionRange(end, end);
+            });
+          }
           void fetchMessagePage(session.id, new AbortController().signal).then((page) => setHistory(page));
           setProviderNotice(
             `Rewound to Turn #${res.rewoundToTurn} (${res.deletedMessages} message(s) removed${res.restoredFiles ? ', project files restored' : ''}).`,
@@ -2329,7 +2344,7 @@ const Message = memo(function Message({
   onPreviewFile?: (path: string, title?: string) => void;
   onOpenFile?: (path: string, location?: SearchLocation) => void;
   onOpenDiff?: (path: string, original: string, modified: string, context?: string) => void;
-  onUndoToPoint?: (checkpointId: string) => void;
+  onUndoToPoint?: (checkpointId: string, text: string) => void;
 }) {
   if (message.role === 'tool') return <ToolCallRow item={{ id: message.id, content: message.content }} projectRoot={projectRoot} onOpenFile={onOpenFile} onOpenDiff={onOpenDiff} />;
   if (message.role === 'system' && message.content.kind === 'compaction') {
@@ -2380,7 +2395,7 @@ const Message = memo(function Message({
               type="button"
               className="chat-user-undo"
               title={`Undo to Turn #${message.checkpoint.turnIndex}${message.checkpoint.hasCodeSnapshot ? ' (chat + code)' : ' (chat)'}`}
-              onClick={() => onUndoToPoint(message.checkpoint!.id)}
+              onClick={() => onUndoToPoint(message.checkpoint!.id, text)}
             >
               <RotateCcw size={11} aria-hidden="true" />
               <span>Undo to this point</span>
