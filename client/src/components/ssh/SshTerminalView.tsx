@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Clipboard, Copy, Eraser, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { buildWsUrl } from '../../lib/api';
+import { attachTerminalClipboardShortcuts, copyTerminalText } from '../../lib/xterm-clipboard';
 
 interface SshTerminalViewProps {
   serverId: string;
@@ -47,6 +48,7 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon());
     term.open(containerRef.current);
+    attachTerminalClipboardShortcuts(term);
 
     try {
       fit.fit();
@@ -185,7 +187,7 @@ export function SshTerminalView({ serverId, serverName, theme, active }: SshTerm
 
   async function handleCopy() {
     const sel = termRef.current?.getSelection();
-    if (sel) await navigator.clipboard.writeText(sel);
+    if (sel) await copyTerminalText(sel);
   }
 
   async function handlePaste() {

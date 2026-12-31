@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Eraser, Plus, RotateCw, Terminal, Trash2, X } from 'lucide-react';
 import { api, buildWsUrl } from '../lib/api';
+import { attachTerminalClipboardShortcuts } from '../lib/xterm-clipboard';
 import type { Project } from '../lib/types';
 
 interface TerminalDrawerProps {
@@ -80,6 +81,7 @@ function TerminalPane({
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon());
     term.open(containerRef.current);
+    attachTerminalClipboardShortcuts(term);
 
     try {
       fit.fit();
