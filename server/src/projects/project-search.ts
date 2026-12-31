@@ -33,6 +33,42 @@ interface SearchOptions {
   signal?: AbortSignal;
 }
 
+export interface ReplaceOptions {
+  query: string;
+  replacement: string;
+  showHidden: boolean;
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  useRegex?: boolean;
+  include?: string;
+  filePaths?: string[];
+  signal?: AbortSignal;
+}
+
+export interface ReplaceResult {
+  replacedCount: number;
+  filesChanged: number;
+  updatedFiles: string[];
+  skippedFiles: number;
+  limited: boolean;
+  incomplete: boolean;
+}
+
+function buildSearchMatcher(
+  query: string,
+  { caseSensitive = false, wholeWord = false, useRegex = false }: { caseSensitive?: boolean; wholeWord?: boolean; useRegex?: boolean },
+  global = false,
+): RegExp {
+  const flags = `${global ? 'g' : ''}${caseSensitive ? 'u' : 'iu'}${useRegex && global ? 'm' : ''}`;
+  let source = useRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (wholeWord) source = `\\b(?:${source})\\b`;
+  try {
+    return new RegExp(source, flags);
+  } catch (err) {
+    throw new InvalidSearchQueryError(err instanceof Error ? err.message : 'Invalid regular expression');
+  }
+}
+
 function buildIncludeMatcher(include?: string): ((relative: string) => boolean) | null {
   const raw = include?.trim();
   if (!raw) return null;
@@ -67,15 +103,7 @@ export async function searchProject(
 ) {
   const fileResults: Array<{ path: string; isDir?: true }> = [];
   const textResults: Array<{ path: string; line: number; column: number; length: number; preview: string }> = [];
-  const flags = caseSensitive ? 'u' : 'iu';
-  let source = useRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  if (wholeWord) source = `\\b(?:${source})\\b`;
-  let matcher: RegExp;
-  try {
-    matcher = new RegExp(source, flags);
-  } catch (err) {
-    throw new InvalidSearchQueryError(err instanceof Error ? err.message : 'Invalid regular expression');
-  }
+  const matcher = buildSearchMatcher(query, { caseSensitive, wholeWord, useRegex });
   const includeMatcher = buildIncludeMatcher(include);
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const deadline = Date.now() + MAX_TIME_MS;
@@ -204,4 +232,227 @@ export async function searchProject(
       : [...fileResults, ...textResults];
   const limited = walkLimited || filesLimited || textLimited || pending.length > 0;
   return { results, limited, incomplete };
+}
+
+// The caller must pass the canonical root validated against ALLOWED_ROOTS.
+export async function replaceInProject(
+  root: string,
+  {
+    query,
+    replacement,
+    showHidden,
+    caseSensitive = false,
+    wholeWord = false,
+    useRegex = false,
+    include,
+    filePaths,
+    signal,
+  }: ReplaceOptions,
+): Promise<ReplaceResult> {
+  const matcher = buildSearchMatcher(query, { caseSensitive, wholeWord, useRegex }, true);
+  const includeMatcher = buildIncludeMatcher(include);
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const deadline = Date.now() + MAX_TIME_MS;
+
+  let entries = 0;
+  let bytes = 0;
+  let replacedCount = 0;
+  let skippedFiles = 0;
+  let limited = false;
+  let incomplete = false;
+  const updatedFiles: string[] = [];
+
+  function outOfTime() {
+    signal?.throwIfAborted();
+    return Date.now() >= deadline;
+  }
+
+  async function isCanonical(target: string) {
+    const resolved = await realpath(target);
+    return isWithinBase(resolved, root) && path.relative(target, resolved) === '';
+  }
+
+  async function replaceFile(absolute: string, relative: string) {
+    const stat = await lstat(absolute);
+    if (!stat.isFile() || stat.size > MAX_READ_BYTES || !(await isCanonical(absolute))) {
+      skippedFiles++;
+      return;
+    }
+
+    const readHandle = await open(absolute, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    let content: string;
+    try {
+      const current = await readHandle.stat();
+      if (
+        !current.isFile() ||
+        current.dev !== stat.dev ||
+        current.ino !== stat.ino ||
+        current.size > MAX_READ_BYTES ||
+        !(await isCanonical(absolute))
+      ) {
+        skippedFiles++;
+        return;
+      }
+      if (bytes + current.size > MAX_TOTAL_BYTES) {
+        limited = true;
+        return;
+      }
+      bytes += current.size;
+      const buffer = Buffer.alloc(current.size);
+      let offset = 0;
+      while (offset < buffer.length) {
+        if (outOfTime()) {
+          limited = true;
+          return;
+        }
+        const { bytesRead } = await readHandle.read(buffer, offset, buffer.length - offset, offset);
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      const data = buffer.subarray(0, offset);
+      if (data.includes(0)) {
+        skippedFiles++;
+        return;
+      }
+      try {
+        content = decoder.decode(data);
+      } catch {
+        skippedFiles++;
+        return;
+      }
+    } finally {
+      await readHandle.close();
+    }
+
+    let fileMatches = 0;
+    let nextContent: string;
+    if (useRegex) {
+      matcher.lastIndex = 0;
+      const matches = content.match(matcher);
+      fileMatches = matches ? matches.length : 0;
+      if (fileMatches === 0) return;
+      matcher.lastIndex = 0;
+      nextContent = content.replace(matcher, replacement);
+    } else {
+      matcher.lastIndex = 0;
+      nextContent = content.replace(matcher, () => {
+        fileMatches++;
+        return replacement;
+      });
+    }
+
+    if (fileMatches === 0 || nextContent === content) return;
+
+    if (outOfTime()) {
+      limited = true;
+      return;
+    }
+    if (!(await isCanonical(absolute))) {
+      skippedFiles++;
+      return;
+    }
+
+    const writeHandle = await open(absolute, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const targetStat = await writeHandle.stat();
+      if (
+        !targetStat.isFile() ||
+        targetStat.dev !== stat.dev ||
+        targetStat.ino !== stat.ino ||
+        !(await isCanonical(absolute))
+      ) {
+        skippedFiles++;
+        return;
+      }
+      const payload = Buffer.from(nextContent, 'utf-8');
+      await writeHandle.truncate(0);
+      let written = 0;
+      while (written < payload.length) {
+        const res = await writeHandle.write(payload, written, payload.length - written, written);
+        written += res.bytesWritten;
+      }
+    } finally {
+      await writeHandle.close();
+    }
+
+    replacedCount += fileMatches;
+    updatedFiles.push(relative);
+  }
+
+  if (filePaths && filePaths.length > 0) {
+    const seen = new Set<string>();
+    for (const relRaw of filePaths) {
+      if (outOfTime()) {
+        limited = true;
+        break;
+      }
+      const cleaned = relRaw.replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!cleaned || cleaned.includes('\0') || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      const absolute = path.resolve(root, cleaned);
+      if (!isWithinBase(absolute, root)) {
+        skippedFiles++;
+        continue;
+      }
+      const relative = toProjectRelative(root, absolute);
+      if (relative.split('/').some((seg) => PROJECT_IGNORED_DIRS.has(seg))) {
+        skippedFiles++;
+        continue;
+      }
+      try {
+        await replaceFile(absolute, relative);
+      } catch {
+        signal?.throwIfAborted();
+        incomplete = true;
+      }
+    }
+  } else {
+    const pending = [root];
+    while (pending.length && !limited && !outOfTime()) {
+      const dir = pending.pop()!;
+      try {
+        if (!(await isCanonical(dir)) || !(await lstat(dir)).isDirectory()) continue;
+        const children = await opendir(dir);
+        for await (const entry of children) {
+          if (++entries > MAX_ENTRIES || outOfTime()) {
+            limited = true;
+            break;
+          }
+          if (entry.isSymbolicLink() || (entry.isDirectory() && PROJECT_IGNORED_DIRS.has(entry.name))) continue;
+          if (!showHidden && entry.name.startsWith('.') && entry.name !== '.env.example') continue;
+          const absolute = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            pending.push(absolute);
+            continue;
+          }
+          if (!entry.isFile()) continue;
+          const relative = toProjectRelative(root, absolute);
+          if (includeMatcher && !includeMatcher(relative)) continue;
+          try {
+            await replaceFile(absolute, relative);
+          } catch {
+            signal?.throwIfAborted();
+            incomplete = true;
+          }
+          if (limited) break;
+        }
+      } catch (err) {
+        signal?.throwIfAborted();
+        if (dir === root) throw err;
+        incomplete = true;
+      }
+    }
+    if (pending.length > 0) limited = true;
+  }
+
+  signal?.throwIfAborted();
+  updatedFiles.sort((a, b) => a.localeCompare(b));
+  return {
+    replacedCount,
+    filesChanged: updatedFiles.length,
+    updatedFiles,
+    skippedFiles,
+    limited,
+    incomplete,
+  };
 }

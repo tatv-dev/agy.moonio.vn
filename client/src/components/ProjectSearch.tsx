@@ -8,6 +8,8 @@ import {
   Folder,
   Loader2,
   MoreHorizontal,
+  Replace,
+  ReplaceAll,
   Search,
   X,
 } from 'lucide-react';
@@ -23,11 +25,21 @@ import type { SearchLocation } from '../lib/types';
 import './ProjectSearch.css';
 
 type SearchResponse = { results: SearchResult[]; limited: boolean; incomplete: boolean };
+type ReplaceResponse = {
+  replacedCount: number;
+  filesChanged: number;
+  updatedFiles: string[];
+  skippedFiles: number;
+  limited: boolean;
+  incomplete: boolean;
+};
 
 interface ProjectSearchProps {
   projectId: string;
   showHidden: boolean;
   activeFilePath: string | null;
+  refreshTrigger?: number;
+  onFilesChanged?: () => void;
   onOpenFile: (filePath: string, location?: SearchLocation) => void;
   onRevealFolder: (folderPath: string) => void;
   onClose: () => void;
@@ -53,11 +65,15 @@ export function ProjectSearch({
   projectId,
   showHidden,
   activeFilePath,
+  refreshTrigger = 0,
+  onFilesChanged,
   onOpenFile,
   onRevealFolder,
   onClose,
 }: ProjectSearchProps) {
   const [query, setQuery] = useState('');
+  const [replacement, setReplacement] = useState('');
+  const [replaceOpen, setReplaceOpen] = useState(false);
   const [include, setInclude] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -68,7 +84,9 @@ export function ProjectSearch({
   const [executedQuery, setExecutedQuery] = useState('');
   const [executedOptions, setExecutedOptions] = useState<SearchMatchOptions>({});
   const [error, setError] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [replacing, setReplacing] = useState(false);
 
   const [filesSectionOpen, setFilesSectionOpen] = useState(true);
   const [showAllFiles, setShowAllFiles] = useState(false);
@@ -78,11 +96,14 @@ export function ProjectSearch({
   const requestRef = useRef<AbortController | null>(null);
   const debounceRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+  const prevRefreshRef = useRef(refreshTrigger);
 
   const runSearch = useCallback(async (
     q: string,
     includeFilter: string,
     opts: SearchMatchOptions,
+    preserveView = false,
   ) => {
     const trimmed = q.trim();
     if (!trimmed) {
@@ -119,8 +140,10 @@ export function ProjectSearch({
         setResponse(data);
         setExecutedQuery(q);
         setExecutedOptions(opts);
-        setCollapsed(new Set());
-        setShowAllFiles(false);
+        if (!preserveView) {
+          setCollapsed(new Set());
+          setShowAllFiles(false);
+        }
       }
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -159,6 +182,14 @@ export function ProjectSearch({
     };
   }, [query, include, caseSensitive, wholeWord, useRegex, runSearch]);
 
+  useEffect(() => {
+    if (prevRefreshRef.current === refreshTrigger) return;
+    prevRefreshRef.current = refreshTrigger;
+    if (query.trim()) {
+      void runSearch(query, include, { caseSensitive, wholeWord, useRegex }, true);
+    }
+  }, [refreshTrigger, query, include, caseSensitive, wholeWord, useRegex, runSearch]);
+
   useEffect(() => () => {
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     requestRef.current?.abort();
@@ -170,11 +201,13 @@ export function ProjectSearch({
       window.clearTimeout(debounceRef.current);
       debounceRef.current = null;
     }
+    setStatusMessage('');
     void runSearch(query, include, { caseSensitive, wholeWord, useRegex });
   }
 
   function handleClear() {
     setQuery('');
+    setStatusMessage('');
     setSelectedMatchKey(null);
     inputRef.current?.focus();
   }
@@ -231,6 +264,50 @@ export function ProjectSearch({
     );
   }
 
+  async function handleReplace(filePaths?: string[]) {
+    if (!query.trim() || replacing) return;
+    const isSingleFile = Boolean(filePaths && filePaths.length === 1);
+    if (!isSingleFile && textGroups.length > 1) {
+      const confirmed = window.confirm(
+        `Replace all occurrences of "${query}" with "${replacement}" across ${textGroups.length} files?`,
+      );
+      if (!confirmed) return;
+    }
+
+    setReplacing(true);
+    setError('');
+    setStatusMessage('');
+    try {
+      const data = await api<ReplaceResponse>(`/api/projects/${encodeURIComponent(projectId)}/replace`, {
+        method: 'POST',
+        body: JSON.stringify({
+          query,
+          replacement,
+          showHidden,
+          caseSensitive,
+          wholeWord,
+          useRegex,
+          ...(include.trim() ? { include: include.trim() } : {}),
+          ...(filePaths?.length ? { filePaths } : {}),
+        }),
+      });
+      if (data.replacedCount > 0) {
+        const suffix = data.limited || data.incomplete ? ' (partial)' : '';
+        setStatusMessage(
+          `Replaced ${data.replacedCount} ${data.replacedCount === 1 ? 'match' : 'matches'} in ${data.filesChanged} ${data.filesChanged === 1 ? 'file' : 'files'}${suffix}`,
+        );
+        onFilesChanged?.();
+      } else {
+        setStatusMessage('No matches replaced');
+      }
+      await runSearch(query, include, { caseSensitive, wholeWord, useRegex }, true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Replace failed');
+    } finally {
+      setReplacing(false);
+    }
+  }
+
   return (
     <div
       className="project-search"
@@ -242,34 +319,95 @@ export function ProjectSearch({
       }}
     >
       <form className="ps-header" aria-label="Search project" onSubmit={handleSubmit}>
-        <div className="ps-input-box">
-          {busy ? (
-            <Loader2 size={14} className="ps-input-icon ps-spin" aria-hidden="true" />
-          ) : (
-            <Search size={14} className="ps-input-icon" aria-hidden="true" />
-          )}
-          <input
-            ref={inputRef}
-            autoFocus
-            type="search"
-            aria-label="Search files and content"
-            placeholder="Search files & content…"
-            value={query}
-            maxLength={256}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {query && (
+        <div className="ps-search-row">
+          <button
+            type="button"
+            className="ps-replace-toggle"
+            aria-expanded={replaceOpen}
+            aria-label={replaceOpen ? 'Hide replace' : 'Show replace'}
+            title={replaceOpen ? 'Hide replace' : 'Toggle replace'}
+            onClick={() => {
+              setReplaceOpen((v) => {
+                const next = !v;
+                if (next) window.setTimeout(() => replaceInputRef.current?.focus(), 0);
+                return next;
+              });
+            }}
+          >
+            {replaceOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </button>
+          <div className="ps-input-box">
+            {busy ? (
+              <Loader2 size={14} className="ps-input-icon ps-spin" aria-hidden="true" />
+            ) : (
+              <Search size={14} className="ps-input-icon" aria-hidden="true" />
+            )}
+            <input
+              ref={inputRef}
+              autoFocus
+              type="search"
+              aria-label="Search files and content"
+              placeholder="Search files & content…"
+              value={query}
+              maxLength={256}
+              onChange={(event) => { setQuery(event.target.value); setStatusMessage(''); }}
+            />
+            {query && (
+              <button
+                type="button"
+                className="ps-clear-btn"
+                aria-label="Clear search"
+                title="Clear"
+                onClick={handleClear}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {replaceOpen && (
+          <div className="ps-replace-row">
+            <div className="ps-input-box ps-input-sm">
+              <input
+                ref={replaceInputRef}
+                type="text"
+                aria-label="Replace with"
+                placeholder="Replace…"
+                value={replacement}
+                maxLength={1024}
+                onChange={(event) => setReplacement(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    void handleReplace();
+                  }
+                }}
+              />
+              {replacement && (
+                <button
+                  type="button"
+                  className="ps-clear-btn"
+                  aria-label="Clear replacement"
+                  title="Clear"
+                  onClick={() => { setReplacement(''); replaceInputRef.current?.focus(); }}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
             <button
               type="button"
-              className="ps-clear-btn"
-              aria-label="Clear search"
-              title="Clear"
-              onClick={handleClear}
+              className="ps-replace-all-btn"
+              disabled={!hasQuery || !hasText || replacing || busy}
+              title="Replace all matches"
+              aria-label="Replace all matches"
+              onClick={() => void handleReplace()}
             >
-              <X size={13} />
+              {replacing ? <Loader2 size={13} className="ps-spin" /> : <ReplaceAll size={13} />}
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         <div className="ps-options-row">
           <div className="ps-toggles" role="group" aria-label="Search options">
@@ -358,6 +496,7 @@ export function ProjectSearch({
       </form>
 
       {error && <p className="ps-error" role="alert">{error}</p>}
+      {statusMessage && !error && <p className="ps-status" role="status">{statusMessage}</p>}
 
       {hasQuery && (response || busy) && !error && (
         <div className="ps-meta" role="status">
@@ -457,22 +596,36 @@ export function ProjectSearch({
                   const isCollapsed = collapsed.has(group.path);
                   return (
                     <section key={group.path} className="ps-group">
-                      <button
-                        type="button"
-                        className="ps-group-header"
-                        aria-expanded={!isCollapsed}
-                        data-hidden={group.isHidden || undefined}
-                        title={group.path}
-                        onClick={() => toggleGroup(group.path)}
-                      >
-                        {isCollapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-                        <File size={13} aria-hidden="true" />
-                        <span className="ps-group-title">
-                          <strong>{group.name}</strong>
-                          {group.dir && <small>{group.dir}</small>}
-                        </span>
-                        <span className="ps-count">{group.matches.length}</span>
-                      </button>
+                      <div className="ps-group-row">
+                        <button
+                          type="button"
+                          className="ps-group-header"
+                          aria-expanded={!isCollapsed}
+                          data-hidden={group.isHidden || undefined}
+                          title={group.path}
+                          onClick={() => toggleGroup(group.path)}
+                        >
+                          {isCollapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+                          <File size={13} aria-hidden="true" />
+                          <span className="ps-group-title">
+                            <strong>{group.name}</strong>
+                            {group.dir && <small>{group.dir}</small>}
+                          </span>
+                          <span className="ps-count">{group.matches.length}</span>
+                        </button>
+                        {replaceOpen && (
+                          <button
+                            type="button"
+                            className="ps-group-replace-btn"
+                            disabled={replacing || busy}
+                            title={`Replace all in ${group.name}`}
+                            aria-label={`Replace all in ${group.name}`}
+                            onClick={() => void handleReplace([group.path])}
+                          >
+                            <Replace size={13} aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
 
                       {!isCollapsed && (
                         <ul className="ps-matches" aria-label={`Matches in ${group.name}`}>

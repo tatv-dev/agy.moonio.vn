@@ -295,6 +295,8 @@ export function ProjectSidebar({
             projectId={activeProject.id}
             showHidden
             activeFilePath={activeFilePath}
+            refreshTrigger={refreshTrigger}
+            onFilesChanged={onFilesChanged}
             onOpenFile={onOpenFile}
             onRevealFolder={(folderPath) => void revealFolder(folderPath)}
             onClose={closeSearch}

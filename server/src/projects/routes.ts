@@ -38,7 +38,13 @@ import {
   unstageFiles,
 } from './git.js';
 import { getGitCommitDetails, getGitCommitFileDiff, GitHistoryError } from './git-history.js';
-import { InvalidSearchQueryError, MAX_READ_BYTES, PROJECT_IGNORED_DIRS, searchProject } from './project-search.js';
+import {
+  InvalidSearchQueryError,
+  MAX_READ_BYTES,
+  PROJECT_IGNORED_DIRS,
+  replaceInProject,
+  searchProject,
+} from './project-search.js';
 
 const ProjectSearchSchema = z.object({
   query: z.string().min(1).max(256).refine(value => value.trim().length > 0 && !/[\r\n\0]/.test(value)),
@@ -48,6 +54,17 @@ const ProjectSearchSchema = z.object({
   wholeWord: z.boolean().optional().default(false),
   useRegex: z.boolean().optional().default(false),
   include: z.string().max(256).optional(),
+});
+
+const ProjectReplaceSchema = z.object({
+  query: z.string().min(1).max(256).refine(value => value.trim().length > 0 && !/[\r\n\0]/.test(value)),
+  replacement: z.string().max(1024).refine(value => !value.includes('\0')),
+  showHidden: z.boolean().default(false),
+  caseSensitive: z.boolean().optional().default(false),
+  wholeWord: z.boolean().optional().default(false),
+  useRegex: z.boolean().optional().default(false),
+  include: z.string().max(256).optional(),
+  filePaths: z.array(z.string().min(1).max(1024)).max(500).optional(),
 });
 const MAX_CONCURRENT_SEARCHES = 4;
 let activeSearches = 0;
@@ -374,6 +391,37 @@ export async function registerProjectRoutes(app: FastifyInstance): Promise<void>
     try {
       const root = assertPathInProject(project.root_path, '.');
       return await searchProject(root, { ...parsed.data, signal: controller.signal });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (err instanceof InvalidSearchQueryError) return reply.code(400).send({ error: err.message });
+      return handlePathError(err, reply);
+    } finally {
+      activeSearches--;
+      reply.raw.off('close', onClose);
+    }
+  });
+
+  app.post('/api/projects/:id/replace', { preHandler: requireAuth, bodyLimit: 65536 }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = ProjectReplaceSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'Enter a valid single-line search query and replacement' });
+    const project = requireProjectForUser(id, req.authUser!, reply);
+    if (!project) return;
+    if (activeSearches >= MAX_CONCURRENT_SEARCHES) {
+      return reply.code(429).send({ error: 'Too many project searches. Try again shortly.' });
+    }
+
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    reply.raw.once('close', onClose);
+    activeSearches++;
+    try {
+      const root = assertPathInProject(project.root_path, '.');
+      const result = await replaceInProject(root, { ...parsed.data, signal: controller.signal });
+      if (result.filesChanged > 0) {
+        logAudit(req.authUser!.id, 'projects.replace', `${project.root_path} (${result.replacedCount} in ${result.filesChanged} files)`, req.ip);
+      }
+      return result;
     } catch (err) {
       if (controller.signal.aborted) return;
       if (err instanceof InvalidSearchQueryError) return reply.code(400).send({ error: err.message });

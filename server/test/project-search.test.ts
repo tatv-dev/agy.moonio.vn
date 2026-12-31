@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { searchProject } from '../src/projects/project-search.js';
+import { replaceInProject, searchProject } from '../src/projects/project-search.js';
 import { buildSearchTree, searchHighlightParts } from '../../client/src/lib/project-search-tree.js';
 
 async function fixture(t: TestContext) {
@@ -90,4 +90,38 @@ test('bounds results and respects cancellation', async t => {
   assert.equal(response.results.length, 200);
   assert.equal(response.limited, true);
   await assert.rejects(searchProject(root, { ...options, signal: AbortSignal.abort() }), { name: 'AbortError' });
+});
+
+test('replaces literal, whole-word, case-sensitive, and regex matches cleanly', async t => {
+  const { root } = await fixture(t);
+  await writeFile(path.join(root, 'a.txt'), 'foo foobar Foo $1');
+  await writeFile(path.join(root, 'b.txt'), 'foo=123\nbar=456\n');
+
+  // Single-file whole-word case-sensitive literal replace (also treats $& literally)
+  const res1 = await replaceInProject(root, {
+    query: 'foo',
+    replacement: '$&baz',
+    showHidden: false,
+    caseSensitive: true,
+    wholeWord: true,
+    useRegex: false,
+    filePaths: ['a.txt'],
+  });
+  assert.equal(res1.replacedCount, 1);
+  assert.equal(res1.filesChanged, 1);
+  assert.deepEqual(res1.updatedFiles, ['a.txt']);
+  assert.equal(await readFile(path.join(root, 'a.txt'), 'utf-8'), '$&baz foobar Foo $1');
+  assert.equal(await readFile(path.join(root, 'b.txt'), 'utf-8'), 'foo=123\nbar=456\n');
+
+  // Project-wide regex replace with capture groups and ^ anchor
+  const res2 = await replaceInProject(root, {
+    query: '^(foo)=(\\d+)$',
+    replacement: '$1:$2',
+    showHidden: false,
+    useRegex: true,
+    include: 'b.txt',
+  });
+  assert.equal(res2.replacedCount, 1);
+  assert.equal(res2.filesChanged, 1);
+  assert.equal(await readFile(path.join(root, 'b.txt'), 'utf-8'), 'foo:123\nbar=456\n');
 });
